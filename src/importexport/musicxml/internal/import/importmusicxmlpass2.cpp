@@ -2996,6 +2996,12 @@ void MusicXmlParserPass2::measure(const String& partId, const Fraction time)
             Fraction dura;
             backup(dura);
             if (dura.isValid()) {
+                // A rewind can start another voice. Finish identified trailing
+                // ornaments while their owning chord is still available.
+                if (dura.isNotZero() && gac && prevChord && !gcl.empty()
+                    && gcl.front()->track() == prevChord->track()) {
+                    addGraceChordsAfter(prevChord, gcl, gac);
+                }
                 if (dura <= mTime) {
                     mTime -= dura;
                 } else {

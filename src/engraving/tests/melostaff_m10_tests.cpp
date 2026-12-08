@@ -934,6 +934,27 @@ TEST(Engraving_MeloStaffM10SATBTests, eachStaffTypeSpanCollectsOnlyItsOwnNotes)
     delete score;
 }
 
+TEST(Engraving_MeloStaffM10SATBTests, ornamentHelperDoesNotExpandWrittenExtent)
+{
+    MasterScore* score = ScoreRW::readScore(u"melostaff_data/m9-satb-mixed.mscx");
+    ASSERT_TRUE(score);
+    const auto notes = notesOn(score, 0);
+    ASSERT_FALSE(notes.empty());
+    StaffType* type = score->staff(0)->staffType(Fraction(0, 1));
+    ASSERT_TRUE(type && type->isMelo());
+    const muse::String before = type->meloStateJson();
+
+    // Ornament::computeNotesAboveAndBelow transposes a clone attached to
+    // the same chord. Only the original belongs to the written chord.
+    Note* helper = notes.front()->clone();
+    helper->setParent(notes.front()->chord());
+    helper->setMeloPitch(-10, notes.front()->meloNGen());
+    EXPECT_FALSE(melo::widenExtentForNote(helper));
+    EXPECT_TRUE(type->meloStateJson() == before);
+    delete helper;
+    delete score;
+}
+
 TEST(Engraving_MeloStaffM10SATBTests, extentGrowsOnlyUntilSaveAndContractsOnlyOnReload)
 {
     MasterScore* score = ScoreRW::readScore(u"melostaff_data/m9-satb-mixed.mscx");

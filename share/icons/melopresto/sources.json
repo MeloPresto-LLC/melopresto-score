@@ -9,12 +9,12 @@
   "sources": [
     {
       "file": "canonical-crescent.svg",
-      "authority": "GitHub/melopresto/Libraries/melo/crates/melo-staff/assets/glyphs/crescent-clef.svg",
+      "authority": "MeloPresto staff crescent design; this checked-in SVG is the branding snapshot",
       "sha256": "74f3f7544fc980ee8f826451fb28599cc090e4bfa61bb66b8bf71c21ef444865"
     }
   ],
   "meaning": {
     "crescent": "MeloPresto staff notation; full Do-to-Do crescent without any overlay marks"
   },
-  "approved_by": "Jim Plamondon, current task on 2026-09-08"
+  "approved_by": "Jim Plamondon"
 }

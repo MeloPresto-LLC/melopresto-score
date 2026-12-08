@@ -2954,17 +2954,20 @@ static void writeAccidental(XmlWriter& xml, const String& tagName, const Acciden
                 attrs = { { "smufl", accidentalType2SmuflMusicXmlString(acc->accidentalType()) } };
             }
             String tag = tagName;
+            // Ornament marks support visual brackets and size, but the
+            // editorial and cautionary attributes belong to note accidentals.
+            const bool userNote = tagName == "accidental" && acc->role() == AccidentalRole::USER;
             if (acc->bracket() == AccidentalBracket::BRACKET) {
-                if (acc->role() == AccidentalRole::USER) {
+                if (userNote) {
                     attrs.emplace_back(std::make_pair("editorial", "yes"));
                 }
                 attrs.emplace_back(std::make_pair("bracket", "yes"));
             } else if (acc->bracket() == AccidentalBracket::PARENTHESIS) {
-                if (acc->role() == AccidentalRole::USER) {
+                if (userNote) {
                     attrs.emplace_back(std::make_pair("cautionary", "yes"));
                 }
                 attrs.emplace_back(std::make_pair("parentheses", "yes"));
-            } else if (acc->role() == AccidentalRole::USER) {            // no way to tell "cautionary" from "editorial"
+            } else if (userNote) {            // no way to tell "cautionary" from "editorial"
                 attrs.emplace_back(std::make_pair("cautionary", "yes")); // so pick one
                 attrs.emplace_back(std::make_pair("parentheses", "no")); // but use neither parenthesis nor bracket ;-)
             }
@@ -2976,8 +2979,9 @@ static void writeAccidental(XmlWriter& xml, const String& tagName, const Acciden
                 }
             }
             if (acc->isSmall()) {
-                // only set if the accidental is smaller than the notehead
-                const bool tiny = acc->note()->isSmall() || acc->note()->chord()->isSmall();
+                // A trill owns its mark independently of any notehead.
+                const Note* note = acc->note();
+                const bool tiny = note && (note->isSmall() || (note->chord() && note->chord()->isSmall()));
                 attrs.emplace_back(std::make_pair("size", tiny ? "grace-cue" : "cue"));
             }
             addColorAttr(acc, attrs);

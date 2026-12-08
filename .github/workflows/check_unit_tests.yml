@@ -8,10 +8,9 @@ on:
   workflow_dispatch:
     inputs:
       kernel_ref:
-        description: 'Kernel branch or commit to validate with this Score revision'
-        required: false
+        description: 'Full 40-character commit ID of the reviewed public MeloPresto Core'
+        required: true
         type: string
-        default: main
       code_coverage:
         description: 'Enable code coverage'
         required: false
@@ -28,6 +27,8 @@ jobs:
         access_token: ${{ github.token }}
     - name: Clone repository
       uses: actions/checkout@v6
+      with:
+        persist-credentials: false
     - name: "Configure workflow"
       run: |
         bash ./buildscripts/ci/tools/make_build_number.sh
@@ -67,18 +68,30 @@ jobs:
       run: |
         bash ./buildscripts/ci/linux/setup.sh
 
-    # melopresto-score: the engraving module links the MeloPresto Kernel's
-    # melo-musescore-bridge staticlib (built by cargo during CMake configure,
-    # see src/engraving/melo/SetupMeloBridge.cmake). The Kernel repository is
-    # private: JIMS_KERNEL_TOKEN is a fine-grained PAT with read-only
-    # Contents access to JimPlamondon/melopresto, stored as a repository secret.
-    - name: Clone MeloPresto Kernel (melopresto)
+    - name: Require an immutable Core revision
+      env:
+        CORE_REF: ${{ inputs.kernel_ref }}
+      shell: bash
+      run: |
+        if [[ ! "$CORE_REF" =~ ^[0-9a-f]{40}$ ]]; then
+          echo 'Enter the full lowercase commit ID of the reviewed public MeloPresto Core.'
+          exit 1
+        fi
+        if [[ -f .github/alpha-core.sha ]] && [[ "$(cat .github/alpha-core.sha)" != "$CORE_REF" ]]; then
+          echo 'The requested Core commit does not match this Score revision’s Alpha pin.'
+          exit 1
+        fi
+    - name: Clone public MeloPresto Core
       uses: actions/checkout@v6
       with:
-        repository: JimPlamondon/melopresto
-        ref: ${{ inputs.kernel_ref || 'main' }}
-        token: ${{ secrets.JIMS_KERNEL_TOKEN }}
+        repository: MeloPresto-LLC/melopresto-alpha
+        ref: ${{ inputs.kernel_ref }}
+        persist-credentials: false
         path: melo-kernel
+    - name: Confirm the Core revision
+      env:
+        CORE_REF: ${{ inputs.kernel_ref }}
+      run: test "$(git -C melo-kernel rev-parse HEAD)" = "$CORE_REF"
     - name: Setup Rust (MeloPresto bridge)
       uses: dtolnay/rust-toolchain@stable
     - name: Point the build at the Kernel

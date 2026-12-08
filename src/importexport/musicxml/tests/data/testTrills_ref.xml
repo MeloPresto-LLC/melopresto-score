@@ -130,7 +130,7 @@
           <ornaments>
             <trill-mark/>
             <wavy-line type="start" number="1"/>
-            <accidental-mark placement="above">flat</accidental-mark>
+            <accidental-mark placement="above" size="cue">flat</accidental-mark>
             <wavy-line type="stop" number="1"/>
             </ornaments>
           </notations>

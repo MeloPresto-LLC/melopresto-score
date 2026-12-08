@@ -15,7 +15,7 @@ permissions:
 jobs:
   trigger_nightly:
     name: "Trigger nightly builds"
-    if: github.event_name != 'schedule' || github.repository == 'musescore/MuseScore'
+    if: github.repository == 'musescore/MuseScore'
     runs-on: ubuntu-slim
     steps:
       - name: Trigger nightly builds

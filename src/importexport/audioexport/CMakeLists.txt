@@ -36,6 +36,9 @@ target_sources(iex_audioexport PRIVATE
     internal/oggwriter.h
     internal/flacwriter.cpp
     internal/flacwriter.h
-    internal/aacwriter.cpp
-    internal/aacwriter.h
 )
+if (NOT MELO_PUBLIC_ALPHA)
+    target_sources(iex_audioexport PRIVATE internal/aacwriter.cpp internal/aacwriter.h)
+else()
+    target_compile_definitions(iex_audioexport PRIVATE MELO_NO_FDK_AAC)
+endif()

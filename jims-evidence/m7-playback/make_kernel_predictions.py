@@ -22,7 +22,9 @@ import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCORES = os.path.join(HERE, 'scores')
-JIMS_ROOT = sys.argv[2] if len(sys.argv) > 2 else os.environ.get('JIMS_ROOT', '/Users/jim/Developer/JiMS/GitHub/jims')
+JIMS_ROOT = sys.argv[2] if len(sys.argv) > 2 else os.environ.get('JIMS_ROOT')
+if not JIMS_ROOT:
+    raise SystemExit('Supply the matching historical Kernel checkout as JIMS_ROOT or the second argument.')
 WORKSPACE = os.path.join(JIMS_ROOT, 'Libraries', 'jims')
 
 DUR_BEATS = {'whole': 4.0, 'half': 2.0, 'quarter': 1.0, 'eighth': 0.5, '16th': 0.25}

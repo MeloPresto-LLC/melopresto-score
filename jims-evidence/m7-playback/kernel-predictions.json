@@ -1,7 +1,7 @@
 {
  "schema": "jims.m7-playback-predictions.v1",
  "source": "Kernel bridge op note_sounding_pitch via jims-musescore-bridge example `request`",
- "kernel_root": "/Users/jim/Developer/JiMS/Temp/jims-claude-jimstaff-m7-playback-kernel",
+ "kernel_root": null,
  "renders": [
   {
    "score": "default-12tet-scale.mscx",

@@ -37,6 +37,8 @@ See [Code Structure on Wiki](https://github.com/musescore/MuseScore/wiki/CodeStr
 
 ## Building
 
+For MeloPresto Score on macOS, use the [MeloPresto Alpha build instructions](MACOS-BUILD.md). They explain which Score and Core revisions must be built together. The upstream instructions below are for MuseScore Studio.
+
 **Read the [Compilation section](https://github.com/musescore/MuseScore/wiki/Set-up-developer-environment) of the [MuseScore Wiki](https://github.com/musescore/MuseScore/wiki) for a complete build walkthrough and a list of dependencies.**
 
 ### Getting sources

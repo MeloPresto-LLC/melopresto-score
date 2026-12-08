@@ -1,6 +1,6 @@
 {
-  "fixture": "/Users/jim/Developer/MeloPresto/Temp/fork-headcheck/src/engraving/tests/jimstaff_data/m9-dense-voices.mscx",
-  "mscore": "/Users/jim/Developer/MeloPresto/Temp/fork-mei-gate/build.release/src/app/mscore.app/Contents/MacOS/mscore",
+  "fixture": null,
+  "mscore": null,
   "dpi": 600,
   "reproducible": true,
   "sha256": {

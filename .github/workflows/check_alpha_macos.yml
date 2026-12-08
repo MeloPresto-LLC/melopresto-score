@@ -1,0 +1,99 @@
+name: 'Check: MeloPresto Score Alpha (macOS)'
+
+on:
+  push:
+    branches: ['alpha-rehearsal/2026-12-08']
+  workflow_dispatch:
+    inputs:
+      kernel_ref:
+        description: 'Full commit ID of the reviewed public MeloPresto Core'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  verify_macos:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - name: Check out Score
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Require an immutable Core revision
+        env:
+          CORE_REF: ${{ inputs.kernel_ref || '4eb5099961da3f247ce1277272fbcfca41fba444' }}
+        run: |
+          if [[ ! "$CORE_REF" =~ ^[0-9a-f]{40}$ ]]; then
+            echo 'Enter the full lowercase commit ID of the reviewed public MeloPresto Core.'
+            exit 1
+          fi
+          if [[ -f .github/alpha-core.sha ]] && [[ "$(cat .github/alpha-core.sha)" != "$CORE_REF" ]]; then
+            echo 'The requested Core commit does not match this Score revision’s Alpha pin.'
+            exit 1
+          fi
+
+      - name: Check out public MeloPresto Core
+        uses: actions/checkout@v6
+        with:
+          repository: MeloPresto-LLC/melopresto-alpha
+          ref: ${{ inputs.kernel_ref || '4eb5099961da3f247ce1277272fbcfca41fba444' }}
+          path: melo-kernel
+          persist-credentials: false
+
+      - name: Confirm Core revision
+        env:
+          CORE_REF: ${{ inputs.kernel_ref || '4eb5099961da3f247ce1277272fbcfca41fba444' }}
+        run: |
+          test "$(git -C melo-kernel rev-parse HEAD)" = "$CORE_REF"
+          git rev-parse HEAD
+          git -C melo-kernel rev-parse HEAD
+
+      - name: Set up Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.10.2'
+          host: mac
+          target: desktop
+          arch: clang_64
+          modules: 'qt5compat qtnetworkauth qtshadertools qtwebsockets'
+          cache: true
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Check CMake checkout selection
+        run: python3 tools/test_melo_bridge_configure.py
+
+      - name: Build and install locally on the runner
+        run: |
+          cmake -S . -B build-alpha-mac -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$(qtpaths --query QT_INSTALL_PREFIX)" \
+            -DCMAKE_INSTALL_PREFIX="$PWD/install-alpha-mac" \
+            -DMELO_PUBLIC_ALPHA=ON -DMUSE_MODULE_VST=ON -DMELO_ROOT="$PWD/melo-kernel"
+          cmake --build build-alpha-mac --target mscore translations --parallel 3
+          cmake --install build-alpha-mac
+
+      - name: Reject excluded codec and fonts
+        run: |
+          mscore="$PWD/install-alpha-mac/mscore.app/Contents/MacOS/mscore"
+          nm "$mscore" > "$RUNNER_TEMP/score-symbols.txt"
+          if grep -E '(_aacEnc(Open|Encode|Close|Info)|_aacEncoder_SetParam)$' "$RUNNER_TEMP/score-symbols.txt" ||
+             find install-alpha-mac -iname '*finalemaestro*' -o -iname '*finalebroadway*' | grep -q .; then
+            echo 'An excluded codec or font was present in the public Alpha build.'
+            exit 1
+          fi
+
+      - name: Smoke-test the built Alpha
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          mscore="$PWD/install-alpha-mac/mscore.app/Contents/MacOS/mscore"
+          "$mscore" --long-version
+          "$mscore" -o "$RUNNER_TEMP/musicxml-to-pdf.pdf"             src/importexport/musicxml/tests/data/melo/v5/melo-multi-part-mixed.musicxml
+          "$mscore" -o "$RUNNER_TEMP/mei-to-native.mscz"             src/importexport/mei/tests/data/melo/v5/melo-synthetic.mei
+          test -s "$RUNNER_TEMP/musicxml-to-pdf.pdf"
+          test -s "$RUNNER_TEMP/mei-to-native.mscz"

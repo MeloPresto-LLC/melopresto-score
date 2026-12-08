@@ -19,6 +19,7 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+#include "melo/meloframepass.h"
 #include "paint.h"
 
 #include "draw/painter.h"
@@ -37,6 +38,7 @@ using namespace mu::engraving::rendering::score;
 
 void Paint::paintScore(Painter* painter, Score* score, const IScoreRenderer::ScorePaintOptions& opt)
 {
+    MeloFramePass framePass(score);
     TRACEFUNC;
     if (!score) {
         return;

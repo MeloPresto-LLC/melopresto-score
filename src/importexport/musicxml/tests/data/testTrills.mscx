@@ -236,6 +236,8 @@
               <eid>197568495714</eid>
               <Ornament>
                 <Accidental>
+                  <role>1</role>
+                  <small>1</small>
                   <subtype>accidentalFlat</subtype>
                   <eid>3577707757585</eid>
                   <placement>above</placement>

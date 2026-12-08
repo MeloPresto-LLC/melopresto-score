@@ -24,6 +24,8 @@
 
 #include "engraving/engravingerrors.h"
 #include "engraving/dom/masterscore.h"
+#include "engraving/dom/chord.h"
+#include "engraving/dom/segment.h"
 
 #include "settings.h"
 #include "importexport/musicxml/imusicxmlconfiguration.h"
@@ -657,6 +659,18 @@ TEST_F(MusicXml_Tests, glissandoLines) {
 TEST_F(MusicXml_Tests, glissFall) {
     musicXmlImportTestRef("testGlissFall");
 }
+TEST_F(MusicXml_Tests, graceBeforeBackupStaysWithItsVoice)
+{
+    std::unique_ptr<MasterScore> score(readScore(XML_IO_DATA_DIR + u"testGraceBeforeBackup.musicxml"));
+    ASSERT_TRUE(score);
+    Segment* segment = score->firstSegment(SegmentType::ChordRest);
+    ASSERT_TRUE(segment);
+    ASSERT_TRUE(segment->element(0) && segment->element(0)->isChord());
+    ASSERT_TRUE(segment->element(1) && segment->element(1)->isChord());
+    EXPECT_EQ(toChord(segment->element(0))->graceNotes().size(), 1u);
+    EXPECT_TRUE(toChord(segment->element(1))->graceNotes().empty());
+}
+
 TEST_F(MusicXml_Tests, grace1) {
     musicXmlIoTest("testGrace1");
 }

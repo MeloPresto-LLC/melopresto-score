@@ -394,8 +394,9 @@ ChordRest* MeiImporter::addChordRest(pugi::xml_node node, Measure* measure, int 
     }
 
     Fraction chordTicks = chordRest->ticks();
-    // For tuplet add the ChordRest to it and adjust the tick advance to the ratio
-    if (m_tuplet) {
+    // A grace belongs to its main chord. Adding it to the metered tuplet
+    // as well changes the length of the group on native save and reopen.
+    if (m_tuplet && !m_readingGraceNotes) {
         m_tuplet->add(chordRest);
         chordRest->setTuplet(m_tuplet);
         // For tuplets the tick advance is adjusted to the ratio
@@ -1184,6 +1185,7 @@ bool MeiImporter::readPgHead(pugi::xml_node pgHeadNode)
     bool warning;
 
     VBox* vBox = nullptr;
+    bool separateNext = false;
 
     // first level MEI /rend are positioning <rend> elements, which are ignored since positioning is based on
     // second level MEI /rend @label based on text styles ("title", "subtitle", "composer", etc).
@@ -1207,6 +1209,15 @@ bool MeiImporter::readPgHead(pugi::xml_node pgHeadNode)
             this->addLog("text label", rendNode);
         }
 
+        // The subtitle and credits have fixed offsets within the title frame.
+        // Give a multiline heading its own frame so the next line stays clear.
+        const bool multiline = lines.size() > 1
+                               && (textStyle == TextStyleType::TITLE || textStyle == TextStyleType::SUBTITLE);
+        if (vBox && (separateNext || multiline)) {
+            m_score->measures()->append(vBox);
+            vBox = nullptr;
+        }
+        separateNext = multiline;
         if (!vBox) {
             vBox = Factory::createTitleVBox(m_score->dummy()->system());
         }
@@ -2178,6 +2189,12 @@ bool MeiImporter::readNote(pugi::xml_node noteNode, Measure* measure, int track,
     }
 
     Note* note = Factory::createNote(chord);
+    if (meiNote.HasCue() && meiNote.GetCue() == libmei::BOOLEAN_true) {
+        note->setSmall(true);
+    }
+    if (meiNote.HasType() && Convert::hasTypeValue(meiNote.GetType(), "mscore-no-play")) {
+        note->setPlay(false);
+    }
     Convert::colorFromMEI(note, meiNote);
     this->readXmlId(note, meiNote.m_xmlId);
     if (!meiNote.m_xmlId.empty()) {

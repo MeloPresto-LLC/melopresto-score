@@ -31,6 +31,7 @@
 #include "global/io/dir.h"
 
 #include "engraving/dom/masterscore.h"
+#include "engraving/melo/meloframepass.h"
 #include "engraving/infrastructure/mscio.h"
 
 #include "convertercodes.h"
@@ -74,16 +75,29 @@ Ret ConverterController::batchConvert(const path_t& batchJobFile, const OpenPara
 
     int64_t current = 0;
     int64_t total = batchJob.val.size();
+    // The corpus producer supplies immutable inputs and plain exports.
+    // Keep the project only across adjacent outputs of that same input.
+    const bool reuse = qEnvironmentVariableIsSet("MELO_IMMUTABLE_BATCH_INPUTS");
+    INotationProjectPtr sameInput;
+    path_t previous;
     for (const Job& job : batchJob.val) {
         if (progress) {
             ++current;
             progress->progress(current, total, job.in.toStdString());
         }
 
+        const bool plain = reuse && soundProfile.isEmpty() && !extensionUri.isValid()
+                           && !job.transposeOptions && !job.pageNum && job.visibleParts.empty()
+                           && job.copyright.text.isEmpty() && job.tracksDiffPath.empty() && job.in != job.out;
+        if (!plain || previous != job.in) {
+            sameInput.reset();
+        }
+        previous = job.in;
         Ret ret = convertFile(job.in, job.out, openParams, soundProfile, job.tracksDiffPath, extensionUri, job.transposeOptions,
                               job.pageNum, job.visibleParts,
-                              job.copyright);
+                              job.copyright, plain ? &sameInput : nullptr);
         if (!ret) {
+            sameInput.reset();
             errors.emplace_back(String(u"failed convert, err: %1, in: %2, out: %3")
                                 .arg(String::fromStdString(ret.toString())).arg(job.in.toString()).arg(job.out.toString()));
         }
@@ -133,7 +147,7 @@ Ret ConverterController::convertFile(const muse::io::path_t& in, const muse::io:
                                      const std::optional<notation::TransposeOptions>& transposeOptions,
                                      const std::optional<ConvertTarget>& target,
                                      const std::vector<size_t>& visibleParts,
-                                     const CopyrightInfo& copyright)
+                                     const CopyrightInfo& copyright, INotationProjectPtr* sameInput)
 {
     TRACEFUNC;
 
@@ -146,15 +160,21 @@ Ret ConverterController::convertFile(const muse::io::path_t& in, const muse::io:
         return make_ret(Err::ConvertTypeUnknown);
     }
 
-    auto notationProject = notationCreator()->newProject(iocContext());
-    IF_ASSERT_FAILED(notationProject) {
-        return make_ret(Err::UnknownError);
-    }
-
-    Ret ret = notationProject->load(in, openParams);
-    if (!ret) {
-        LOGE() << "failed load notation, err: " << ret.toString() << ", path: " << in;
-        return make_ret(Err::InFileFailedLoad);
+    INotationProjectPtr notationProject = sameInput ? *sameInput : nullptr;
+    Ret ret = make_ret(Ret::Code::Ok);
+    if (!notationProject) {
+        notationProject = notationCreator()->newProject(iocContext());
+        IF_ASSERT_FAILED(notationProject) {
+            return make_ret(Err::UnknownError);
+        }
+        ret = notationProject->load(in, openParams);
+        if (!ret) {
+            LOGE() << "failed load notation, err: " << ret.toString() << ", path: " << in;
+            return make_ret(Err::InFileFailedLoad);
+        }
+        if (sameInput) {
+            *sameInput = notationProject;
+        }
     }
 
     QJsonArray oldTracks;
@@ -198,6 +218,8 @@ Ret ConverterController::convertFile(const muse::io::path_t& in, const muse::io:
     DEFER {
         globalContext()->setCurrentProject(nullptr);
     };
+
+    mu::engraving::MeloFramePass exportPass(sameInput ? notationProject->masterNotation()->masterScore() : nullptr);
 
     // Check if this is a part conversion job
     QString baseName = QString::fromStdString(io::completeBasename(out).toStdString());

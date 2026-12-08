@@ -19,6 +19,7 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+#include "melo/meloframepass.h"
 #include "scorelayout.h"
 
 #include "dom/score.h"
@@ -49,6 +50,7 @@ public:
 
 void ScoreLayout::layoutRange(Score* score, const Fraction& st, const Fraction& et)
 {
+    MeloFramePass framePass(score);
     TRACEFUNC;
 
     CmdStateLocker cmdStateLocker(score);

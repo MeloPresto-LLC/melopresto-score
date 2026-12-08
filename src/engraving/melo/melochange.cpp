@@ -911,6 +911,16 @@ bool widenExtentForNote(Note* note)
     if (!note || !note->staff() || !note->hasMeloPitch()) {
         return false;
     }
+    // Ornament playback transposes a clone attached to the written chord.
+    // Match reconcileExtents(), which measures the chord's written notes.
+    const Chord* chord = note->chord();
+    if (!chord || note->isTrillCueNote()) {
+        return false;
+    }
+    const auto& written = chord->notes();
+    if (std::find(written.begin(), written.end(), note) == written.end()) {
+        return false;
+    }
     StaffType* st = note->staff()->staffType(note->tick());
     if (!st || !st->isMelo()) {
         return false;

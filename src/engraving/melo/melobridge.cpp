@@ -8,6 +8,9 @@
 #include "melobridge.h"
 
 #include <cmath>
+#include <map>
+#include <set>
+#include <tuple>
 
 #include "serialization/json.h"
 #include "translation.h"
@@ -22,6 +25,25 @@ using namespace muse;
 namespace mu::engraving::melo {
 static String callBridge(const String& envelope)
 {
+    // These queries depend entirely on the request. Repeated note drawing
+    // shares many identical requests across a page. Bound storage per thread.
+    static thread_local std::map<String, String> replies;
+    static thread_local size_t units = 0;
+    static const String prefix = u"{\"abi\":2,\"op\":\"";
+    static const std::set<String> pure {
+        u"notehead_class", u"note_cents_above_extent_lower", u"note_sounding_pitch",
+        u"reframe_note", u"fit_extent", u"frame_for_melody", u"frame_bands_for_melody",
+        u"align_section_frames", u"scale_dots", u"scale_dot_labels", u"staff_metrics",
+        u"tonic_cents_above_do", u"tonic_pitch_label", u"periodic_origins", u"ji_lines"
+    };
+    const bool eligible = envelope.size() <= 16384 && envelope.startsWith(prefix)
+                          && pure.count(envelope.mid(prefix.size(), envelope.indexOf(u'"', prefix.size()) - prefix.size()));
+    if (eligible) {
+        auto it = replies.find(envelope);
+        if (it != replies.end()) {
+            return it->second;
+        }
+    }
     ByteArray utf8 = envelope.toUtf8();
     char* raw = melo_musescore_bridge_request(utf8.constChar());
     if (!raw) {
@@ -29,6 +51,14 @@ static String callBridge(const String& envelope)
     }
     String out = String::fromUtf8(raw);
     melo_musescore_bridge_free(raw);
+    if (eligible && out.size() <= 16384 && out.startsWith(u"{\"ok\":true,")) {
+        if (replies.size() >= 8192 || units >= 4000000) {
+            replies.clear();
+            units = 0;
+        }
+        replies.emplace(envelope, out);
+        units += envelope.size() + out.size();
+    }
     return out;
 }
 
@@ -731,6 +761,16 @@ static void readTonicPitchLabel(const JsonObject& o, TonicPitchLabel& out)
 bool changeIndicator(const String& oldStateJson, const String& newStateJson, const String& packId, ChangeIndicator& out,
                      String* error)
 {
+    // Layout asks again for each note on the same section boundary. The
+    // Kernel result depends only on these values. Keep successful results
+    // by value so edits, label changes and caller mutations remain isolated.
+    using Key = std::tuple<String, String, String>;
+    static thread_local std::map<Key, ChangeIndicator> recent;
+    const Key key(oldStateJson, newStateJson, packId);
+    if (auto it = recent.find(key); it != recent.end()) {
+        out = it->second;
+        return true;
+    }
     String envelope = String(u"{\"abi\":2,\"op\":\"change_indicator\",\"old_state\":%1,\"new_state\":%2%3}")
                       .arg(oldStateJson).arg(newStateJson).arg(packField(packId));
     const String response = callBridge(envelope);
@@ -777,6 +817,10 @@ bool changeIndicator(const String& oldStateJson, const String& newStateJson, con
         arrow.trumps = a.value("trumps").toString();
         out.arrows.push_back(arrow);
     }
+    if (recent.size() >= 128) {
+        recent.clear();
+    }
+    recent.emplace(key, out);
     return true;
 }
 

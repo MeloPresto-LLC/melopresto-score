@@ -23,6 +23,7 @@ defaults:
 jobs:
 
   plan:
+    if: github.repository == 'musescore/MuseScore'
     name: 'Plan: ${{ inputs.release_type}} (tag=${{ inputs.create_tag }})'
     runs-on: ubuntu-slim
     outputs:
@@ -82,7 +83,7 @@ jobs:
     needs:
       - plan # to access outputs
       - update_learn_playlists
-    if: ${{ ! failure() && ! cancelled() && inputs.create_tag }} # run even if prior jobs were skipped
+    if: ${{ github.repository == 'musescore/MuseScore' && ! failure() && ! cancelled() && inputs.create_tag }} # run even if prior jobs were skipped
     runs-on: ubuntu-slim
     environment:
       name: production # requires approval

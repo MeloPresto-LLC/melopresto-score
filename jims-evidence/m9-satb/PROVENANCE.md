@@ -7,7 +7,7 @@ Visual rendering is the whole sensory dimension of M9 — there is no audio dime
 ## What is here
 
 - `render_evidence.sh` — the committed render driver. Renders each fixture twice, from a fresh scratch directory per render, into `renders/` (`<fixture>-p<k>.png`, second render `<fixture>-2-p<k>.png`), then writes `renders/SHA256SUMS`. sha256 `a44a58113844e6a9f21800cfa732af230adc4fe74fa23e5ab579103bf990d314`.
-- `verify_satb_layout.py` — the committed pixel verifier (Pillow + numpy from `/Users/jim/Developer/JiMS/.venv`, deterministic RGB decode). It fails unless: every render matches `SHA256SUMS`; every repeated render is byte-identical to its first; every rendered system draws four JiMStaff frames; every system has at least one measure barline running through all four frames; and **no measure barline carries any ink in any of the three inter-staff gaps**.
+- `verify_satb_layout.py` — the committed pixel verifier (Pillow + numpy, deterministic RGB decode). It fails unless: every render matches `SHA256SUMS`; every repeated render is byte-identical to its first; every rendered system draws four JiMStaff frames; every system has at least one measure barline running through all four frames; and **no measure barline carries any ink in any of the three inter-staff gaps**.
 - `verify-summary.json` — the verifier's machine-readable verdict for the committed renders (`ok: true`).
 - `renders/` — 6 page PNGs (2 fixtures × 2 renders, the template spilling to 2 pages) plus `SHA256SUMS`.
 
@@ -34,7 +34,7 @@ Both fixtures are in **C, Do-mode**: diatonic scale, collection rotation 0, `mod
 - **Signature: none was applied, and none was needed.** `codesign` is not invoked anywhere in this milestone (owner constraint). The bundle is *linker-signed ad hoc* by the build itself — `codesign -dv` reports `flags=0x20002(adhoc,linker-signed)`, `Signature=adhoc` — and runs unsigned offscreen. This differs from the M8 bundle, which was explicitly ad-hoc signed; M9 needed no such step.
 - Qt deviation from the M8 precedent: M8 rendered with the Qt 6.10.2 bundle from `build.qt610`. That build directory can no longer be configured — its VST3 SDK cache under `Temp/jimsynth-vst3-sdk-cache/` was removed during repository housekeeping, so CMake fails at `src/framework/vst/sdk/CMakeLists.txt`. M9 therefore renders with `build.release` (Qt 6.11.1). The known Qt 6.11.1 problem is a crash in MuseScore's *dialogs*; headless page rendering opens no dialog, and every render here is reproducible and byte-identical on repeat.
 - Command per render, inside a fresh scratch directory: `QT_QPA_PLATFORM=offscreen mscore -r 120 -o page.png score.mscx`; page k becomes `renders/<fixture>[-2]-p<k>.png`. Image size 1020 × 1320 px (A4 at 120 dpi).
-- Verify: `/Users/jim/Developer/JiMS/.venv/bin/python jims-evidence/m9-satb/verify_satb_layout.py > jims-evidence/m9-satb/verify-summary.json`, run from the fork root (exit 0).
+- Verify: `python3 jims-evidence/m9-satb/verify_satb_layout.py > jims-evidence/m9-satb/verify-summary.json`, run from the fork root (exit 0).
 
 ## The broken-barline assertion, and what it excludes
 
