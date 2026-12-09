@@ -1237,8 +1237,7 @@ TEST(MeloStaffTests, conventionalEntryUsesTheEffectivePostChangeState)
 // accepted m5-key-mode piece through the new commands alone — bind the
 // reference at bar 1, type the notes (letters + accidentals, chords by
 // Shift+letter), insert mode Do->La and key Do0->La0 at bar 2 through the
-// change controller — then save; the harness renders and hashes it against
-// jims-evidence/m5-acceptance/m5-key-mode/initial-1.png.
+// change controller — then save; the test writes the score for optional render comparison.
 TEST(MeloStaffTests, m6WriteEditingScenario)
 {
     const char* gate = std::getenv("MELO_M6_SCENARIO");
