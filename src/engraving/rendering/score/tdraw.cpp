@@ -3138,6 +3138,9 @@ void TDraw::draw(const StaffLines* item, Painter* painter, const PaintOptions& o
             const StaffType::MeloHeaderGeometry headerGeom
                 = meloSt->meloHeaderGeometry(_spatium, item->score()->style().defaultSpatium(), &view, meloStaff);
             const double clefRx = headerGeom.clefRx;
+            // Both ellipses span the period. Their full widths are 800 and 600
+            // cents per octave. Use the same radii for the arcs and their cuts.
+            const double innerRx = clefRx * 0.75;
             const double indicatorW = headerGeom.indicatorW;
             const double clefRight = item->pos().x() - 0.3 * _spatium;
             const double clefLeft = clefRight - clefRx;
@@ -3436,7 +3439,7 @@ void TDraw::draw(const StaffLines* item, Painter* painter, const PaintOptions& o
                             = segTopY + (segment.upperCents - periodCeiling)
                               / StaffType::MELO_CENTS_PER_LINE_DISTANCE * dist;
                         const RectF outerArc(clefRight - clefRx, periodTopY, 2.0 * clefRx, 2.0 * clefRy);
-                        const RectF innerArc(clefRight - clefRy, periodTopY, 2.0 * clefRy, 2.0 * clefRy);
+                        const RectF innerArc(clefRight - innerRx, periodTopY, 2.0 * innerRx, 2.0 * clefRy);
                         PainterPath crescentFill;
                         crescentFill.arcMoveTo(outerArc, 90.0);
                         crescentFill.arcTo(outerArc, 90.0, 180.0);
@@ -3465,7 +3468,7 @@ void TDraw::draw(const StaffLines* item, Painter* painter, const PaintOptions& o
                             double t = (yCut - arcCenterY) / clefRy;
                             double s = std::sqrt(std::max(0.0, 1.0 - t * t));
                             painter->drawLine(LineF(clefRight - clefRx * s, yCut,
-                                                    clefRight - clefRy * s, yCut));
+                                                    clefRight - innerRx * s, yCut));
                         };
                         if (segment.upperCents > periodFloor + epsilon
                             && segment.upperCents < periodCeiling - epsilon) {

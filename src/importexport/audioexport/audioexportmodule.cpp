@@ -28,7 +28,9 @@
 #include "internal/wavewriter.h"
 #include "internal/oggwriter.h"
 #include "internal/flacwriter.h"
+#ifndef MELO_NO_FDK_AAC
 #include "internal/aacwriter.h"
+#endif
 
 #include "internal/audioexportconfiguration.h"
 
@@ -59,7 +61,9 @@ void AudioExportModule::resolveImports()
         writers->reg({ "mp3" }, std::make_shared<Mp3Writer>(iocContext()));
         writers->reg({ "ogg" }, std::make_shared<OggWriter>(iocContext()));
         writers->reg({ "flac" }, std::make_shared<FlacWriter>(iocContext()));
+#ifndef MELO_NO_FDK_AAC
         writers->reg({ "aac" }, std::make_shared<AacWriter>(iocContext()));
+#endif
     }
 }
 

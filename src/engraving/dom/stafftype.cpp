@@ -868,7 +868,9 @@ StaffType::MeloHeaderGeometry StaffType::meloHeaderGeometry(double spatium, doub
     MeloHeaderGeometry g;
     const double dist = m_lineDistance.val() * spatium;
     const double periodH = (meloPeriodCents() / MELO_CENTS_PER_LINE_DISTANCE) * dist;
-    g.clefRx = (periodH / 2.0) * 4.0 / 3.0;
+    // Narrow Clef. The outer ellipse is 800 cents wide per 1200-cent period.
+    // Only its left half occupies space before the first measure.
+    g.clefRx = periodH / 3.0;
     g.indicatorW = 1.3 * dist;
     g.headerWidth = 0.3 * spatium + g.clefRx + 2.0 * g.indicatorW;
 

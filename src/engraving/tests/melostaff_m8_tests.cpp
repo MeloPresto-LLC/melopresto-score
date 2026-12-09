@@ -893,6 +893,18 @@ TEST_F(Engraving_MeloStaffM8BandElisionTests, m8DoRowsCarryRedLinesCrescentHorns
                     }
                     if (hasCurve && path.mode != DrawMode::Fill) {
                         const RectF r = path.path.boundingRect();
+                        // The Narrow Clef traces the left halves of two ellipses.
+                        // At a 1200-cent period their full widths are 800 and 600.
+                        EXPECT_NEAR(r.width(), r.height() / 3.0, EPS);
+                        double innerLeft = r.right();
+                        for (size_t i = 1; i < path.path.elementCount(); ++i) {
+                            const auto element = path.path.elementAt(i);
+                            if (element.isMoveTo()) {
+                                innerLeft = r.right();
+                            }
+                            innerLeft = std::min(innerLeft, element.x);
+                        }
+                        EXPECT_NEAR(r.right() - innerLeft, r.height() / 4.0, EPS);
                         out.horns.push_back({ r.top(), r.bottom() });
                         for (size_t i = 1; i < path.path.elementCount(); ++i) {
                             const PainterPath::Element element = path.path.elementAt(i);
@@ -1288,6 +1300,9 @@ TEST_F(Engraving_MeloStaffM8BandElisionTests, m8PartialStaffEdgesPreserveRealRat
                             && state.pen.capStyle() == PenCapStyle::FlatCap
                             && std::abs(state.pen.widthF() - lines->lw() * 1.5) < EPS
                             && std::abs(poly.polygon[0].y() - poly.polygon[1].y()) < EPS) {
+                            // At every cut the two horizontal radii retain the same ratio.
+                            const double right = lines->pos().x() - 0.3 * lines->spatium();
+                            EXPECT_NEAR(right - poly.polygon[1].x(), 0.75 * (right - poly.polygon[0].x()), EPS);
                             actualClosures.push_back(centsOfY(poly.polygon[0].y()));
                         }
                     }
