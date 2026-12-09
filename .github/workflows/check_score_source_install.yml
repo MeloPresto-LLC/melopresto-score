@@ -83,7 +83,7 @@ jobs:
           test -x "${bins[0]}"
           export LD_LIBRARY_PATH="$RUNNER_TEMP/qt/$QT_VERSION/gcc_64/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
           "${bins[0]}" --long-version
-          "${bins[0]}" -o "$RUNNER_TEMP/score-proof.pdf" score/src/importexport/musicxml/tests/data/melo/v5/melo-multi-part-mixed.musicxml
-          "${bins[0]}" -o "$RUNNER_TEMP/score-proof.mscz" score/src/importexport/mei/tests/data/melo/v5/melo-synthetic.mei
+          xvfb-run -a "${bins[0]}" -o "$RUNNER_TEMP/score-proof.pdf" score/src/importexport/musicxml/tests/data/melo/v5/melo-multi-part-mixed.musicxml
+          xvfb-run -a "${bins[0]}" -o "$RUNNER_TEMP/score-proof.mscz" score/src/importexport/mei/tests/data/melo/v5/melo-synthetic.mei
           test -s "$RUNNER_TEMP/score-proof.pdf"
           test -s "$RUNNER_TEMP/score-proof.mscz"
