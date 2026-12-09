@@ -1,0 +1,8 @@
+cff-version: 1.2.0
+message: "If you use this software in research, cite the exact source revision you used."
+title: "MeloPresto Score"
+type: software
+authors:
+  - name: "MeloPresto LLC"
+repository-code: "https://github.com/MeloPresto-LLC/melopresto-score"
+url: "https://www.melopresto.com"
