@@ -160,9 +160,8 @@ public:
     }
 };
 
-// The exact converter output for the accepted m5-key-mode piece
-// (jims-evidence/m5-acceptance/m5-key-mode/m5-key-mode.mscx): byte-shape,
-// key order, no spaces, tonic_ambit last.
+// Exact converter output for the key and mode test: byte shape, key order,
+// no spaces, tonic_ambit last.
 static const char* KEY_MODE_STATE_1
     = "{\"scale\":[\"M2\",\"m2\",\"M2\",\"M2\",\"M2\",\"m2\",\"M2\"],\"collection_rotation\":0,\"mode_rotation\":0,"
       "\"generator_cents\":700.0,\"period_cents\":1200.0,\"embedding\":{\"large_steps\":5,\"small_steps\":2},"

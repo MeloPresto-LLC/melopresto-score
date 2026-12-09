@@ -1,1 +1,0 @@
-piece=grym ticks=490 median_ms=6.73358 p95_ms=6.81479 max_ms=6.9125 dropped=0
