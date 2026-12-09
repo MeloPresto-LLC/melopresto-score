@@ -1,0 +1,89 @@
+name: Score source install rehearsal
+
+on:
+  push:
+    branches: ['alpha-rehearsal/score-source-install-20261209']
+
+permissions:
+  contents: read
+
+jobs:
+  source-install:
+    runs-on: ubuntu-24.04
+    container: debian:13
+    timeout-minutes: 110
+    env:
+      SCORE_PIN: f73b0a16b064480c26390057ee6979d11ec64b4a
+      CORE_PIN: 4eb5099961da3f247ce1277272fbcfca41fba444
+      QT_VERSION: 6.10.2
+      QT_QPA_PLATFORM: offscreen
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install tools and native dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            ca-certificates curl git build-essential cmake ninja-build pkg-config python3-venv \
+            unzip xz-utils gzip xauth xvfb \
+            libasound2-dev libcups2-dev libfontconfig1-dev libfreetype6-dev libgcrypt20-dev \
+            libgl1-mesa-dev libegl1-mesa-dev libgles2-mesa-dev libopengl-dev libvulkan-dev \
+            libglib2.0-dev libjack-jackd2-dev libnss3-dev libportmidi-dev libpulse-dev \
+            librsvg2-dev libsndfile1-dev libssl-dev libdbus-1-dev libudev-dev \
+            libodbc2 libpq-dev libxcomposite-dev libxcursor-dev libxi-dev libxtst-dev libxrandr2 \
+            libdrm-dev libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 \
+            libxcb-render-util0 libxcb-xinerama0 libxcb-xkb-dev libxcb-cursor0 \
+            libxkbcommon-dev libxkbcommon-x11-0 \
+            ffmpeg libavcodec-dev libavformat-dev libswscale-dev \
+            libgtk-3-dev libgtkmm-3.0-dev libxcb1-dev libcairo2-dev libsqlite3-dev
+          df -h .
+      - name: Fetch exact public revisions without storing credentials
+        run: |
+          clone_pin() {
+            local url="$1" pin="$2" destination="$3"
+            git init "$destination"
+            git -C "$destination" fetch --no-tags --depth=1 "$url" "$pin"
+            git -C "$destination" checkout --detach FETCH_HEAD
+            test "$(git -C "$destination" rev-parse HEAD)" = "$pin"
+            git -C "$destination" show -s --format='%H %s'
+          }
+          clone_pin https://github.com/MeloPresto-LLC/melopresto-score.git "$SCORE_PIN" score
+          clone_pin https://github.com/MeloPresto-LLC/melopresto-alpha.git "$CORE_PIN" core
+      - name: Set up Rust and Qt
+        run: |
+          curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.87.0
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          python3 -m venv "$RUNNER_TEMP/aqt"
+          "$RUNNER_TEMP/aqt/bin/pip" install 'aqtinstall==3.3.0'
+          "$RUNNER_TEMP/aqt/bin/aqt" install-qt linux desktop "$QT_VERSION" linux_gcc_64 \
+            -O "$RUNNER_TEMP/qt" -m qt5compat qtnetworkauth qtshadertools qtwebsockets
+      - name: Configure, build app and translations, and install
+        run: |
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/score-cargo-target"
+          export Qt6_DIR="$RUNNER_TEMP/qt/$QT_VERSION/gcc_64/lib/cmake/Qt6"
+          test -f "$Qt6_DIR/Qt6Config.cmake"
+          rustc --version
+          cmake -S score -B score-build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE='-O2 -DNDEBUG' \
+            -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/qt/$QT_VERSION/gcc_64" \
+            -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/score-install" \
+            -DMELO_ROOT="$PWD/core" -DMUSE_MODULE_VST=ON
+          cmake --build score-build --target MuseScoreStudio translations --parallel 3
+          cmake --install score-build
+      - name: Verify installed manpage and executable
+        run: |
+          prefix="$RUNNER_TEMP/score-install"
+          shopt -s nullglob
+          manuals=("$prefix"/share/man/man1/mscore*.1.gz)
+          test "${#manuals[@]}" -ge 1
+          gzip -t "${manuals[@]}"
+          bins=("$prefix"/bin/mscore*)
+          test "${#bins[@]}" -ge 1
+          test -x "${bins[0]}"
+          export LD_LIBRARY_PATH="$RUNNER_TEMP/qt/$QT_VERSION/gcc_64/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+          "${bins[0]}" --long-version
+          "${bins[0]}" -o "$RUNNER_TEMP/score-proof.pdf" score/src/importexport/musicxml/tests/data/melo/v5/melo-multi-part-mixed.musicxml
+          "${bins[0]}" -o "$RUNNER_TEMP/score-proof.mscz" score/src/importexport/mei/tests/data/melo/v5/melo-synthetic.mei
+          test -s "$RUNNER_TEMP/score-proof.pdf"
+          test -s "$RUNNER_TEMP/score-proof.mscz"
