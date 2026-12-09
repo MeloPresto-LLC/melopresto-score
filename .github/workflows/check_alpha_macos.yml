@@ -97,3 +97,45 @@ jobs:
           "$mscore" -o "$RUNNER_TEMP/mei-to-native.mscz"             src/importexport/mei/tests/data/melo/v5/melo-synthetic.mei
           test -s "$RUNNER_TEMP/musicxml-to-pdf.pdf"
           test -s "$RUNNER_TEMP/mei-to-native.mscz"
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+
+      - name: Test synthetic MIDI through the real Score importer
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          python3 -m venv "$RUNNER_TEMP/melo-midi-venv"
+          source "$RUNNER_TEMP/melo-midi-venv/bin/activate"
+          python -m pip install -r melo-kernel/tools/musicxml_to_melo/requirements.txt lxml==6.1.2 jsonschema==4.26.0
+          export PYTHONPATH="$PWD/melo-kernel"
+          export SCORE_EXECUTABLE="$PWD/install-alpha-mac/mscore.app/Contents/MacOS/mscore"
+          python - <<'PY'
+          from fractions import Fraction
+          from pathlib import Path
+          from tempfile import TemporaryDirectory
+          import os
+          import mido
+          from lxml import etree
+          from tools.musicxml_to_melo.native_source import normalize as normalize_native
+          from tools.musicxml_to_melo.pop909_ready import MIDI_OPTIONS
+          from tools.musicxml_to_melo.symbolic_midi import normalize
+          with TemporaryDirectory() as d:
+              d=Path(d)
+              midi=mido.MidiFile(ticks_per_beat=480)
+              track=midi.add_track('Original synthetic test')
+              track.append(mido.MetaMessage('time_signature',numerator=4,denominator=4))
+              for pitch in (60,64,67,72):
+                  track.append(mido.Message('note_on',note=pitch,velocity=80,time=0))
+                  track.append(mido.Message('note_off',note=pitch,velocity=0,time=480))
+              source=d/'source.mid'; midi.save(source)
+              executable=Path(os.environ['SCORE_EXECUTABLE'])
+              preflight=d/'preflight.musicxml'
+              normalize_native(source,preflight,executable,midi_options=MIDI_OPTIONS)
+              parts=etree.parse(str(preflight)).getroot().findall('part')
+              assert len(parts)==1, 'One MIDI track must reconstruct as one Score part'
+              r=normalize(source,d/'verified.musicxml',executable,track_parts={0:parts[0].get('id')},onset_tolerance=Fraction(0),end_tolerance=Fraction(0))
+              assert r['source_attacks']==4 and r['comparison']['matched_attacks']==4
+              print('Four exact MIDI attacks and releases matched the native Score import.')
+          PY
