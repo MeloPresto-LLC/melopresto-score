@@ -1,90 +1,33 @@
-# ![MuseScore Studio](share/icons/musescore_logo_full.png)
+# MeloPresto Score
 
-Music notation and composition software
+MeloPresto Score is a desktop notation editor for the MeloPresto Music System, built on [MuseScore Studio](https://github.com/musescore/MuseScore). Use it to create and edit native `.meloscore` scores, read and write notation interchange files, and export PDF. This is a developer preview distributed as source, not a signed installer.
 
-[![License: GPL v3](https://img.shields.io/badge/License-GPL%20v3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0.en.html)
-[![Coverage](https://s3.us-east-1.amazonaws.com/extensions.musescore.org/test/code_coverage/coverage_badge.svg?)](https://github.com/musescore/MuseScore/actions/workflows/check_unit_tests.yml)
+| Start here | Where to go |
+| --- | --- |
+| Build Score and try an import or PDF export | [Developer build and verification guide](docs/SCORE-DEVELOPMENT.md) |
+| Find Jammer, MeloSinger, MeloPresto Synth, or the format converters | [MeloPresto Alpha repository](https://github.com/MeloPresto-LLC/melopresto-alpha) and [Alpha wiki](https://github.com/MeloPresto-LLC/melopresto-alpha/wiki) |
+| Report a Score problem or propose a patch | [Support](SUPPORT.md) and [Contributing](CONTRIBUTING.md) |
+| Report a vulnerability privately | [Security](SECURITY.md) |
 
-MuseScore Studio is an open source and free music notation software. For support, contribution, and bug reports visit MuseScore.org. Fork and make pull requests!
+## Get the code
 
-## Features
+```sh
+git clone --branch melo/main https://github.com/MeloPresto-LLC/melopresto-score.git
+cd melopresto-score
+```
 
-- WYSIWYG design, notes are entered on a "virtual notepaper"
-- TrueType font(s) for printing & display allows for high quality scaling to all sizes
-- Easy & fast note entry
-- Many editing functions
-- MusicXML import/export
-- MIDI (SMF) import/export
-- MEI import/export
-- MuseData import
-- MIDI input for note entry
-- Integrated sequencer and software synthesizer to play the score
-- Print or create PDF files
+The source depends on the MeloPresto Core library in the public Alpha repository. The [build guide](docs/SCORE-DEVELOPMENT.md) gives the exact Score and Core commits used in the hosted macOS check, and distinguishes that candidate from this branch.
 
-## More info
+## Where things live
 
-- [MuseScore Homepage](https://musescore.org)
-- [MuseScore Git workflow instructions](https://musescore.org/en/developers-handbook/git-workflow)
-- [How to compile MuseScore?](https://github.com/musescore/MuseScore/wiki/Set-up-developer-environment)
+| Path | Contents |
+| --- | --- |
+| [src/engraving/melo/](src/engraving/melo/) | Score’s bridge to Core, and staff, pitch-label and tuning integration |
+| [src/importexport/](src/importexport/) | File readers, writers and their tests |
+| [src/engraving/tests/](src/engraving/tests/) | Engraving and native score regression tests |
+| [fonts/melopresto-music/](fonts/melopresto-music/) | MeloPresto Music font materials |
+| [tools/melo/](tools/melo/) and [tools/run-tests.sh](tools/run-tests.sh) | Score-specific checks, package tools and an isolated test runner |
 
-## License
+## License and upstream
 
-MuseScore Studio is licensed under GPL version 3.0. See [license file](https://github.com/musescore/MuseScore/blob/master/LICENSE.txt) in the same directory.
-
-## Packages
-
-See [Code Structure on Wiki](https://github.com/musescore/MuseScore/wiki/CodeStructure)
-
-## Building
-
-**Read the [Compilation section](https://github.com/musescore/MuseScore/wiki/Set-up-developer-environment) of the [MuseScore Wiki](https://github.com/musescore/MuseScore/wiki) for a complete build walkthrough and a list of dependencies.**
-
-### Getting sources
-
-If using git to download repo of entire code history, type:
-
-    git clone https://github.com/musescore/MuseScore.git
-    cd MuseScore
-
-Otherwise, you can just download the latest source release tarball from the [Releases page](https://github.com/musescore/MuseScore/releases), and then from your download directory type:
-
-    tar xzf MuseScore-x.x.x.tar.gz
-    cd MuseScore-x.x.x
-
-### Release Build
-
-To compile MuseScore Studio for release, type:
-
-    cmake -P build.cmake -DCMAKE_BUILD_TYPE=Release
-
-If something goes wrong, append the word "clean" to the above command to delete the build subdirectory:
-
-    cmake -P build.cmake -DCMAKE_BUILD_TYPE=Release clean
-
-Then try running the first command again.
-
-### Running
-
-To start MuseScore Studio, type:
-
-    cmake -P build.cmake -DCMAKE_BUILD_TYPE=Release run
-
-Or run the compiled executable directly.
-
-### Debug Build
-
-A debug version can be built and run by replacing `-DCMAKE_BUILD_TYPE=Release`
-with `-DCMAKE_BUILD_TYPE=Debug` in the above commands.
-
-If you omit the `-DCMAKE_BUILD_TYPE` option entirely then `RelWithDebInfo` is
-used by default, as it provides a useful compromise between Release and Debug.
-
-### Testing
-
-See the [Unit tests section](https://github.com/musescore/MuseScore/wiki/Unit-tests) of the [MuseScore Wiki](https://github.com/musescore/MuseScore/wiki) for instructions on how to run the test suite.
-
-### Code Formatting
-
-Run `./hooks/install.sh` to install a pre-commit hook that will format your staged files. Requires that you install `uncrustify`.
-
-If you have problems, please report them. To uninstall, run `./hooks/uninstall.sh`.
+Score is a fork of MuseScore Studio. See [LICENSE.txt](LICENSE.txt); included fonts and third-party components retain their own license notices. Issues specific to this fork belong in [MeloPresto Alpha Issues](https://github.com/MeloPresto-LLC/melopresto-alpha/issues), not in the upstream MuseScore tracker.
