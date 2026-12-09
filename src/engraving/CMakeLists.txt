@@ -28,6 +28,16 @@ muse_module_add_qrc(engraving
     data/fonts/fonts_Smufl.qrc
 )
 
+set(melo_finale_font_resources)
+if (NOT MELO_PUBLIC_ALPHA)
+    list(APPEND melo_finale_font_resources
+        data/fonts/fonts_FinaleMaestro.qrc
+        data/fonts/fonts_FinaleBroadway.qrc
+    )
+else()
+    target_compile_definitions(engraving PRIVATE MELO_PUBLIC_ALPHA_BUILD)
+endif()
+
 # TODO: convert to target-based variant of qt_add_resources
 muse_module_add_qrc(engraving BIG_RESOURCES
     data/fonts/fonts_Bravura.qrc
@@ -41,8 +51,7 @@ muse_module_add_qrc(engraving BIG_RESOURCES
     data/fonts/fonts_MScore.qrc
     data/fonts/fonts_MuseJazz.qrc
     data/fonts/fonts_Petaluma.qrc
-    data/fonts/fonts_FinaleMaestro.qrc
-    data/fonts/fonts_FinaleBroadway.qrc
+    ${melo_finale_font_resources}
     data/fonts/fonts_Tabulature.qrc
 )
 

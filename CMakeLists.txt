@@ -183,10 +183,20 @@ set(QT_QPROCESS_SUPPORTED ON)
 set(QT_CONCURRENT_SUPPORTED ON)
 set(QT_NO_PRIVATE_MODULE_WARNING ON)
 
+option(MELO_PUBLIC_ALPHA "Omit unverified codecs and fonts from public Alpha builds" OFF)
+if (MELO_PUBLIC_ALPHA)
+    # SetupConfigure generates app_config.h, so set this before including it.
+    set(MUE_BUILD_IMPEXP_VIDEOEXPORT_MODULE OFF)
+endif()
 if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/SetupConfigure.local.cmake")
     include(${CMAKE_CURRENT_LIST_DIR}/SetupConfigure.local.cmake)
 else()
     include(SetupConfigure)
+endif()
+if (MELO_PUBLIC_ALPHA)
+    # Video export currently requires the AAC writer for its default audio track.
+    # Keep the remaining standalone audio exporters and live playback enabled.
+    set(MUE_BUILD_IMPEXP_VIDEOEXPORT_MODULE OFF)
 endif()
 
 set(MUSE_FRAMEWORK_SRC_PATH ${PROJECT_SOURCE_DIR}/src/framework)
