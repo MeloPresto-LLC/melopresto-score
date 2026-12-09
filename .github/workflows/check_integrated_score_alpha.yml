@@ -9,14 +9,14 @@ permissions:
 
 jobs:
   verify_macos:
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 60
     steps:
       - name: Check out Score
         uses: actions/checkout@v6
         with:
           persist-credentials: false
-          ref: 82b01d169369fce8869017437c551242e641c465
+          ref: d931702c41cb155bcc095b6bddc9be4539a78ed2
 
       - name: Require an immutable Core revision
         env:
@@ -44,7 +44,7 @@ jobs:
           CORE_REF: cdd1611c05fa2feffbf45584bdad97c6ae7397ca
         run: |
           test "$(git -C melo-kernel rev-parse HEAD)" = "$CORE_REF"
-          test "$(git rev-parse HEAD)" = 82b01d169369fce8869017437c551242e641c465
+          test "$(git rev-parse HEAD)" = d931702c41cb155bcc095b6bddc9be4539a78ed2
           git rev-parse HEAD
           git -C melo-kernel rev-parse HEAD
 
