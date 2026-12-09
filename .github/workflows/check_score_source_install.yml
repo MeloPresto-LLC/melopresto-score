@@ -60,7 +60,7 @@ jobs:
             -O "$RUNNER_TEMP/qt" -m qt5compat qtnetworkauth qtshadertools qtwebsockets
       - name: Configure, build app and translations, and install
         run: |
-          export CARGO_TARGET_DIR="$RUNNER_TEMP/score-cargo-target"
+          unset CARGO_TARGET_DIR
           export Qt6_DIR="$RUNNER_TEMP/qt/$QT_VERSION/gcc_64/lib/cmake/Qt6"
           test -f "$Qt6_DIR/Qt6Config.cmake"
           rustc --version
