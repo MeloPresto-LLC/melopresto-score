@@ -1,0 +1,146 @@
+name: 'Check: Score Alpha public Narrow Clef (macOS)'
+
+on:
+  push:
+    branches: ['alpha-rehearsal/score-public-narrow-20261209']
+
+permissions:
+  contents: read
+
+jobs:
+  verify_macos:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - name: Check out Score
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          ref: 82b01d169369fce8869017437c551242e641c465
+
+      - name: Require an immutable Core revision
+        env:
+          CORE_REF: cdd1611c05fa2feffbf45584bdad97c6ae7397ca
+        run: |
+          if [[ ! "$CORE_REF" =~ ^[0-9a-f]{40}$ ]]; then
+            echo 'Enter the full lowercase commit ID of the reviewed public MeloPresto Core.'
+            exit 1
+          fi
+          if [[ -f .github/alpha-core.sha ]] && [[ "$(cat .github/alpha-core.sha)" != "$CORE_REF" ]]; then
+            echo 'The requested Core commit does not match this Score revision’s Alpha pin.'
+            exit 1
+          fi
+
+      - name: Check out public MeloPresto Core
+        uses: actions/checkout@v6
+        with:
+          repository: MeloPresto-LLC/melopresto-alpha
+          ref: cdd1611c05fa2feffbf45584bdad97c6ae7397ca
+          path: melo-kernel
+          persist-credentials: false
+
+      - name: Confirm Core revision
+        env:
+          CORE_REF: cdd1611c05fa2feffbf45584bdad97c6ae7397ca
+        run: |
+          test "$(git -C melo-kernel rev-parse HEAD)" = "$CORE_REF"
+          test "$(git rev-parse HEAD)" = 82b01d169369fce8869017437c551242e641c465
+          git rev-parse HEAD
+          git -C melo-kernel rev-parse HEAD
+
+      - name: Set up Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.10.2'
+          host: mac
+          target: desktop
+          arch: clang_64
+          modules: 'qt5compat qtnetworkauth qtshadertools qtwebsockets'
+          cache: true
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Check CMake checkout selection
+        run: python3 tools/test_melo_bridge_configure.py
+
+      - name: Build and install locally on the runner
+        run: |
+          cmake -S . -B build-alpha-mac -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$(qtpaths --query QT_INSTALL_PREFIX)" \
+            -DCMAKE_INSTALL_PREFIX="$PWD/install-alpha-mac" \
+            -DMELO_PUBLIC_ALPHA=ON -DMUSE_ENABLE_UNIT_TESTS=ON -DMUE_BUILD_ENGRAVING_TESTS=ON -DMUSE_MODULE_VST=ON -DMELO_ROOT="$PWD/melo-kernel"
+          cmake --build build-alpha-mac --target mscore translations --parallel 3
+          cmake --install build-alpha-mac
+
+      - name: Reject excluded codec and fonts
+        run: |
+          mscore="$PWD/install-alpha-mac/mscore.app/Contents/MacOS/mscore"
+          nm "$mscore" > "$RUNNER_TEMP/score-symbols.txt"
+          if grep -E '(_aacEnc(Open|Encode|Close|Info)|_aacEncoder_SetParam)$' "$RUNNER_TEMP/score-symbols.txt" ||
+             find install-alpha-mac -iname '*finalemaestro*' -o -iname '*finalebroadway*' | grep -q .; then
+            echo 'An excluded codec or font was present in the public Alpha build.'
+            exit 1
+          fi
+
+      - name: Smoke-test the built Alpha
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          mscore="$PWD/install-alpha-mac/mscore.app/Contents/MacOS/mscore"
+          "$mscore" --long-version
+          "$mscore" -o "$RUNNER_TEMP/musicxml-to-pdf.pdf"             src/importexport/musicxml/tests/data/melo/v5/melo-multi-part-mixed.musicxml
+          "$mscore" -o "$RUNNER_TEMP/mei-to-native.mscz"             src/importexport/mei/tests/data/melo/v5/melo-synthetic.mei
+          test -s "$RUNNER_TEMP/musicxml-to-pdf.pdf"
+          test -s "$RUNNER_TEMP/mei-to-native.mscz"
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+
+      - name: Test synthetic MIDI through the real Score importer
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          python3 -m venv "$RUNNER_TEMP/melo-midi-venv"
+          source "$RUNNER_TEMP/melo-midi-venv/bin/activate"
+          python -m pip install -r melo-kernel/tools/musicxml_to_melo/requirements.txt lxml==6.1.2 jsonschema==4.26.0
+          export PYTHONPATH="$PWD/melo-kernel"
+          export SCORE_EXECUTABLE="$PWD/install-alpha-mac/mscore.app/Contents/MacOS/mscore"
+          python - <<'PY'
+          from fractions import Fraction
+          from pathlib import Path
+          from tempfile import TemporaryDirectory
+          import os
+          import mido
+          from lxml import etree
+          from tools.musicxml_to_melo.native_source import normalize as normalize_native
+          from tools.musicxml_to_melo.pop909_ready import MIDI_OPTIONS
+          from tools.musicxml_to_melo.symbolic_midi import normalize
+          with TemporaryDirectory() as d:
+              d=Path(d)
+              midi=mido.MidiFile(ticks_per_beat=480)
+              track=midi.add_track('Original synthetic test')
+              track.append(mido.MetaMessage('time_signature',numerator=4,denominator=4))
+              for pitch in (60,64,67,72):
+                  track.append(mido.Message('note_on',note=pitch,velocity=80,time=0))
+                  track.append(mido.Message('note_off',note=pitch,velocity=0,time=480))
+              source=d/'source.mid'; midi.save(source)
+              executable=Path(os.environ['SCORE_EXECUTABLE'])
+              preflight=d/'preflight.musicxml'
+              normalize_native(source,preflight,executable,midi_options=MIDI_OPTIONS)
+              parts=etree.parse(str(preflight)).getroot().findall('part')
+              assert len(parts)==1, 'One MIDI track must reconstruct as one Score part'
+              r=normalize(source,d/'verified.musicxml',executable,track_parts={0:parts[0].get('id')},onset_tolerance=Fraction(0),end_tolerance=Fraction(0))
+              assert r['source_attacks']==4 and r['comparison']['matched_attacks']==4
+              print('Four exact MIDI attacks and releases matched the native Score import.')
+          PY
+
+      - name: Verify the Narrow Clef geometry and partial staff closures
+        env:
+          QT_QPA_PLATFORM: offscreen
+          BUILD_DIR: build-alpha-mac
+        run: |
+          cmake --build build-alpha-mac --target engraving_tests --parallel 3
+          bash tools/run-tests.sh engraving_tests --gtest_filter='Engraving_MeloStaffM8BandElisionTests.m8DoRowsCarryRedLinesCrescentHornsAndDoDots:Engraving_MeloStaffM8BandElisionTests.m8PartialStaffEdgesPreserveRealRatioLinesAndLocalCrescentClosures' | tee "$RUNNER_TEMP/narrow-clef-tests.log"
+          grep -E 'PASSED.*2 tests' "$RUNNER_TEMP/narrow-clef-tests.log"
