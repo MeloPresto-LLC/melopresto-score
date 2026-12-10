@@ -691,7 +691,7 @@ TEST(MeloStaffTests, dyadHeadClusteringIsCentsTrueAcrossTunings)
 
 // ---------------------------------------------------------------------
 // Milestone 4 — stacked partial staves instead of ledger lines; header
-// on every system (owner decisions 2026-08-15, J4.001 closure).
+// on every system.
 // ---------------------------------------------------------------------
 namespace {
 using Segs = std::vector<StaffType::MeloSegment>;
