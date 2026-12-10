@@ -136,7 +136,7 @@ jobs:
           extracted="$RUNNER_TEMP/score-extracted/MeloPresto Score.app"
           codesign --verify --deep --strict "$extracted"
           binary="$extracted/Contents/MacOS/mscore"
-          lipo -verify_arch "$EXPECTED_ARCH" "$binary"
+          lipo "$binary" -verify_arch "$EXPECTED_ARCH"
           if otool -L "$binary" | grep -E '/(opt/homebrew|usr/local|Users/runner)/'; then exit 1; fi
           env -i HOME="$HOME" PATH=/usr/bin:/bin QT_QPA_PLATFORM=offscreen "$binary" --long-version
           env -i HOME="$HOME" PATH=/usr/bin:/bin QT_QPA_PLATFORM=offscreen "$binary" -o "$RUNNER_TEMP/packaged-musicxml.pdf" "$PWD/src/importexport/musicxml/tests/data/melo/v5/melo-multi-part-mixed.musicxml"
