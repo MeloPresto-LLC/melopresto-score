@@ -1862,6 +1862,10 @@ TEST(MeloStaffTests, changeIndicatorTransportCarriesTheKernelTerrainVerbatim)
     melo::ChangeIndicator same;
     ASSERT_TRUE(melo::changeIndicator(oldS, oldS, u"melo-canonical-solfa", same));
     EXPECT_TRUE(same.empty());
+    model.arrows.clear();
+    ASSERT_TRUE(melo::changeIndicator(oldS, newS, u"melo-canonical-solfa", same));
+    ASSERT_EQ(same.arrows.size(), 1u);
+    EXPECT_EQ(same.arrows[0].to.label, u"La");
     melo::ChangeIndicator bad;
     EXPECT_FALSE(melo::changeIndicator(u"{nope", newS, u"melo-canonical-solfa", bad));
     melo::ConnectorGlyph head;

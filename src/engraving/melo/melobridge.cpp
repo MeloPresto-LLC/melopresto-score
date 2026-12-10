@@ -8,6 +8,8 @@
 #include "melobridge.h"
 
 #include <cmath>
+#include <map>
+#include <tuple>
 
 #include "serialization/json.h"
 #include "translation.h"
@@ -731,6 +733,16 @@ static void readTonicPitchLabel(const JsonObject& o, TonicPitchLabel& out)
 bool changeIndicator(const String& oldStateJson, const String& newStateJson, const String& packId, ChangeIndicator& out,
                      String* error)
 {
+    // Layout asks again for each note on the same section boundary. The
+    // Kernel result depends only on these values. Keep successful results
+    // by value so edits, label changes and caller mutations remain isolated.
+    using Key = std::tuple<String, String, String>;
+    static thread_local std::map<Key, ChangeIndicator> recent;
+    const Key key(oldStateJson, newStateJson, packId);
+    if (auto it = recent.find(key); it != recent.end()) {
+        out = it->second;
+        return true;
+    }
     String envelope = String(u"{\"abi\":2,\"op\":\"change_indicator\",\"old_state\":%1,\"new_state\":%2%3}")
                       .arg(oldStateJson).arg(newStateJson).arg(packField(packId));
     const String response = callBridge(envelope);
@@ -777,6 +789,10 @@ bool changeIndicator(const String& oldStateJson, const String& newStateJson, con
         arrow.trumps = a.value("trumps").toString();
         out.arrows.push_back(arrow);
     }
+    if (recent.size() >= 128) {
+        recent.clear();
+    }
+    recent.emplace(key, out);
     return true;
 }
 

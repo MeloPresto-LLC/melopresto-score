@@ -9,7 +9,7 @@
       <chord dur="2">
         <verse n="1"><syl>songs</syl></verse>
         <verse n="2"><syl>words</syl></verse>
-        <note pname="c" oct="4"/><note pname="c" oct="5"/>
+        <note pname="c" oct="4" cue="true" type="example mscore-no-play"/><note pname="c" oct="5"/>
       </chord>
       <chord dur="2">
         <note pname="d" oct="4"><verse n="1"><syl>care</syl></verse></note>

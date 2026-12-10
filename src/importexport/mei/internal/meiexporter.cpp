@@ -1474,6 +1474,13 @@ bool MeiExporter::writeNote(const Note* note, const Chord* chord, const Staff* s
     }
     Convert::colorToMEI(note, meiNote);
     std::string xmlId = this->getXmlIdFor(note, 'n');
+    if (note->isSmall() || chord->isSmall()) {
+        meiNote.SetCue(libmei::BOOLEAN_true);
+    }
+    if (!note->play()) {
+        const std::string types = meiNote.GetType();
+        meiNote.SetType(types.empty() ? "mscore-no-play" : types + " mscore-no-play");
+    }
     meiNote.Write(m_currentNode, xmlId);
     m_melo.onNote(note, xmlId);
     if (!isChord) {

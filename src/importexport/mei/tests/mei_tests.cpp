@@ -915,6 +915,24 @@ TEST_F(Mei_Tests, unclassifiedMelodyHasVisibleStaffWithoutInventingAnalysis)
     EXPECT_TRUE(type->meloTonicAmbit().isEmpty());
 }
 
+TEST_F(Mei_Tests, graceInTupletBelongsOnlyToItsMainChord)
+{
+    auto import = [](MasterScore* score, const muse::io::path_t& input) {
+        MeiReader reader(nullptr);
+        return reader.import(score, input);
+    };
+    std::unique_ptr<MasterScore> score(ScoreRW::readScore(MEI_DIR + u"grace-in-tuplet.mei", false, import));
+    ASSERT_TRUE(score);
+    Segment* first = score->firstSegment(SegmentType::ChordRest);
+    ASSERT_TRUE(first);
+    Segment* second = first->next1(SegmentType::ChordRest);
+    ASSERT_TRUE(second && second->element(0) && second->element(0)->isChord());
+    Chord* chord = toChord(second->element(0));
+    ASSERT_TRUE(chord->tuplet());
+    ASSERT_EQ(chord->graceNotes().size(), 1u);
+    EXPECT_EQ(chord->graceNotes().front()->tuplet(), nullptr);
+}
+
 TEST_F(Mei_Tests, readsVersesOnChordAndMemberNote)
 {
     auto import = [](MasterScore* score, const muse::io::path_t& input) {
@@ -926,6 +944,9 @@ TEST_F(Mei_Tests, readsVersesOnChordAndMemberNote)
     Segment* first = score->firstSegment(SegmentType::ChordRest);
     ASSERT_TRUE(first && first->element(0) && first->element(0)->isChord());
     EXPECT_EQ(toChord(first->element(0))->lyrics().size(), 2u);
+    EXPECT_FALSE(toChord(first->element(0))->downNote()->play());
+    EXPECT_TRUE(toChord(first->element(0))->downNote()->isSmall());
+    EXPECT_TRUE(toChord(first->element(0))->upNote()->play());
     Segment* second = first->next1(SegmentType::ChordRest);
     ASSERT_TRUE(second && second->element(0) && second->element(0)->isChord());
     EXPECT_EQ(toChord(second->element(0))->lyrics().size(), 1u);
