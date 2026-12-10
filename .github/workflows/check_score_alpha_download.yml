@@ -1,0 +1,182 @@
+name: 'Package MeloPresto Score Alpha for macOS'
+
+on:
+  push:
+    branches: ['alpha-rehearsal/score-download-20261210']
+
+permissions:
+  contents: read
+
+jobs:
+  verify_macos:
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15-intel
+            architecture: x86_64
+          - runner: macos-15
+            architecture: arm64
+    timeout-minutes: 85
+    steps:
+      - name: Check out Score
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          ref: 1578140e02a88f45cabb28741a4cbe8fd008e257
+
+      - name: Require an immutable Core revision
+        env:
+          CORE_REF: cdd1611c05fa2feffbf45584bdad97c6ae7397ca
+        run: |
+          if [[ ! "$CORE_REF" =~ ^[0-9a-f]{40}$ ]]; then
+            echo 'Enter the full lowercase commit ID of the reviewed public MeloPresto Core.'
+            exit 1
+          fi
+          if [[ -f .github/alpha-core.sha ]] && [[ "$(cat .github/alpha-core.sha)" != "$CORE_REF" ]]; then
+            echo 'The requested Core commit does not match this Score revision’s Alpha pin.'
+            exit 1
+          fi
+
+      - name: Check out public MeloPresto Core
+        uses: actions/checkout@v6
+        with:
+          repository: MeloPresto-LLC/melopresto-alpha
+          ref: cdd1611c05fa2feffbf45584bdad97c6ae7397ca
+          path: melo-kernel
+          persist-credentials: false
+
+      - name: Confirm Core revision
+        env:
+          CORE_REF: cdd1611c05fa2feffbf45584bdad97c6ae7397ca
+        run: |
+          test "$(git -C melo-kernel rev-parse HEAD)" = "$CORE_REF"
+          test "$(git rev-parse HEAD)" = 1578140e02a88f45cabb28741a4cbe8fd008e257
+          git rev-parse HEAD
+          git -C melo-kernel rev-parse HEAD
+
+      - name: Set up Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.10.2'
+          host: mac
+          target: desktop
+          arch: clang_64
+          modules: 'qt5compat qtnetworkauth qtshadertools qtwebsockets'
+          cache: true
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Check CMake checkout selection
+        run: python3 tools/test_melo_bridge_configure.py
+
+      - name: Build and install locally on the runner
+        run: |
+          cmake -S . -B build-alpha-mac -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$(qtpaths --query QT_INSTALL_PREFIX)" \
+            -DCMAKE_INSTALL_PREFIX="$PWD/install-alpha-mac" \
+            -DMELO_PUBLIC_ALPHA=ON -DMUSE_ENABLE_UNIT_TESTS=OFF -DMUE_BUILD_ENGRAVING_TESTS=OFF -DMUSE_MODULE_VST=ON -DMELO_ROOT="$PWD/melo-kernel"
+          cmake --build build-alpha-mac --target mscore translations --parallel 3
+          cmake --install build-alpha-mac
+
+      - name: Reject excluded codec and fonts
+        run: |
+          mscore="$PWD/install-alpha-mac/mscore.app/Contents/MacOS/mscore"
+          nm "$mscore" > "$RUNNER_TEMP/score-symbols.txt"
+          if grep -E '(_aacEnc(Open|Encode|Close|Info)|_aacEncoder_SetParam)$' "$RUNNER_TEMP/score-symbols.txt" ||
+             find install-alpha-mac -iname '*finalemaestro*' -o -iname '*finalebroadway*' | grep -q .; then
+            echo 'An excluded codec or font was present in the public Alpha build.'
+            exit 1
+          fi
+
+      - name: Smoke-test the built Alpha
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          mscore="$PWD/install-alpha-mac/mscore.app/Contents/MacOS/mscore"
+          "$mscore" --long-version
+          "$mscore" -o "$RUNNER_TEMP/musicxml-to-pdf.pdf"             src/importexport/musicxml/tests/data/melo/v5/melo-multi-part-mixed.musicxml
+          "$mscore" -o "$RUNNER_TEMP/mei-to-native.mscz"             src/importexport/mei/tests/data/melo/v5/melo-synthetic.mei
+          test -s "$RUNNER_TEMP/musicxml-to-pdf.pdf"
+          test -s "$RUNNER_TEMP/mei-to-native.mscz"
+
+      - name: Package and smoke-test the extracted app
+        env:
+          EXPECTED_ARCH: ${{ matrix.architecture }}
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = "$EXPECTED_ARCH"
+          export QT_QPA_PLATFORM=offscreen
+          app="$PWD/install-alpha-mac/mscore.app"
+          ql="$app/Contents/PlugIns/MuseScoreQuickLookPreviewExtension.appex/Contents/MacOS/MuseScoreQuickLookPreviewExtension"
+          args=(-verbose=2 -qmldir="$PWD")
+          if [[ -f "$ql" ]]; then args+=(-executable="$ql"); fi
+          macdeployqt "$app" "${args[@]}"
+          if [[ -d "$app/Contents/Resources/qml" ]]; then
+            mv "$app/Contents/Resources/qml" "$app/Contents/Resources/qml_mu"
+            sed -i '' 's:Resources/qml:Resources/qml_mu:g' "$app/Contents/Resources/qt.conf"
+          fi
+          mkdir -p "$app/Contents/Resources/Licenses"
+          cp fonts/melopresto-music/OFL.txt "$app/Contents/Resources/Licenses/MeloPrestoMusic-OFL.txt"
+          codesign --force --deep --sign - "$app"
+          codesign --verify --deep --strict "$app"
+          staging="$RUNNER_TEMP/score-stage"
+          payload="$RUNNER_TEMP/score-payload"
+          mkdir -p "$staging" "$payload"
+          ditto "$app" "$staging/MeloPresto Score.app"
+          cp LICENSE.txt "$staging/Score-GPL-3.0.txt"
+          cp melo-kernel/RUST_THIRD_PARTY_NOTICES.md "$staging/Core-Rust-Notices.md"
+          printf 'Score source: https://github.com/MeloPresto-LLC/melopresto-score/tree/%s\nCore source: https://github.com/MeloPresto-LLC/melopresto-alpha/tree/%s\nThe app is ad hoc signed and is not notarized.\n' "$(git rev-parse HEAD)" "$(git -C melo-kernel rev-parse HEAD)" > "$staging/SOURCE.txt"
+          package="MeloPresto-Score-alpha-mac-$EXPECTED_ARCH.zip"
+          ditto -c -k "$staging" "$payload/$package"
+          mkdir "$RUNNER_TEMP/score-extracted"
+          ditto -x -k "$payload/$package" "$RUNNER_TEMP/score-extracted"
+          extracted="$RUNNER_TEMP/score-extracted/MeloPresto Score.app"
+          codesign --verify --deep --strict "$extracted"
+          binary="$extracted/Contents/MacOS/mscore"
+          lipo -verify_arch "$EXPECTED_ARCH" "$binary"
+          if otool -L "$binary" | grep -E '/(opt/homebrew|usr/local|Users/runner)/'; then exit 1; fi
+          env -i HOME="$HOME" PATH=/usr/bin:/bin QT_QPA_PLATFORM=offscreen "$binary" --long-version
+          env -i HOME="$HOME" PATH=/usr/bin:/bin QT_QPA_PLATFORM=offscreen "$binary" -o "$RUNNER_TEMP/packaged-musicxml.pdf" "$PWD/src/importexport/musicxml/tests/data/melo/v5/melo-multi-part-mixed.musicxml"
+          env -i HOME="$HOME" PATH=/usr/bin:/bin QT_QPA_PLATFORM=offscreen "$binary" -o "$RUNNER_TEMP/packaged-mei.mscz" "$PWD/src/importexport/mei/tests/data/melo/v5/melo-synthetic.mei"
+          test -s "$RUNNER_TEMP/packaged-musicxml.pdf"
+          test -s "$RUNNER_TEMP/packaged-mei.mscz"
+          (cd "$payload" && shasum -a 256 "$package" > SHA256SUMS.txt && tar -cf "$RUNNER_TEMP/score-package.tar" "$package" SHA256SUMS.txt)
+          cat > "$RUNNER_TEMP/recipient.pem" <<'CERTIFICATE'
+          -----BEGIN CERTIFICATE-----
+          MIIERzCCAq+gAwIBAgIUawN4F6Tpb1blHlYCXnKnXwBTe1kwDQYJKoZIhvcNAQEL
+          BQAwMzExMC8GA1UEAwwoTWVsb1ByZXN0byBBbHBoYSBwYWNrYWdlIHJldmlldyBl
+          bnZlbG9wZTAeFw0yNjEyMDkwOTExMDZaFw0yNjEyMTQwOTExMDZaMDMxMTAvBgNV
+          BAMMKE1lbG9QcmVzdG8gQWxwaGEgcGFja2FnZSByZXZpZXcgZW52ZWxvcGUwggGi
+          MA0GCSqGSIb3DQEBAQUAA4IBjwAwggGKAoIBgQC8+AncUJw1ylr7zo+bpl4kuzGJ
+          sQhvwynQ9L9nQKuqz+/Hmo53ExbYkL7AFFvQsBvjGJ5h8eSFmWtpwdBRONiTbh66
+          00mVqsZ0LQtXNyezRoejsCpUOKTmug5mZ7hnWNirmVkizGf6+29V96eCBao7/dvn
+          M/6593MBnIV9cfu+dVe8D51yT1/DYZDQdhpcuVATGKMVlz45o6IRnGgL6Nu13gz+
+          AXMTkoZabuqoZABcHoYldSEH4+nPtAGPhZ5yy587lh1IWH/nrCyZz1wMaYDavJNf
+          zQR+n1XBZehcHczpjc1Z9U3wUUqhjVMJgjJPnQbqLTqaxYSQk0sfz4DDo/AhW3g9
+          +7Wwl61wuUig9hvvqMqnNXYjcdL+7qzbXtMiZqUFaD1IQ7zN+7NZ8UOIxZBMluEg
+          TcKAqzzCd8UG5t/NU39smV43wB991Z6iNxMmCH1/5hPLEzJt4KLVfbtBKMjnk8gT
+          +XOib8fbgwNfxPBDgc9//vtW26MfvQjwHy7PN6ECAwEAAaNTMFEwHQYDVR0OBBYE
+          FFR9WViqULFtsxDdoJX5h9Mt/xUDMB8GA1UdIwQYMBaAFFR9WViqULFtsxDdoJX5
+          h9Mt/xUDMA8GA1UdEwEB/wQFMAMBAf8wDQYJKoZIhvcNAQELBQADggGBAIOTaPjS
+          17XP3tAqbcDMlCSC3nmTdkuswv5jS+597x0pm31yAxtdMQ+B+hJTZiu+amzb/LFV
+          8ZUDqRN6b8xBcA/QxoBhxl7EKdxUHDi92eAiBHtEpSA4O3o0w7AeOBwKh2kKPihF
+          aqhzJy3FgFKeOH7Ii5vFlz/QqM7R6EIFXldmwb8kFSPppYYOiPUIEk08w98T634W
+          q6paC7eel9ZlgDW5Grwk/6iEpL/p4/97NUyZi2RHk6+2ofZgsVJkm5bzeSBfxUNU
+          x/xWLj2+FAhSG6dynqFb9b8+rAX0VlVtyZLNpa3lS1THJo0lIAOdjHfFBRbGA1iG
+          9Zj5/YtW8PY7U3e5wrU82Fo0om3FiiaUlDs+WkqqjacyxBXkza7dzfVIcjiG5xro
+          SLnove0LLlyDA5fwfvflojZpQx4AEejhHz53MhC6DP9igkDcoE7cmvV04cZMYL12
+          JxkvBMcmRl+t+9p1uR8PtBzgpXf12uGBPb9U3bA2FYdb3xw/h0TKHfczHw==
+          -----END CERTIFICATE-----
+          CERTIFICATE
+          "$(brew --prefix openssl@3)/bin/openssl" cms -encrypt -binary -aes-256-gcm -in "$RUNNER_TEMP/score-package.tar" -outform DER -out "$RUNNER_TEMP/sealed-score-$EXPECTED_ARCH.cms" "$RUNNER_TEMP/recipient.pem"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sealed-score-${{ matrix.architecture }}
+          path: ${{ runner.temp }}/sealed-score-${{ matrix.architecture }}.cms
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 3
