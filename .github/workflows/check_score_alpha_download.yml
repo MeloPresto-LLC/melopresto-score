@@ -137,7 +137,11 @@ jobs:
           codesign --verify --deep --strict "$extracted"
           binary="$extracted/Contents/MacOS/mscore"
           lipo "$binary" -verify_arch "$EXPECTED_ARCH"
-          if otool -L "$binary" | grep -E '/(opt/homebrew|usr/local|Users/runner)/'; then exit 1; fi
+          otool -L "$binary" > "$RUNNER_TEMP/score-linked-libraries.txt"
+          if tail -n +2 "$RUNNER_TEMP/score-linked-libraries.txt" | grep -E '/(opt/homebrew|usr/local|Users/runner)/'; then
+            echo 'Score has an unpackaged dependency on the build host.'
+            exit 1
+          fi
           env -i HOME="$HOME" PATH=/usr/bin:/bin QT_QPA_PLATFORM=offscreen "$binary" --long-version
           env -i HOME="$HOME" PATH=/usr/bin:/bin QT_QPA_PLATFORM=offscreen "$binary" -o "$RUNNER_TEMP/packaged-musicxml.pdf" "$PWD/src/importexport/musicxml/tests/data/melo/v5/melo-multi-part-mixed.musicxml"
           env -i HOME="$HOME" PATH=/usr/bin:/bin QT_QPA_PLATFORM=offscreen "$binary" -o "$RUNNER_TEMP/packaged-mei.mscz" "$PWD/src/importexport/mei/tests/data/melo/v5/melo-synthetic.mei"
