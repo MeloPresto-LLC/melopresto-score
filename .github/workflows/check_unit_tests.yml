@@ -7,11 +7,6 @@ on:
   # melopresto-score: the upstream Thursday coverage schedule is removed (needs upstream S3 secrets).
   workflow_dispatch:
     inputs:
-      kernel_ref:
-        description: 'Kernel branch or commit to validate with this Score revision'
-        required: false
-        type: string
-        default: main
       code_coverage:
         description: 'Enable code coverage'
         required: false
@@ -67,17 +62,21 @@ jobs:
       run: |
         bash ./buildscripts/ci/linux/setup.sh
 
-    # melopresto-score: the engraving module links the MeloPresto Kernel's
-    # melo-musescore-bridge staticlib (built by cargo during CMake configure,
-    # see src/engraving/melo/SetupMeloBridge.cmake). The Kernel repository is
-    # private: JIMS_KERNEL_TOKEN is a fine-grained PAT with read-only
-    # Contents access to JimPlamondon/melopresto, stored as a repository secret.
-    - name: Clone MeloPresto Kernel (melopresto)
+    - name: Read the public Core revision
+      id: core
+      run: |
+        ref="$(cat .github/alpha-core.sha)"
+        if [[ ! "$ref" =~ ^[0-9a-f]{40}$ ]]; then
+          echo 'The Core pin must be a full commit ID.'
+          exit 1
+        fi
+        echo "ref=$ref" >> "$GITHUB_OUTPUT"
+    - name: Check out the public MeloPresto Core
       uses: actions/checkout@v6
       with:
-        repository: JimPlamondon/melopresto
-        ref: ${{ inputs.kernel_ref || 'main' }}
-        token: ${{ secrets.JIMS_KERNEL_TOKEN }}
+        repository: MeloPresto-LLC/melopresto-alpha
+        ref: ${{ steps.core.outputs.ref }}
+        persist-credentials: false
         path: melo-kernel
     - name: Setup Rust (MeloPresto bridge)
       uses: dtolnay/rust-toolchain@stable

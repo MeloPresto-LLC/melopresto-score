@@ -3417,7 +3417,7 @@ void TDraw::draw(const StaffLines* item, Painter* painter, const PaintOptions& o
             // support lines. Draw every Do-to-Do crescent whose period
             // intersects the segment. Each crescent is clipped to the
             // segment band and closed by a horizontal line wherever a
-            // segment edge cuts through it (the patent mechanism, J4.001).
+            // segment edge cuts through it.
             for (const StaffType::MeloFrameBand& band : view.bands) {
                 for (const StaffType::MeloSegment& segment : band.segments) {
                     double periodFloor = origins.doCentsAboveExtentLower
