@@ -793,9 +793,9 @@ void StaffType::setMeloStateJson(const String& s)
     }
 }
 
-// A wide melody can have no valid binary tonic-ambit classification.
-// Request centered frame geometry from the Kernel for display only. Keep
-// the authored analysis absent and pass the entire slice and extent as usual.
+// When a score omits the analysis, request centered frame geometry for
+// display only. Preserve the absent analysis and the full written extent.
+// Either musical category can span any number of octaves.
 static muse::String frameAmbit(const StaffType* type)
 {
     const auto& token = type->meloTonicAmbit();
