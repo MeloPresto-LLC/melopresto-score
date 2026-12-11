@@ -1,6 +1,6 @@
 # MeloPresto Score
 
-MeloPresto Score is a desktop notation editor for the MeloPresto Music System, built on [MuseScore Studio](https://github.com/musescore/MuseScore). Use it to create and edit native `.meloscore` scores, read and write notation interchange files, and export PDF. This is a developer preview distributed as source, not a signed installer.
+MeloPresto Score is a desktop notation editor for the MeloPresto Music System, built on [MuseScore Studio](https://github.com/musescore/MuseScore). Use it to create and edit native `.meloscore` scores, read and write notation interchange files, and export PDF. This is a developer preview. Get the [notarized Apple silicon or Intel Mac download](https://github.com/MeloPresto-LLC/melopresto-alpha/releases/tag/alpha-2026-12-11-r2), or build from source below.
 
 | Start here | Where to go |
 | --- | --- |
