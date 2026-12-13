@@ -7539,7 +7539,12 @@ Note* MusicXmlParserPass2::note(const String& partId,
             addGraceChordsBefore(c, gcl);
         }
 
-        if (mnd.calculatedDuration().isValid()
+        const bool afterByStealTime = graceStealPrevious >= 0.0 && c && c->noteType() != NoteType::ACCIACCATURA;
+        const bool isAfterGrace = grace && graceStealFollowing < 0.0 && (afterByStealTime || notations.mustStopGraceAfter());
+        // An after-grace has a written type but no metered duration. Do not
+        // replace its scheduled playback with a zero-length custom event.
+        if (!isAfterGrace
+            && mnd.calculatedDuration().isValid()
             && mnd.specifiedDuration().isValid()
             && mnd.calculatedDuration().isNotZero()
             && mnd.calculatedDuration() != mnd.specifiedDuration()) {
