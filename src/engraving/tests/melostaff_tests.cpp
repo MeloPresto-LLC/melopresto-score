@@ -2229,8 +2229,8 @@ TEST(MeloStaffTests, scaleDotRightLabelRoomKeepsRightHandNamesOffTheCrescentClef
 // The room is reserved in the system's left margin, so the wider header
 // stays clear of what stands beside it. With instrument names and a bracket
 // (four voices): each name keeps the distance from the header's left edge
-// that it has with the setting off, and the bracket, which stands at the
-// start of the staff lines, keeps its distance from that start.
+// that it has with the setting off, and the bracket remains clear of
+// the entire header, even as the scale-dot label room changes.
 TEST(MeloStaffTests, scaleDotRightLabelRoomKeepsInstrumentNamesAndBracketClear)
 {
     Score* score = ScoreRW::readScore(u"melostaff_data/m9-satb-hymn.mscx");
@@ -2244,13 +2244,11 @@ TEST(MeloStaffTests, scaleDotRightLabelRoomKeepsInstrumentNamesAndBracketClear)
         Gaps out;
         const System* system = score->firstMeasure()->system();
         double headLeft = 0.0;
-        double staffStart = 0.0;
         bool haveHead = false;
         for (staff_idx_t i = 0; i < score->nstaves(); ++i) {
             const StaffLines* lines = score->firstMeasure()->staffLines(i);
             const double left = lines->pagePos().x() + lines->ldata()->bbox().left();
             headLeft = haveHead ? std::min(headLeft, left) : left;
-            staffStart = lines->pagePos().x();
             haveHead = true;
         }
         for (staff_idx_t i = 0; i < score->nstaves(); ++i) {
@@ -2259,7 +2257,7 @@ TEST(MeloStaffTests, scaleDotRightLabelRoomKeepsInstrumentNamesAndBracketClear)
             }
         }
         for (const Bracket* bracket : system->brackets()) {
-            out.brackets.push_back(staffStart - bracket->pageBoundingRect().right());
+            out.brackets.push_back(headLeft - (bracket->pagePos().x() + bracket->shape().right()));
         }
         return out;
     };
@@ -2274,7 +2272,8 @@ TEST(MeloStaffTests, scaleDotRightLabelRoomKeepsInstrumentNamesAndBracketClear)
         EXPECT_GE(on.names[i], -EPS) << "instrument name " << i;
     }
     for (size_t i = 0; i < off.brackets.size(); ++i) {
-        EXPECT_NEAR(on.brackets[i], off.brackets[i], EPS) << "bracket " << i;
+        EXPECT_GE(off.brackets[i], -EPS) << "bracket " << i << " without extra label room";
+        EXPECT_GE(on.brackets[i], -EPS) << "bracket " << i << " with extra label room";
     }
     delete score;
 }

@@ -2342,22 +2342,31 @@ void SystemLayout::layoutSystem(System* system, LayoutContext& ctx, double xo1, 
     // 2 indicator widths beyond the clef's leftmost extent). Reserve
     // that width in every system's left margin so the header stays on
     // the page beyond system 1. Widths mirror TLayout::layoutForWidth.
-    {
-        double meloHeader = 0.0;
-        for (size_t staffIdx = 0; staffIdx < nstaves; ++staffIdx) {
-            const Staff* jstaff = ctx.dom().staff(staffIdx);
-            const StaffType* jst = jstaff ? jstaff->staffType(Fraction(0, 1)) : nullptr;
-            if (jst && jst->isMelo()) {
-                const double sp = jstaff->spatium(Fraction(0, 1));
-                meloHeader = std::max(meloHeader,
-                                      jst->meloHeaderGeometry(sp, jstaff->score()->style().defaultSpatium(),
-                                                              &jst->meloFrameView(jstaff->score(), jstaff->idx(), system),
-                                                              jstaff).headerWidth);
+    double meloHeader = 0.0;
+    for (size_t staffIdx = 0; staffIdx < nstaves; ++staffIdx) {
+        const Staff* jstaff = ctx.dom().staff(staffIdx);
+        const StaffType* jst = jstaff ? jstaff->staffType(Fraction(0, 1)) : nullptr;
+        if (jst && jst->isMelo()) {
+            const double sp = jstaff->spatium(Fraction(0, 1));
+            meloHeader = std::max(meloHeader,
+                                  jst->meloHeaderGeometry(sp, jstaff->score()->style().defaultSpatium(),
+                                                          &jst->meloFrameView(jstaff->score(), jstaff->idx(), system),
+                                                          jstaff).headerWidth);
+        }
+    }
+    double bracketOverhang = 0.0;
+    if (meloHeader > 0.0) {
+        // Standard bracket caps can project beyond their spacing width.
+        // Include their ink so it cannot cover the top or bottom label.
+        for (const Bracket* bracket : system->brackets()) {
+            if (bracket->bracketType() == BracketType::NORMAL && bracket->bracketItem()->visible()) {
+                const double inkRight = bracket->shape().right() + ctx.conf().styleMM(Sid::bracketWidth) / 2.0;
+                bracketOverhang = std::max(bracketOverhang, inkRight - bracket->ldata()->bracketWidth());
             }
         }
-        if (meloHeader > 0.0) {
-            system->setLeftMargin(system->leftMargin() + meloHeader);
-        }
+        // Keep the whole bracket lane on the page, even when the style
+        // would align conventional staves directly with the page margin.
+        system->setLeftMargin(std::max(system->leftMargin(), maxBracketsWidth) + meloHeader + bracketOverhang);
     }
 
     for (size_t staffIdx = 0; staffIdx < nstaves; ++staffIdx) {
@@ -2384,7 +2393,9 @@ void SystemLayout::layoutSystem(System* system, LayoutContext& ctx, double xo1, 
     //  layout brackets
     //---------------------------------------------------
 
-    system->setBracketsXPosition(xo1 + system->leftMargin());
+    // Anchor bracket columns before the entire Melo header, not between
+    // its scale-dot labels and the music. Ordinary systems have no offset.
+    system->setBracketsXPosition(xo1 + system->leftMargin() - meloHeader - bracketOverhang);
 
     //---------------------------------------------------
     //  layout instrument names x position
