@@ -667,7 +667,11 @@ TEST_F(MusicXml_Tests, graceBeforeBackupStaysWithItsVoice)
     ASSERT_TRUE(segment);
     ASSERT_TRUE(segment->element(0) && segment->element(0)->isChord());
     ASSERT_TRUE(segment->element(1) && segment->element(1)->isChord());
-    EXPECT_EQ(toChord(segment->element(0))->graceNotes().size(), 1u);
+    Chord* chord = toChord(segment->element(0));
+    const auto& afterGraces = chord->graceNotesAfter();
+    ASSERT_EQ(afterGraces.size(), 1u);
+    // A zero-length user event would silence the grace or trigger it on beat.
+    EXPECT_EQ(afterGraces.front()->playEventType(), PlayEventType::Auto);
     EXPECT_TRUE(toChord(segment->element(1))->graceNotes().empty());
 }
 
