@@ -25,6 +25,10 @@
 #include "engraving/engravingerrors.h"
 #include "engraving/dom/masterscore.h"
 #include "engraving/dom/chord.h"
+#include "engraving/dom/accidental.h"
+#include "engraving/dom/ornament.h"
+#include "engraving/dom/note.h"
+#include "engraving/dom/trill.h"
 #include "engraving/dom/segment.h"
 
 #include "settings.h"
@@ -1373,6 +1377,48 @@ TEST_F(MusicXml_Tests, tremolo) {
 }
 TEST_F(MusicXml_Tests, trills) {
     musicXmlMscxExportTestRef("testTrills");
+}
+TEST_F(MusicXml_Tests, trillAccidentalMarksSurviveRoundTrip)
+{
+    const auto checkMarks = [](MasterScore* score) {
+        ASSERT_TRUE(score);
+        fixupScore(score);
+        score->doLayout();
+        size_t marks = 0;
+        size_t cueMarks = 0;
+        size_t belowMarks = 0;
+        const auto& spanners = score->spannerMap();
+        for (auto it = spanners.cbegin(); it != spanners.cend(); ++it) {
+            if (!it->second->isTrill()) {
+                continue;
+            }
+            const Trill* trill = toTrill(it->second);
+            const Accidental* mark = trill->accidental();
+            if (!mark) {
+                continue;
+            }
+            ++marks;
+            cueMarks += mark->isSmall();
+            belowMarks += mark->placeBelow();
+            EXPECT_EQ(mark->accidentalType(), AccidentalType::FLAT);
+            ASSERT_TRUE(trill->ornament());
+            const Note* auxiliary = mark->placeBelow() ? trill->ornament()->noteBelow() : trill->ornament()->noteAbove();
+            ASSERT_TRUE(auxiliary);
+            // The fixture's written C5 is ornamented with B-flat4 or D-flat5.
+            EXPECT_EQ(auxiliary->pitch(), mark->placeBelow() ? 70 : 73);
+        }
+        EXPECT_EQ(marks, 4u);
+        EXPECT_EQ(cueMarks, 1u);
+        EXPECT_EQ(belowMarks, 1u);
+    };
+    std::unique_ptr<MasterScore> score(readScore(XML_IO_DATA_DIR + u"testTrills_ref.xml"));
+    checkMarks(score.get());
+    ASSERT_TRUE(score);
+
+    const String exportName = u"testTrills-mark-roundtrip.musicxml";
+    ASSERT_TRUE(saveXml(score.get(), exportName));
+    std::unique_ptr<MasterScore> reopened(readScore(exportName, true));
+    checkMarks(reopened.get());
 }
 TEST_F(MusicXml_Tests, tuplets1) {
     musicXmlIoTestRef("testTuplets1");

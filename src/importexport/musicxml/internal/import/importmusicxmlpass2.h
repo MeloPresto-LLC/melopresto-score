@@ -396,6 +396,8 @@ private:
     engraving::Color m_tremoloColor;
     muse::String m_wavyLineType;
     int m_wavyLineNo = 0;
+    engraving::TrillType m_wavyLineTrillType = engraving::TrillType::TRILL_LINE;
+    std::vector<Notation> m_wavyLineAccidentals;
     muse::String m_arpeggioType;
     int m_arpeggioNo = 0;
     engraving::Color m_arpeggioColor;
