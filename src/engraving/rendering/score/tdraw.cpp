@@ -3185,9 +3185,12 @@ void TDraw::draw(const StaffLines* item, Painter* painter, const PaintOptions& o
                     labelFont.setPointSizeF(10.0 * item->spatium() / item->defaultSpatium());
                     painter->setFont(labelFont);
                     painter->setPen(Pen(item->curColor(opt)));
-                    painter->drawText(PointF(clefLeft - 2.0 * indicatorW,
-                                             yOf(view.topCents()) - 1.2 * _spatium),
-                                      label);
+                    // Keep tuning ink in the header even when a compact staff
+                    // or a longer tuning makes that header very narrow.
+                    const RectF ink = FontMetrics(labelFont).boundingRect(label);
+                    const double labelX = std::min(clefLeft - 2.0 * indicatorW,
+                                                   item->pos().x() - 0.35 * _spatium - ink.right());
+                    painter->drawText(PointF(labelX, yOf(view.topCents()) - 1.2 * _spatium), label);
                 }
             }
 
@@ -3376,14 +3379,12 @@ void TDraw::draw(const StaffLines* item, Painter* painter, const PaintOptions& o
                                                                             band.labelPeriodIndex, meloSt->meloStateJson(), keyText });
                                     }
                                 }
-                                if (!rightText.isEmpty()) {
+                                auto drawRightLabel = [&](const muse::String& text, double xOffset, bool hitTarget) {
                                     const melo::PitchLabelLayout textLayout
-                                        = melo::pitchLabelLayout(rightText, labelFont, item->score()->engravingFont());
+                                        = melo::pitchLabelLayout(text, labelFont, item->score()->engravingFont());
                                     const PointF origin = rightColumn.place(textLayout, centroidY)
-                                                          + PointF(dotColRight + gap, 0.0);
-                                    const double baseline = origin.y();
-                                    const double x = origin.x();
-                                    RectF backing = textLayout.bounds.translated(PointF(x, baseline));
+                                                          + PointF(dotColRight + gap + xOffset, 0.0);
+                                    RectF backing = textLayout.bounds.translated(origin);
                                     backing.adjust(-inset, -inset, inset, inset);
                                     painter->setNoPen();
                                     painter->setBrush(Brush(opt.invertColors && !opt.isPrinting ? Color(0, 0, 0, 191) : Color(255, 255,
@@ -3392,13 +3393,19 @@ void TDraw::draw(const StaffLines* item, Painter* painter, const PaintOptions& o
                                     painter->drawRect(backing);
                                     painter->setBrush(BrushStyle::NoBrush);
                                     painter->setPen(Pen(item->curColor(opt)));
-                                    melo::drawPitchLabel(painter, PointF(x, baseline), labelFont,
-                                                         item->score()->engravingFont(), textLayout);
-                                    if (pitchRow && labels.pitchRight && !opt.isPrinting) {
-                                        const auto prefix = melo::pitchLabelLayout(keyText, labelFont, item->score()->engravingFont());
-                                        item->recordMeloHeaderPitchTarget({ prefix.bounds.translated(PointF(x, baseline)),
+                                    melo::drawPitchLabel(painter, origin, labelFont, item->score()->engravingFont(), textLayout);
+                                    if (hitTarget && !opt.isPrinting) {
+                                        const auto pitch = melo::pitchLabelLayout(keyText, labelFont, item->score()->engravingFont());
+                                        const double suffixOffset = labels.separatePitch.isEmpty() ? labels.pitchOffset : 0.0;
+                                        item->recordMeloHeaderPitchTarget({ pitch.bounds.translated(origin + PointF(suffixOffset, 0.0)),
                                                                             band.labelPeriodIndex, meloSt->meloStateJson(), keyText });
                                     }
+                                };
+                                if (!rightText.isEmpty()) {
+                                    drawRightLabel(rightText, 0.0, pitchRow && labels.pitchRight && labels.separatePitch.isEmpty());
+                                }
+                                if (!labels.separatePitch.isEmpty()) {
+                                    drawRightLabel(labels.separatePitch, labels.pitchOffset, pitchRow);
                                 }
                             }
                         }

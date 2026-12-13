@@ -837,7 +837,10 @@ static double meloWidestRightHeaderText(const String& stateJson, const String& p
         });
         auto measure = [&](const String& pitch) {
             const auto labels = melo::staffLabelText(stateJson, stacks, stack, sides, key.nGen, pitch,
-                                                     unitsPerCent, clearance, labelFont, engravingFont, dotMag);
+                                                     unitsPerCent, clearance, labelFont, engravingFont, dotMag, true);
+            if (!labels.separatePitch.isEmpty()) {
+                widest = std::max(widest, labels.pitchOffset + width(labels.separatePitch));
+            }
             if (!labels.right.isEmpty()) {
                 widest = std::max(widest, width(labels.right));
             }
@@ -1045,6 +1048,7 @@ StaffType::MeloHeaderGeometry StaffType::meloHeaderGeometry(double spatium, doub
     const melo::StaffLabelSides sides(m_meloStateJson, mode);
     melo::StaffLabelColumn leftColumn(true);
     melo::StaffLabelColumn rightColumn(false);
+    double separatePitchWidth = 0.0;
     for (const melo::LabeledDotStack& stack : stacks) {
         const bool tonicRow = haveKey && std::any_of(stack.members.begin(), stack.members.end(), [&](const auto& member) {
             return member.nGen == key.nGen;
@@ -1061,9 +1065,15 @@ StaffType::MeloHeaderGeometry StaffType::meloHeaderGeometry(double spatium, doub
         if (!rightText.isEmpty()) {
             rightColumn.place(melo::pitchLabelLayout(rightText, labelFont, engravingFont), cy);
         }
+        if (!labels.separatePitch.isEmpty()) {
+            const auto pitch = melo::pitchLabelLayout(labels.separatePitch, labelFont, engravingFont);
+            separatePitchWidth = std::max(separatePitchWidth,
+                                          labels.pitchOffset + std::max(pitch.bounds.right(),
+                                                                        pitch.inkBounds.right()) - pitch.inkBounds.left());
+        }
     }
     const double maxLeft = leftColumn.width();
-    const double maxRight = rightColumn.width();
+    const double maxRight = std::max(rightColumn.width(), separatePitchWidth);
     if (maxLeft > 0.0) {
         g.leftLabelBand = maxLeft + gap;
     }

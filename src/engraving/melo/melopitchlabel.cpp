@@ -142,7 +142,7 @@ bool StaffLabelSides::onLeft(int generator) const
 StaffLabelText staffLabelText(const muse::String& state, const std::vector<LabeledDotStack>& stacks, const LabeledDotStack& row,
                               const StaffLabelSides& sides, int tonicGen, const String& pitch,
                               double unitsPerCent, double clearance, const Font& font,
-                              const IEngravingFontPtr& engravingFont, double dotMag)
+                              const IEngravingFontPtr& engravingFont, double dotMag, bool reservePitchLane)
 {
     auto names = [&](const LabeledDotStack& stack, bool left) {
         String text;
@@ -204,6 +204,44 @@ StaffLabelText staffLabelText(const muse::String& state, const std::vector<Label
         if (pitchInk.top() < ink.bottom() + clearance && pitchInk.bottom() + clearance > ink.top()) {
             result.pitchRight = !tonicLeft;
             break;
+        }
+    }
+    if (tonicLeft && (result.pitchRight || reservePitchLane)) {
+        // A translucent backing can cover another row before their
+        // noteheads come anywhere near each other. Keep the traditional
+        // side for this tonic, but give its box its own horizontal lane
+        // when the painted label and backing of either row could collide.
+        const String combined = result.right.isEmpty() ? pitch : result.right + u" " + pitch;
+        const auto combinedLayout = pitchLabelLayout(combined, font, engravingFont);
+        const PointF baseline(0.0, -combinedLayout.bounds.center().y());
+        const RectF combinedBox = combinedLayout.bounds.translated(baseline);
+        const RectF combinedInk = combinedLayout.inkBounds.translated(baseline);
+        auto overlaps = [clearance](const RectF& a, const RectF& b) {
+            return a.top() < b.bottom() + clearance && a.bottom() + clearance > b.top();
+        };
+        double rightEdge = 0.0;
+        bool crowded = false;
+        for (const auto& other : stacks) {
+            const String text = names(other, false);
+            if (text.isEmpty()) {
+                continue;
+            }
+            const auto layout = pitchLabelLayout(text, font, engravingFont);
+            rightEdge = std::max(rightEdge, std::max(layout.bounds.right(), layout.inkBounds.right()) - layout.inkBounds.left());
+            const double dy = -(other.cents - row.cents) * unitsPerCent;
+            if (std::abs(dy) < 1e-6) {
+                continue; // Without a neighbour, these labels share a box.
+            }
+            const PointF otherBaseline(0.0, dy - layout.bounds.center().y());
+            crowded |= overlaps(combinedBox, layout.inkBounds.translated(otherBaseline))
+                       || overlaps(combinedInk, layout.bounds.translated(otherBaseline));
+        }
+        if (crowded || (reservePitchLane && rightEdge > 0.0)) {
+            result.separatePitch = pitch;
+            const double backingLeftBearing = std::max(0.0, pitchLayout.inkBounds.left() - pitchLayout.bounds.left());
+            // Both boxes have clearance on both horizontal sides.
+            result.pitchOffset = rightEdge + backingLeftBearing + 3.0 * clearance;
+            return result;
         }
     }
     if (result.pitchRight) {

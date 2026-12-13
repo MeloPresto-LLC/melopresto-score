@@ -102,7 +102,14 @@ void MeasureNumberLayout::layoutMeasureNumber(MeasureNumber* item, MeasureNumber
     const Staff* jstaff = item->staff();
     const StaffType* meloSt = jstaff ? jstaff->staffTypeForElement(item) : nullptr;
     if (meloSt && meloSt->isMelo() && item->placeAbove()) {
-        const_cast<MeasureNumber*>(item)->setAutoplace(false);
+        item->setAutoplace(false);
+        if (measure->system() && measure->system()->firstMeasure() == measure) {
+            // A right- or centre-aligned number can extend left of the
+            // opening barline into the tuning label. Keep the entire number
+            // over the music, even for an explicitly shown first number.
+            const double firstInkX = ldata->pos().x() + item->offset().x() + itemBBox.left();
+            ldata->moveX(std::max(0.0, 0.15 * item->spatium() - firstInkX));
+        }
         ldata->setPosY(-0.5 * item->spatium() - itemBBox.bottom());
     }
 }

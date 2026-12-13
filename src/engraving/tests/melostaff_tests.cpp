@@ -21,6 +21,7 @@
 #include "engraving/editing/undo.h"
 #include "engraving/editing/editdata.h"
 #include "engraving/dom/measure.h"
+#include "engraving/dom/measurenumber.h"
 #include "engraving/dom/chord.h"
 #include "engraving/dom/note.h"
 #include "engraving/dom/stem.h"
@@ -93,6 +94,7 @@ struct HeadPaint {
         muse::RectF ink;
     };
     std::vector<Text> texts;          // names and pitch names; never the "M5=" label
+    muse::RectF tuningInk;
 
     // Texts written on the right of the scale-dot column.
     std::vector<Text> rightHand() const
@@ -137,10 +139,16 @@ HeadPaint paintHead(const Score* score, const StaffLines* lines)
                 }
             }
             for (const DrawText& text : d.texts) {
-                if (text.mode != DrawText::Point || text.text.startsWith(u"M5=")) {
+                if (text.mode != DrawText::Point) {
                     continue;
                 }
                 const Transform& transform = data->states.at(d.state).transform;
+                if (text.text.startsWith(u"M5=")) {
+                    Font tuningFont(labelFont);
+                    tuningFont.setPointSizeF(10.0 * lines->spatium() / score->style().defaultSpatium());
+                    out.tuningInk = FontMetrics(tuningFont).boundingRect(text.text).translated(text.rect.topLeft());
+                    continue;
+                }
                 const double x = transform.map(text.rect.topLeft()).x();
                 if (text.text.size() == 1) {           // a music-font glyph: a scale dot
                     out.dotColumnLeft = haveDot ? std::min(out.dotColumnLeft, x) : x;
@@ -1257,6 +1265,56 @@ TEST(MeloStaffTests, tonicPitchIndicatorsOpposeTheirScaleDotLabels)
             }
         }
     }
+}
+
+TEST(MeloStaffTests, compactRightColumnCannotCoverTheNeighboringNoteName)
+{
+    std::unique_ptr<Score> score(ScoreRW::readScore(u"melostaff_data/collision.mscx"));
+    ASSERT_TRUE(score);
+    const double sp = score->style().spatium();
+    muse::draw::Font font(u"Edwin", muse::draw::Font::Type::Text);
+    font.setPointSizeF(9.0 * sp / score->style().defaultSpatium());
+    const auto state = meloState(G12);
+    const melo::StaffLabelSides sides(state, MeloScaleDotLabelMode::Split);
+    // Ti immediately below Do. Vary rendered row spacing, not pitch.
+    const std::vector<melo::LabeledDotStack> rows { { 0.0, { { 1, -2, u"Do", u"Do₁" } } },
+        { -100.0, { { 0, 3, u"Ti", u"Ti₀" } } } };
+    const auto layoutAt = [&](double distance) {
+        return melo::staffLabelText(state, rows, rows.front(), sides, -2, u"D5", distance / 100.0,
+                                    0.15 * sp, font, score->engravingFont(), sp / score->style().defaultSpatium());
+    };
+    const auto compact = layoutAt(0.6 * sp);
+    EXPECT_TRUE(compact.pitchRight);
+    EXPECT_EQ(compact.left, u"Do₁");
+    EXPECT_EQ(compact.separatePitch, u"D5");
+    EXPECT_GT(compact.pitchOffset, font.pointSizeF());
+    const auto normal = layoutAt(4.0 * sp);
+    EXPECT_TRUE(normal.pitchRight);
+    EXPECT_EQ(normal.right, u"D5");
+    EXPECT_TRUE(normal.separatePitch.isEmpty());
+}
+
+TEST(MeloStaffTests, tuningHeaderAndSystemMeasureNumberKeepSeparateInk)
+{
+    std::unique_ptr<Score> score(ScoreRW::readScore(u"melostaff_data/collision.mscx"));
+    ASSERT_TRUE(score);
+    StaffType* type = score->staff(0)->staffType(Fraction(0, 1));
+    ASSERT_TRUE(type && type->isMelo());
+    type->setLineDistance(Spatium(0.5));
+    type->setMeloScaleDotLabelMode(MeloScaleDotLabelMode::None);
+    score->style().set(Sid::showMeasureNumber, true);
+    score->style().set(Sid::showMeasureNumberOne, true);
+    score->style().set(Sid::measureNumberAlignToBarline, true);
+    score->style().set(Sid::measureNumberHPlacement, AlignH::RIGHT);
+    auto* measure = score->firstMeasure();
+    measure->setMeasureNumberMode(MeasureNumberMode::SHOW);
+    score->doLayout();
+    const auto* lines = measure->staffLines(0);
+    const auto head = paintHead(score.get(), lines);
+    ASSERT_FALSE(head.tuningInk.isNull());
+    const auto* number = measure->measureNumber(0);
+    ASSERT_TRUE(number);
+    EXPECT_LT(head.tuningInk.right() + lines->pagePos().x(), number->pageBoundingRect().left());
 }
 
 TEST(MeloStaffTests, nearUnisonPitchIndicatorsSitOutsideTheTonicName)
@@ -2535,10 +2593,18 @@ TEST(MeloStaffTests, fullScaleDotLabelsStayAlignedAcrossRegistersAndCollectionCh
             size_t checked = 0;
             for (Measure* measure = score->firstMeasure(); measure; measure = measure->nextMeasure()) {
                 for (staff_idx_t staff = 0; staff < score->nstaves(); ++staff) {
-                    const auto paint = paintHead(score, measure->staffLines(staff));
+                    const auto* lines = measure->staffLines(staff);
+                    const auto paint = paintHead(score, lines);
                     double leftEdge = 0.0, rightEdge = 0.0;
                     int leftCount = 0, rightCount = 0;
                     for (const auto& text : paint.texts) {
+                        // Tonic pitch names aren't scale-dot labels and can
+                        // occupy their own lane. Test the note names only.
+                        const auto& targets = lines->meloHeaderPitchTargets();
+                        if (std::any_of(targets.begin(), targets.end(), [&](const auto& target) { return target.label == text.text; })) {
+                            EXPECT_LT(text.ink.right(), paint.clef.left());
+                            continue;
+                        }
                         ++checked;
                         if (text.ink.right() < paint.dotColumnLeft) {
                             if (leftCount++) {

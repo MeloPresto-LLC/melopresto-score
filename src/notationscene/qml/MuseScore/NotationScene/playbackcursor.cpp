@@ -21,6 +21,11 @@
  */
 #include "playbackcursor.h"
 
+#include <algorithm>
+
+#include "engraving/dom/staff.h"
+#include "engraving/dom/stafflines.h"
+#include "engraving/dom/stafftype.h"
 #include "engraving/dom/system.h"
 
 using namespace mu::notation;
@@ -110,7 +115,21 @@ muse::RectF PlaybackCursor::resolveCursorRectByTick(muse::midi::tick_t _tick) co
 
     x -= _spatium;
 
-    const double y = system->staffCanvasYpage(0) - 3 * _spatium;
+    const auto firstVisible = system->firstVisibleStaff();
+    if (firstVisible == muse::nidx) {
+        return {};
+    }
+    const auto* topType = score->staff(firstVisible)->staffType(measure->tick());
+    const bool meloTop = topType && topType->isMelo();
+    double y = system->staffCanvasYpage(0) - 3 * _spatium;
+    if (meloTop) {
+        // The upper padding on a conventional staff can cover the tuning
+        // header on a Melo staff. Start at its actual top, including offsets.
+        const auto* lines = measure->staffLines(firstVisible);
+        y = lines->canvasPos().y() + lines->pos().y();
+        // Do not let the usual one-space lead enter the system's header.
+        x = std::max(x, system->firstMeasure()->canvasPos().x());
+    }
     const double w = 0.4 * _spatium;
     //
     // set cursor height for whole system
@@ -125,7 +144,7 @@ muse::RectF PlaybackCursor::resolveCursorRectByTick(muse::midi::tick_t _tick) co
         y2 = ss->bbox().bottom();
     }
 
-    const double h = y2 + 6 * _spatium;
+    const double h = y2 + 3 * _spatium + system->staffCanvasYpage(0) - y;
 
     return RectF { x, y, w, h };
 }
