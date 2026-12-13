@@ -27,7 +27,7 @@ cmake --build build-alpha --target mscore translations --parallel 3
 cmake --install build-alpha
 ```
 
-This mode leaves out the bundled AAC encoder, video export that depends on it, and two upstream music/text font families. It does not install or sign a downloadable release. Test the installed build by importing a score and exporting PDF. If you use the current branch rather than the pinned pair above, record the Score and Core revisions you built.
+This mode leaves out two upstream music/text font families. AAC audio and MP4 video export are available; MP4 uses a compatible local FFmpeg installation, which Score does not bundle. A manual installation is not a signed downloadable release. Test the installed build by importing a score and exporting PDF. If you use the current branch rather than the pinned pair above, record the Score and Core revisions you built.
 
 ## Keep test outputs out of source
 
