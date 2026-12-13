@@ -817,7 +817,7 @@ static muse::String frameAmbit(const StaffType* type)
 static double meloWidestRightHeaderText(const String& stateJson, const String& packId, MeloScaleDotLabelMode mode,
                                         const std::vector<String>& rowPitchNames, const Font& labelFont,
                                         const IEngravingFontPtr& engravingFont, double lowerCents, double upperCents,
-                                        double unitsPerCent, double clearance)
+                                        double unitsPerCent, double clearance, double dotMag)
 {
     std::vector<melo::LabeledDotStack> stacks;
     if (!melo::scaleDotLabels(stateJson, packId, stacks, lowerCents, upperCents)) {
@@ -837,7 +837,7 @@ static double meloWidestRightHeaderText(const String& stateJson, const String& p
         });
         auto measure = [&](const String& pitch) {
             const auto labels = melo::staffLabelText(stateJson, stacks, stack, sides, key.nGen, pitch,
-                                                     unitsPerCent, clearance, labelFont, engravingFont);
+                                                     unitsPerCent, clearance, labelFont, engravingFont, dotMag);
             if (!labels.right.isEmpty()) {
                 widest = std::max(widest, width(labels.right));
             }
@@ -872,12 +872,15 @@ StaffType::MeloHeaderGeometry StaffType::meloHeaderGeometry(double spatium, doub
     // Only its left half occupies space before the first measure.
     g.clefRx = periodH / 3.0;
     g.indicatorW = 1.3 * dist;
-    g.headerWidth = 0.3 * spatium + g.clefRx + 2.0 * g.indicatorW;
+    g.headerIndicatorW = g.indicatorW;
+    g.tonicRadius = 1.175 * dist;
 
     // Change-indicator terrain (M5): the label band is measured over the
     // state's Kernel labels regardless of the header's label mode (the
     // terrain always labels its dots and indicators, left of the glyphs);
     // arrow lane right of the dot column; closing stroke gap.
+    // Note::magS uses the score spatium multiplied by the staff magnification.
+    const double dotMag = spatium / defaultSpatium;
     Font labelFont(u"Edwin", Font::Type::Text);
     labelFont.setPointSizeF(9.0 * spatium / defaultSpatium);
     FontMetrics fm(labelFont);
@@ -900,13 +903,35 @@ StaffType::MeloHeaderGeometry StaffType::meloHeaderGeometry(double spatium, doub
                 return std::any_of(band.segments.begin(), band.segments.end(), [&](const auto& segment) {
                     return melo::scaleDotStackIntersects(m_meloStateJson, generators, row.cents,
                                                          segment.lowerCents, segment.upperCents,
-                                                         dist / MELO_CENTS_PER_LINE_DISTANCE, engravingFont);
+                                                         dist / MELO_CENTS_PER_LINE_DISTANCE, engravingFont, dotMag);
                 });
             });
         }), stacks.end());
     }
     melo::TonicPitchLabel key;
     const bool haveKey = melo::tonicPitchLabel(m_meloStateJson, key);
+    if (haveKey && engravingFont) {
+        // A compact octave reduces guide spacing, not the notehead size.
+        // A diamond encloses a point at (x,y) when |x| + |y| is below its
+        // radius. Use the actual tonic glyph's ink box and clear the pen.
+        const auto dot = melo::scaleDotSymbol(m_meloStateJson, key.nGen);
+        PointF origin;
+        const RectF ink = melo::scaleDotInk(dot, dotMag, engravingFont, origin);
+        const double inkRadius = std::max(std::abs(ink.left()), std::abs(ink.right()))
+                                 + std::max(std::abs(ink.top()), std::abs(ink.bottom()));
+        g.tonicRadius = std::max(g.tonicRadius, inkRadius + (0.075 * std::sqrt(2.0) + 0.025) * dist);
+        for (const auto& row : stacks) {
+            auto member = std::find_if(row.members.begin(), row.members.end(), [&](const auto& item) {
+                return item.nGen == key.nGen;
+            });
+            if (member != row.members.end()) {
+                g.tonicOffsetX = std::distance(row.members.begin(), member) * 0.15 * spatium;
+                break;
+            }
+        }
+        g.headerIndicatorW = std::max(g.headerIndicatorW, g.tonicOffsetX + g.tonicRadius + 0.125 * dist);
+    }
+    g.headerWidth = 0.3 * spatium + g.clefRx + 2.0 * g.headerIndicatorW;
     String widestPitch = key.label;
     double keyAdvance = haveKey
                         ? melo::pitchLabelLayout(key.label + u" ", labelFont, engravingFont).advance : 0.0;
@@ -995,7 +1020,7 @@ StaffType::MeloHeaderGeometry StaffType::meloHeaderGeometry(double spatium, doub
         if (roomKey != m_meloRightLabelRoomKey) {
             double widest = meloWidestRightHeaderText(m_meloStateJson, packId, mode,
                                                       rowPitchNames, labelFont, engravingFont, labelLower, labelUpper,
-                                                      dist / MELO_CENTS_PER_LINE_DISTANCE, 0.15 * spatium);
+                                                      dist / MELO_CENTS_PER_LINE_DISTANCE, 0.15 * spatium, dotMag);
             double rangeMin = 0.0;
             double rangeMax = 0.0;
             if (melo::generatorRange(rangeMin, rangeMax)) {
@@ -1008,7 +1033,7 @@ StaffType::MeloHeaderGeometry StaffType::meloHeaderGeometry(double spatium, doub
                     widest = std::max(widest,
                                       meloWidestRightHeaderText(retuned, packId, mode, rowPitchNames, labelFont, engravingFont,
                                                                 labelLower, labelUpper, dist / MELO_CENTS_PER_LINE_DISTANCE,
-                                                                0.15 * spatium));
+                                                                0.15 * spatium, dotMag));
                 }
             }
             m_meloRightLabelRoomKey = roomKey;
@@ -1025,7 +1050,7 @@ StaffType::MeloHeaderGeometry StaffType::meloHeaderGeometry(double spatium, doub
             return member.nGen == key.nGen;
         });
         const auto labels = melo::staffLabelText(m_meloStateJson, stacks, stack, sides, key.nGen, tonicRow ? widestPitch : String(),
-                                                 dist / MELO_CENTS_PER_LINE_DISTANCE, 0.15 * spatium, labelFont, engravingFont);
+                                                 dist / MELO_CENTS_PER_LINE_DISTANCE, 0.15 * spatium, labelFont, engravingFont, dotMag);
         const String& leftText = labels.left;
         const String& rightText = labels.right;
         const double cy = view ? view->yLdFromCents(stack.cents) * dist

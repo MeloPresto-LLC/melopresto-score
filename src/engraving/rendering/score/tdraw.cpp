@@ -3141,7 +3141,7 @@ void TDraw::draw(const StaffLines* item, Painter* painter, const PaintOptions& o
             // Both ellipses span the period. Their full widths are 800 and 600
             // cents per octave. Use the same radii for the arcs and their cuts.
             const double innerRx = clefRx * 0.75;
-            const double indicatorW = headerGeom.indicatorW;
+            const double indicatorW = headerGeom.headerIndicatorW;
             const double clefRight = item->pos().x() - 0.3 * _spatium;
             const double clefLeft = clefRight - clefRx;
             // The right label band (the Split-mode names, or the room the
@@ -3200,15 +3200,9 @@ void TDraw::draw(const StaffLines* item, Painter* painter, const PaintOptions& o
             const bool haveTonic = melo::tonicCentsAboveDo(meloSt->meloStateJson(), tonicCents);
             const double epsilon = 1e-6;
             auto dotSymbol = [&](int nGen) { return melo::scaleDotSymbol(meloSt->meloStateJson(), nGen); };
-            auto dotCentroidDy = [&](SymId symbol, const RectF& bounds) {
-                if (symbol == SymId::noteheadTriangleUpBlack) {
-                    return -bounds.height() / 6.0;
-                }
-                if (symbol == SymId::noteheadTriangleDownBlack) {
-                    return bounds.height() / 6.0;
-                }
-                return 0.0;
-            };
+            // Match ordinary, full-size score noteheads, independently of
+            // the distance between guide lines (StaffType::lineDistance).
+            const double dotMag = _spatium / item->defaultSpatium();
             // A fixed ratio-line edge and its associated moving scale dot
             // coincide only at the ratio's exact tuning. Retain a dot stack
             // whenever its actual painted glyph intersects the fixed staff
@@ -3218,7 +3212,7 @@ void TDraw::draw(const StaffLines* item, Painter* painter, const PaintOptions& o
                                                  const StaffType::MeloSegment& segment) {
                 return melo::scaleDotStackIntersects(meloSt->meloStateJson(), generators, cents,
                                                      segment.lowerCents, segment.upperCents,
-                                                     dist / StaffType::MELO_CENTS_PER_LINE_DISTANCE, font);
+                                                     dist / StaffType::MELO_CENTS_PER_LINE_DISTANCE, font, dotMag);
             };
             if (font && melo::scaleDots(meloSt->meloStateJson(), stacks)) {
                 for (const StaffType::MeloFrameBand& band : view.bands) {
@@ -3245,12 +3239,10 @@ void TDraw::draw(const StaffLines* item, Painter* painter, const PaintOptions& o
                                 double dx = 0.0;
                                 for (int nGen : stack.frontToBack) {
                                     const SymId dotSym = dotSymbol(nGen);
-                                    RectF gb = font->bbox(dotSym, 1.0);
-                                    const double centroidDy = dotCentroidDy(dotSym, gb);
+                                    PointF origin;
+                                    melo::scaleDotInk(dotSym, dotMag, font, origin);
                                     painter->setPen(Pen(item->curColor(opt), item->lw()));
-                                    font->draw(dotSym, painter, 1.0,
-                                               PointF(dotCenterX - gb.width() / 2.0 + dx,
-                                                      dy + centroidDy));
+                                    font->draw(dotSym, painter, dotMag, PointF(dotCenterX + dx, dy) + origin);
                                     dx += 0.15 * _spatium;
                                 }
                             }
@@ -3268,13 +3260,14 @@ void TDraw::draw(const StaffLines* item, Painter* painter, const PaintOptions& o
                                     // sized so clear whitespace separates
                                     // the ring from the scale dot inside it
                                     // (owner correction 2026-08-14).
-                                    const double h = 1.15 * dist + 0.025 * dist;
+                                    const double h = headerGeom.tonicRadius;
+                                    const double cx = dotCenterX + headerGeom.tonicOffsetX;
                                     const double cy = yOf(cents);
                                     PainterPath ring;
-                                    ring.moveTo(dotCenterX, cy - h);
-                                    ring.lineTo(dotCenterX + h, cy);
-                                    ring.lineTo(dotCenterX, cy + h);
-                                    ring.lineTo(dotCenterX - h, cy);
+                                    ring.moveTo(cx, cy - h);
+                                    ring.lineTo(cx + h, cy);
+                                    ring.lineTo(cx, cy + h);
+                                    ring.lineTo(cx - h, cy);
                                     ring.closeSubpath();
                                     painter->setPen(Pen(item->curColor(opt), 0.15 * dist));
                                     painter->setBrush(BrushStyle::NoBrush);
@@ -3356,7 +3349,7 @@ void TDraw::draw(const StaffLines* item, Painter* painter, const PaintOptions& o
                                                                          keyLabel.nGen,
                                                                          pitchRow ? keyText : muse::String(),
                                                                          dist / StaffType::MELO_CENTS_PER_LINE_DISTANCE,
-                                                                         inset, labelFont, item->score()->engravingFont());
+                                                                         inset, labelFont, item->score()->engravingFont(), dotMag);
                                 const muse::String& leftText = labels.left;
                                 const muse::String& rightText = labels.right;
                                 // Painter::drawText rescales the CURRENT

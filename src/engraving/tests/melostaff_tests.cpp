@@ -87,6 +87,7 @@ struct HeadPaint {
     double dotColumnLeft = 0.0;       // the leftmost scale-dot glyph origin
     double dotColumnRight = 0.0;      // the rightmost scale-dot glyph origin
     int dots = 0;
+    std::vector<double> dotScales;
     struct Text {
         muse::String text;
         muse::RectF ink;
@@ -111,7 +112,9 @@ HeadPaint paintHead(const Score* score, const StaffLines* lines)
     using namespace muse::draw;
     auto provider = std::make_shared<BufferedPaintProvider>();
     Painter painter(provider, "scale-dot-label-room");
-    painter.setViewport(muse::RectF(0, 0, 4000, 4000));
+    const muse::RectF canvas(0, 0, 4000, 4000);
+    painter.setWindow(canvas);
+    painter.setViewport(canvas);
     rendering::PaintOptions options;
     lines->renderer()->drawItem(lines, &painter, options);
     painter.endDraw();
@@ -137,12 +140,14 @@ HeadPaint paintHead(const Score* score, const StaffLines* lines)
                 if (text.mode != DrawText::Point || text.text.startsWith(u"M5=")) {
                     continue;
                 }
-                const double x = text.rect.topLeft().x();
+                const Transform& transform = data->states.at(d.state).transform;
+                const double x = transform.map(text.rect.topLeft()).x();
                 if (text.text.size() == 1) {           // a music-font glyph: a scale dot
                     out.dotColumnLeft = haveDot ? std::min(out.dotColumnLeft, x) : x;
                     out.dotColumnRight = haveDot ? std::max(out.dotColumnRight, x) : x;
                     haveDot = true;
                     ++out.dots;
+                    out.dotScales.push_back(transform.m11());
                 } else {
                     const melo::PitchLabelLayout layout = melo::pitchLabelLayout(text.text, labelFont, score->engravingFont());
                     out.texts.push_back({ text.text, layout.inkBounds.translated(text.rect.topLeft()) });
@@ -990,6 +995,52 @@ TEST(MeloStaffTests, shadowNoteShowsNoLedgerLinesOnMeloStaff)
     delete score;
 }
 
+TEST(MeloStaffTests, compactHeadersUseRegularNoteheadsAndClearTheTonicDiamond)
+{
+    Score* score = ScoreRW::readScore(u"melostaff_data/m9-satb-hymn.mscx");
+    ASSERT_TRUE(score);
+    Staff* staff = score->staff(0);
+    StaffType* st = staff->staffType(Fraction(0, 1));
+    ASSERT_TRUE(st->isMelo());
+    for (double lineDistance : { 1.0, 0.65, 0.45 }) {
+        SCOPED_TRACE(lineDistance);
+        st->setLineDistance(Spatium(lineDistance));
+        score->doLayout();
+        const Measure* measure = score->firstMeasure();
+        const StaffLines* lines = measure->staffLines(0);
+        const HeadPaint painted = paintHead(score, lines);
+        ASSERT_FALSE(painted.dotScales.empty());
+        const double expectedMag = lines->spatium() / lines->defaultSpatium();
+        const Note* regularNote = nullptr;
+        for (const Segment* segment = measure->first(); segment; segment = segment->next()) {
+            const EngravingItem* node = segment->element(0);
+            if (node && node->isChord() && !toChord(node)->notes().empty()) {
+                regularNote = toChord(node)->notes().front();
+                break;
+            }
+        }
+        ASSERT_TRUE(regularNote);
+        EXPECT_NEAR(expectedMag, regularNote->magS(), EPS);
+        for (double mag : painted.dotScales) {
+            EXPECT_NEAR(mag, regularNote->magS(), EPS);
+        }
+        melo::TonicPitchLabel tonic;
+        ASSERT_TRUE(melo::tonicPitchLabel(st->meloStateJson(), tonic));
+        PointF origin;
+        const RectF ink = melo::scaleDotInk(melo::scaleDotSymbol(st->meloStateJson(), tonic.nGen),
+                                            expectedMag, score->engravingFont(), origin);
+        const auto& view = st->meloFrameView(score, 0, measure->system());
+        const auto geometry = st->meloHeaderGeometry(lines->spatium(), lines->defaultSpatium(), &view, staff);
+        const double inkRadius = std::max(std::abs(ink.left()), std::abs(ink.right()))
+                                 + std::max(std::abs(ink.top()), std::abs(ink.bottom()));
+        const double strokeReach = 0.075 * std::sqrt(2.0) * lineDistance * lines->spatium();
+        EXPECT_GT(geometry.tonicRadius, inkRadius + strokeReach);
+        EXPECT_GT(geometry.headerIndicatorW, geometry.tonicOffsetX + geometry.tonicRadius);
+        EXPECT_FALSE(lines->meloHeaderPitchTargets().empty());
+    }
+    delete score;
+}
+
 // Scale-dot labels (owner epiphany 2026-08-15), Phase 3: the per-staff
 // display mode — fork-owned StaffType presentation state, default
 // Split, serialized as its own tag, never entering the Kernel state.
@@ -1234,7 +1285,7 @@ TEST(MeloStaffTests, nearUnisonPitchIndicatorsSitOutsideTheTonicName)
                     const auto labels = melo::staffLabelText(state, rows, row, sides, tonic.nGen,
                                                              tonic.label, st->lineDistance().val() * sp
                                                              / StaffType::MELO_CENTS_PER_LINE_DISTANCE, 0.15 * sp,
-                                                             font, score->engravingFont());
+                                                             font, score->engravingFont(), sp / score->style().defaultSpatium());
                     if (rotation == 2 || rotation == 6) {
                         EXPECT_TRUE(labels.pitchRight);
                         EXPECT_EQ(labels.right, member.label + u" " + tonic.label);
@@ -2097,12 +2148,12 @@ TEST(MeloStaffTests, scaleDotRightLabelRoomOffReservesFixedColumns)
                                                                               score->staff(0));
         EXPECT_EQ(st->meloScaleDotLabelMode(), MeloScaleDotLabelMode::Split);
         EXPECT_GT(geometry.rightLabelBand, 0.25 * sp);
-        EXPECT_NEAR(geometry.headerWidth, 0.3 * sp + geometry.clefRx + 2.0 * geometry.indicatorW + geometry.leftLabelBand
+        EXPECT_NEAR(geometry.headerWidth, 0.3 * sp + geometry.clefRx + 2.0 * geometry.headerIndicatorW + geometry.leftLabelBand
                     + geometry.rightLabelBand + geometry.braceWidth, EPS) << "at " << g;
         const HeadPaint head = paintHead(score, lines);
         EXPECT_NEAR(head.clef.left(), lines->pos().x() - 0.3 * sp - geometry.clefRx, EPS);
         for (const auto& text : head.texts) {
-            EXPECT_GE(text.ink.left(), head.dotColumnLeft - geometry.indicatorW - geometry.leftLabelBand - sp);
+            EXPECT_GE(text.ink.left(), head.dotColumnLeft - geometry.headerIndicatorW - geometry.leftLabelBand - sp);
         }
     }
     controller.cancel();

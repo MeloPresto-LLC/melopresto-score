@@ -50,10 +50,11 @@ struct StaffLabelSides {
 // outside its own name when another visible label crowds that opposite lane.
 StaffLabelText staffLabelText(const muse::String& state, const std::vector<LabeledDotStack>& stacks, const LabeledDotStack& row,
                               const StaffLabelSides& sides, int tonicGen, const muse::String& pitch, double unitsPerCent, double clearance,
-                              const muse::draw::Font& font, const IEngravingFontPtr& engravingFont);
+                              const muse::draw::Font& font, const IEngravingFontPtr& engravingFont, double dotMag);
 SymId scaleDotSymbol(const muse::String& state, int generator);
+RectF scaleDotInk(SymId symbol, double mag, const IEngravingFontPtr& font, PointF& origin);
 bool scaleDotStackIntersects(const muse::String& state, const std::vector<int>& generators, double cents, double lower, double upper,
-                             double unitsPerCent, const IEngravingFontPtr& font);
+                             double unitsPerCent, const IEngravingFontPtr& font, double dotMag);
 
 struct PitchLabelParts {
     muse::String beforeAccidental;

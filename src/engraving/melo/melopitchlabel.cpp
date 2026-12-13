@@ -99,8 +99,18 @@ SymId scaleDotSymbol(const String& state, int generator)
     return SymId::noteheadHalf;
 }
 
+// Centre the ink on the note row, using the triangular glyph's centroid.
+RectF scaleDotInk(SymId symbol, double mag, const IEngravingFontPtr& font, PointF& origin)
+{
+    const RectF bounds = font ? font->bbox(symbol, mag) : RectF();
+    const double centroidDy = symbol == SymId::noteheadTriangleUpBlack ? bounds.height() / 6.0
+                              : symbol == SymId::noteheadTriangleDownBlack ? -bounds.height() / 6.0 : 0.0;
+    origin = PointF(-bounds.center().x(), -bounds.center().y() - centroidDy);
+    return bounds.translated(origin);
+}
+
 bool scaleDotStackIntersects(const String& state, const std::vector<int>& generators, double cents,
-                             double lower, double upper, double unitsPerCent, const IEngravingFontPtr& font)
+                             double lower, double upper, double unitsPerCent, const IEngravingFontPtr& font, double dotMag)
 {
     if (!font) {
         return false;
@@ -108,11 +118,10 @@ bool scaleDotStackIntersects(const String& state, const std::vector<int>& genera
     double top = 0.0, bottom = 0.0;
     for (int generator : generators) {
         const SymId symbol = scaleDotSymbol(state, generator);
-        const RectF ink = font->bbox(symbol, 1.0);
-        const double offset = symbol == SymId::noteheadTriangleUpBlack ? -ink.height() / 6.0
-                              : symbol == SymId::noteheadTriangleDownBlack ? ink.height() / 6.0 : 0.0;
-        top = std::min(top, ink.top() + offset);
-        bottom = std::max(bottom, ink.bottom() + offset);
+        PointF origin;
+        const RectF ink = scaleDotInk(symbol, dotMag, font, origin);
+        top = std::min(top, ink.top());
+        bottom = std::max(bottom, ink.bottom());
     }
     return bottom >= (cents - upper) * unitsPerCent - 1e-6
            && top <= (cents - lower) * unitsPerCent + 1e-6;
@@ -133,7 +142,7 @@ bool StaffLabelSides::onLeft(int generator) const
 StaffLabelText staffLabelText(const muse::String& state, const std::vector<LabeledDotStack>& stacks, const LabeledDotStack& row,
                               const StaffLabelSides& sides, int tonicGen, const String& pitch,
                               double unitsPerCent, double clearance, const Font& font,
-                              const IEngravingFontPtr& engravingFont)
+                              const IEngravingFontPtr& engravingFont, double dotMag)
 {
     auto names = [&](const LabeledDotStack& stack, bool left) {
         String text;
@@ -169,11 +178,10 @@ StaffLabelText staffLabelText(const muse::String& state, const std::vector<Label
                 continue;
             }
             const SymId symbol = scaleDotSymbol(state, member.nGen);
-            const RectF ink = engravingFont ? engravingFont->bbox(symbol, 1.0) : RectF();
-            const double offset = symbol == SymId::noteheadTriangleUpBlack ? -ink.height() / 6.0
-                                  : symbol == SymId::noteheadTriangleDownBlack ? ink.height() / 6.0 : 0.0;
-            top = std::min(top, ink.top() + offset);
-            bottom = std::max(bottom, ink.bottom() + offset);
+            PointF origin;
+            const RectF ink = scaleDotInk(symbol, dotMag, engravingFont, origin);
+            top = std::min(top, ink.top());
+            bottom = std::max(bottom, ink.bottom());
         }
         return std::make_pair(top, bottom);
     };

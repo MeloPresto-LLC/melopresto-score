@@ -862,7 +862,9 @@ TEST_F(Engraving_MeloStaffM8BandElisionTests, m8DoRowsCarryRedLinesCrescentHorns
     auto paintOf = [&](const StaffLines* lines) {
         std::shared_ptr<BufferedPaintProvider> prv = std::make_shared<BufferedPaintProvider>();
         Painter p(prv, "m8");
-        p.setViewport(RectF(0, 0, 4000, 4000));
+        const RectF canvas(0, 0, 4000, 4000);
+        p.setWindow(canvas);
+        p.setViewport(canvas);
         PaintOptions opt;
         lines->renderer()->drawItem(lines, &p, opt);
         p.endDraw();
@@ -915,7 +917,7 @@ TEST_F(Engraving_MeloStaffM8BandElisionTests, m8DoRowsCarryRedLinesCrescentHorns
                 }
                 for (const DrawText& t : d.texts) {
                     if (t.mode == DrawText::Point && t.text.size() == 1) {
-                        out.glyphs.push_back(t.rect.topLeft());
+                        out.glyphs.push_back(state.transform.map(t.rect.topLeft()));
                     }
                 }
             }
@@ -933,7 +935,7 @@ TEST_F(Engraving_MeloStaffM8BandElisionTests, m8DoRowsCarryRedLinesCrescentHorns
     // name; the lattice is centred on Re, so Do's generator coordinate is the
     // Kernel's to know) sits at 0 cents in both the labelled and the plain
     // dot-stack views.
-    auto doGlyph = [&](Score* score, const StaffType* jst, SymId& sym, double& centroidDy) {
+    auto doGlyph = [&](Score* score, const StaffType* jst, SymId& sym, double mag, double& centroidDy) {
         melo::PeriodicOrigins origins;
         ASSERT_TRUE(melo::periodicOrigins(jst->meloStateJson(), origins));
         const double doCents = origins.doCentsAboveExtentLower;
@@ -975,12 +977,12 @@ TEST_F(Engraving_MeloStaffM8BandElisionTests, m8DoRowsCarryRedLinesCrescentHorns
         } else if (token == u"square-edge-up") {
             sym = SymId::noteheadSquareBlack;
         }
-        const RectF gb = score->engravingFont()->bbox(sym, 1.0);
-        centroidDy = 0.0;
+        const RectF gb = score->engravingFont()->bbox(sym, mag);
+        centroidDy = -gb.center().y();
         if (sym == SymId::noteheadTriangleUpBlack) {
-            centroidDy = -gb.height() / 6.0;
+            centroidDy -= gb.height() / 6.0;
         } else if (sym == SymId::noteheadTriangleDownBlack) {
-            centroidDy = gb.height() / 6.0;
+            centroidDy += gb.height() / 6.0;
         }
     };
     // Every measure of every system: (a); system heads additionally (b), (c).
@@ -1131,11 +1133,10 @@ TEST_F(Engraving_MeloStaffM8BandElisionTests, m8DoRowsCarryRedLinesCrescentHorns
                 // (c) the Do glyph sits on every drawn red line.
                 SymId doSym = SymId::noSym;
                 double doDy = 0.0;
-                doGlyph(score, jst, doSym, doDy);
-                // The glyph's recorded origin is the draw call's point (the
-                // header draws at mag 1); the drawn codepoint is the engraving
-                // font's business (a fallback font may substitute an alternate),
-                // so the match is by position: in the dot column, on the row.
+                doGlyph(score, jst, doSym, lines->spatium() / lines->defaultSpatium(), doDy);
+                // The glyph origin includes its painted scale and centroid
+                // offset. Match by position rather than codepoint: the font
+                // may substitute an alternate glyph.
                 for (double y : redYs) {
                     bool glyphOnLine = false;
                     for (const PointF& g : paint.glyphs) {
