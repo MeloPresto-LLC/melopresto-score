@@ -128,6 +128,11 @@ else(GZIP_EXECUTABLE AND NOT CMAKE_SYSTEM_NAME MATCHES "OpenBSD")
     )
 endif(GZIP_EXECUTABLE AND NOT CMAKE_SYSTEM_NAME MATCHES "OpenBSD")
 
+# A targeted application build must produce the manual page before install.
+if(TARGET MuseScoreStudio)
+    add_dependencies(MuseScoreStudio manpages)
+endif()
+
 # Install man pages in either compressed or uncompressed form
 install(FILES ${MAN_BUILD} DESTINATION share/man/man1 COMPONENT doc)
 

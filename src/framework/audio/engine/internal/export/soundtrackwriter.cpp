@@ -33,7 +33,9 @@
 #include "oggencoder.h"
 #include "flacencoder.h"
 #include "wavencoder.h"
+#ifndef MELO_NO_FDK_AAC
 #include "aacencoder.h"
+#endif
 
 #include "log.h"
 
@@ -49,7 +51,12 @@ static encode::AbstractAudioEncoderPtr createEncoder(const SoundTrackType type)
     case SoundTrackType::OGG: return std::make_unique<encode::OggEncoder>();
     case SoundTrackType::FLAC: return std::make_unique<encode::FlacEncoder>();
     case SoundTrackType::WAV: return std::make_unique<encode::WavEncoder>();
-    case SoundTrackType::AAC: return std::make_unique<encode::AacEncoder>();
+    case SoundTrackType::AAC:
+#ifndef MELO_NO_FDK_AAC
+        return std::make_unique<encode::AacEncoder>();
+#else
+        return nullptr;
+#endif
     case SoundTrackType::Undefined: break;
     }
 

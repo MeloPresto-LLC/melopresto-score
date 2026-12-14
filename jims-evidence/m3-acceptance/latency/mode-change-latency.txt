@@ -1,1 +1,0 @@
-piece=mode-change ticks=490 median_ms=2.72208 p95_ms=2.79092 max_ms=2.85867 dropped=0

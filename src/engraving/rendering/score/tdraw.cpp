@@ -2912,8 +2912,8 @@ void TDraw::drawMeloChangeTerrain(const StaffLines* item, Painter* painter, cons
             };
             // Dots (Kernel notehead classes); ALL labels LEFT of the dots
             // (owner ruling 2026-08-16: the change stack must look like
-            // the header stack — same interval pattern). Crowded names
-            // move outward without changing their vertical alignment.
+            // the header stack — same interval pattern). Names stay
+            // aligned in one column even when they overlap vertically.
             for (const melo::ChangeStack& stack : model.dotStacks) {
                 for (double stackCents : instancesOf(stack.members.front())) {
                     double dx = 0.0;
@@ -3138,7 +3138,10 @@ void TDraw::draw(const StaffLines* item, Painter* painter, const PaintOptions& o
             const StaffType::MeloHeaderGeometry headerGeom
                 = meloSt->meloHeaderGeometry(_spatium, item->score()->style().defaultSpatium(), &view, meloStaff);
             const double clefRx = headerGeom.clefRx;
-            const double indicatorW = headerGeom.indicatorW;
+            // Both ellipses span the period. Their full widths are 800 and 600
+            // cents per octave. Use the same radii for the arcs and their cuts.
+            const double innerRx = clefRx * 0.75;
+            const double indicatorW = headerGeom.headerIndicatorW;
             const double clefRight = item->pos().x() - 0.3 * _spatium;
             const double clefLeft = clefRight - clefRx;
             // The right label band (the Split-mode names, or the room the
@@ -3182,9 +3185,12 @@ void TDraw::draw(const StaffLines* item, Painter* painter, const PaintOptions& o
                     labelFont.setPointSizeF(10.0 * item->spatium() / item->defaultSpatium());
                     painter->setFont(labelFont);
                     painter->setPen(Pen(item->curColor(opt)));
-                    painter->drawText(PointF(clefLeft - 2.0 * indicatorW,
-                                             yOf(view.topCents()) - 1.2 * _spatium),
-                                      label);
+                    // Keep tuning ink in the header even when a compact staff
+                    // or a longer tuning makes that header very narrow.
+                    const RectF ink = FontMetrics(labelFont).boundingRect(label);
+                    const double labelX = std::min(clefLeft - 2.0 * indicatorW,
+                                                   item->pos().x() - 0.35 * _spatium - ink.right());
+                    painter->drawText(PointF(labelX, yOf(view.topCents()) - 1.2 * _spatium), label);
                 }
             }
 
@@ -3197,15 +3203,9 @@ void TDraw::draw(const StaffLines* item, Painter* painter, const PaintOptions& o
             const bool haveTonic = melo::tonicCentsAboveDo(meloSt->meloStateJson(), tonicCents);
             const double epsilon = 1e-6;
             auto dotSymbol = [&](int nGen) { return melo::scaleDotSymbol(meloSt->meloStateJson(), nGen); };
-            auto dotCentroidDy = [&](SymId symbol, const RectF& bounds) {
-                if (symbol == SymId::noteheadTriangleUpBlack) {
-                    return -bounds.height() / 6.0;
-                }
-                if (symbol == SymId::noteheadTriangleDownBlack) {
-                    return bounds.height() / 6.0;
-                }
-                return 0.0;
-            };
+            // Match ordinary, full-size score noteheads, independently of
+            // the distance between guide lines (StaffType::lineDistance).
+            const double dotMag = _spatium / item->defaultSpatium();
             // A fixed ratio-line edge and its associated moving scale dot
             // coincide only at the ratio's exact tuning. Retain a dot stack
             // whenever its actual painted glyph intersects the fixed staff
@@ -3215,7 +3215,7 @@ void TDraw::draw(const StaffLines* item, Painter* painter, const PaintOptions& o
                                                  const StaffType::MeloSegment& segment) {
                 return melo::scaleDotStackIntersects(meloSt->meloStateJson(), generators, cents,
                                                      segment.lowerCents, segment.upperCents,
-                                                     dist / StaffType::MELO_CENTS_PER_LINE_DISTANCE, font);
+                                                     dist / StaffType::MELO_CENTS_PER_LINE_DISTANCE, font, dotMag);
             };
             if (font && melo::scaleDots(meloSt->meloStateJson(), stacks)) {
                 for (const StaffType::MeloFrameBand& band : view.bands) {
@@ -3242,12 +3242,10 @@ void TDraw::draw(const StaffLines* item, Painter* painter, const PaintOptions& o
                                 double dx = 0.0;
                                 for (int nGen : stack.frontToBack) {
                                     const SymId dotSym = dotSymbol(nGen);
-                                    RectF gb = font->bbox(dotSym, 1.0);
-                                    const double centroidDy = dotCentroidDy(dotSym, gb);
+                                    PointF origin;
+                                    melo::scaleDotInk(dotSym, dotMag, font, origin);
                                     painter->setPen(Pen(item->curColor(opt), item->lw()));
-                                    font->draw(dotSym, painter, 1.0,
-                                               PointF(dotCenterX - gb.width() / 2.0 + dx,
-                                                      dy + centroidDy));
+                                    font->draw(dotSym, painter, dotMag, PointF(dotCenterX + dx, dy) + origin);
                                     dx += 0.15 * _spatium;
                                 }
                             }
@@ -3265,13 +3263,14 @@ void TDraw::draw(const StaffLines* item, Painter* painter, const PaintOptions& o
                                     // sized so clear whitespace separates
                                     // the ring from the scale dot inside it
                                     // (owner correction 2026-08-14).
-                                    const double h = 1.15 * dist + 0.025 * dist;
+                                    const double h = headerGeom.tonicRadius;
+                                    const double cx = dotCenterX + headerGeom.tonicOffsetX;
                                     const double cy = yOf(cents);
                                     PainterPath ring;
-                                    ring.moveTo(dotCenterX, cy - h);
-                                    ring.lineTo(dotCenterX + h, cy);
-                                    ring.lineTo(dotCenterX, cy + h);
-                                    ring.lineTo(dotCenterX - h, cy);
+                                    ring.moveTo(cx, cy - h);
+                                    ring.lineTo(cx + h, cy);
+                                    ring.lineTo(cx, cy + h);
+                                    ring.lineTo(cx - h, cy);
                                     ring.closeSubpath();
                                     painter->setPen(Pen(item->curColor(opt), 0.15 * dist));
                                     painter->setBrush(BrushStyle::NoBrush);
@@ -3287,8 +3286,8 @@ void TDraw::draw(const StaffLines* item, Painter* painter, const PaintOptions& o
             // member's label in the score's note-name set (owner decision
             // 2026-11-27), Kernel-supplied, centroid-
             // aligned to its dot through the same seam. Left mode: all
-            // names left of the dot column; Split: flat side (nGen<=0)
-            // left, sharp side right with a semi-transparent white
+            // names left of the dot column; Split: the collection center and
+            // flatward names go left, sharpward names right with a translucent white
             // backing that dims but never erases the lines beneath.
             {
                 const MeloScaleDotLabelMode labelMode = meloSt->meloScaleDotLabelMode();
@@ -3319,6 +3318,7 @@ void TDraw::draw(const StaffLines* item, Painter* painter, const PaintOptions& o
                     const double inset = 0.15 * _spatium;
                     const double dotColLeft = dotCenterX - indicatorW;
                     const double dotColRight = dotCenterX + indicatorW;
+                    const melo::StaffLabelSides sides(meloSt->meloStateJson(), labelMode);
                     melo::StaffLabelColumn leftColumn(true);
                     melo::StaffLabelColumn rightColumn(false);
                     for (const StaffType::MeloFrameBand& band : view.bands) {
@@ -3348,11 +3348,11 @@ void TDraw::draw(const StaffLines* item, Painter* painter, const PaintOptions& o
                                 }
                                 drawnLabelStacks.push_back(cents);
                                 const bool pitchRow = haveKeyLabel && std::abs(cents - lowestTonicRow) < epsilon;
-                                const auto labels = melo::staffLabelText(meloSt->meloStateJson(), labelStacks, stack, labelMode,
+                                const auto labels = melo::staffLabelText(meloSt->meloStateJson(), labelStacks, stack, sides,
                                                                          keyLabel.nGen,
                                                                          pitchRow ? keyText : muse::String(),
                                                                          dist / StaffType::MELO_CENTS_PER_LINE_DISTANCE,
-                                                                         inset, labelFont, item->score()->engravingFont());
+                                                                         inset, labelFont, item->score()->engravingFont(), dotMag);
                                 const muse::String& leftText = labels.left;
                                 const muse::String& rightText = labels.right;
                                 // Painter::drawText rescales the CURRENT
@@ -3379,14 +3379,12 @@ void TDraw::draw(const StaffLines* item, Painter* painter, const PaintOptions& o
                                                                             band.labelPeriodIndex, meloSt->meloStateJson(), keyText });
                                     }
                                 }
-                                if (!rightText.isEmpty()) {
+                                auto drawRightLabel = [&](const muse::String& text, double xOffset, bool hitTarget) {
                                     const melo::PitchLabelLayout textLayout
-                                        = melo::pitchLabelLayout(rightText, labelFont, item->score()->engravingFont());
+                                        = melo::pitchLabelLayout(text, labelFont, item->score()->engravingFont());
                                     const PointF origin = rightColumn.place(textLayout, centroidY)
-                                                          + PointF(dotColRight + gap, 0.0);
-                                    const double baseline = origin.y();
-                                    const double x = origin.x();
-                                    RectF backing = textLayout.bounds.translated(PointF(x, baseline));
+                                                          + PointF(dotColRight + gap + xOffset, 0.0);
+                                    RectF backing = textLayout.bounds.translated(origin);
                                     backing.adjust(-inset, -inset, inset, inset);
                                     painter->setNoPen();
                                     painter->setBrush(Brush(opt.invertColors && !opt.isPrinting ? Color(0, 0, 0, 191) : Color(255, 255,
@@ -3395,13 +3393,19 @@ void TDraw::draw(const StaffLines* item, Painter* painter, const PaintOptions& o
                                     painter->drawRect(backing);
                                     painter->setBrush(BrushStyle::NoBrush);
                                     painter->setPen(Pen(item->curColor(opt)));
-                                    melo::drawPitchLabel(painter, PointF(x, baseline), labelFont,
-                                                         item->score()->engravingFont(), textLayout);
-                                    if (pitchRow && labels.pitchRight && !opt.isPrinting) {
-                                        const auto prefix = melo::pitchLabelLayout(keyText, labelFont, item->score()->engravingFont());
-                                        item->recordMeloHeaderPitchTarget({ prefix.bounds.translated(PointF(x, baseline)),
+                                    melo::drawPitchLabel(painter, origin, labelFont, item->score()->engravingFont(), textLayout);
+                                    if (hitTarget && !opt.isPrinting) {
+                                        const auto pitch = melo::pitchLabelLayout(keyText, labelFont, item->score()->engravingFont());
+                                        const double suffixOffset = labels.separatePitch.isEmpty() ? labels.pitchOffset : 0.0;
+                                        item->recordMeloHeaderPitchTarget({ pitch.bounds.translated(origin + PointF(suffixOffset, 0.0)),
                                                                             band.labelPeriodIndex, meloSt->meloStateJson(), keyText });
                                     }
+                                };
+                                if (!rightText.isEmpty()) {
+                                    drawRightLabel(rightText, 0.0, pitchRow && labels.pitchRight && labels.separatePitch.isEmpty());
+                                }
+                                if (!labels.separatePitch.isEmpty()) {
+                                    drawRightLabel(labels.separatePitch, labels.pitchOffset, pitchRow);
                                 }
                             }
                         }
@@ -3413,7 +3417,7 @@ void TDraw::draw(const StaffLines* item, Painter* painter, const PaintOptions& o
             // support lines. Draw every Do-to-Do crescent whose period
             // intersects the segment. Each crescent is clipped to the
             // segment band and closed by a horizontal line wherever a
-            // segment edge cuts through it (the patent mechanism, J4.001).
+            // segment edge cuts through it.
             for (const StaffType::MeloFrameBand& band : view.bands) {
                 for (const StaffType::MeloSegment& segment : band.segments) {
                     double periodFloor = origins.doCentsAboveExtentLower
@@ -3435,7 +3439,7 @@ void TDraw::draw(const StaffLines* item, Painter* painter, const PaintOptions& o
                             = segTopY + (segment.upperCents - periodCeiling)
                               / StaffType::MELO_CENTS_PER_LINE_DISTANCE * dist;
                         const RectF outerArc(clefRight - clefRx, periodTopY, 2.0 * clefRx, 2.0 * clefRy);
-                        const RectF innerArc(clefRight - clefRy, periodTopY, 2.0 * clefRy, 2.0 * clefRy);
+                        const RectF innerArc(clefRight - innerRx, periodTopY, 2.0 * innerRx, 2.0 * clefRy);
                         PainterPath crescentFill;
                         crescentFill.arcMoveTo(outerArc, 90.0);
                         crescentFill.arcTo(outerArc, 90.0, 180.0);
@@ -3464,7 +3468,7 @@ void TDraw::draw(const StaffLines* item, Painter* painter, const PaintOptions& o
                             double t = (yCut - arcCenterY) / clefRy;
                             double s = std::sqrt(std::max(0.0, 1.0 - t * t));
                             painter->drawLine(LineF(clefRight - clefRx * s, yCut,
-                                                    clefRight - clefRy * s, yCut));
+                                                    clefRight - innerRx * s, yCut));
                         };
                         if (segment.upperCents > periodFloor + epsilon
                             && segment.upperCents < periodCeiling - epsilon) {

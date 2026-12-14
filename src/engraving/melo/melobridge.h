@@ -127,11 +127,10 @@ bool scaleDots(const muse::String& stateJson, std::vector<ScaleDotStack>& stacks
 /// state's mode-selected (movable) tonic.
 bool tonicCentsAboveDo(const muse::String& stateJson, double& cents);
 
-/// The Kernel's tonic-ambit classification of a melody (owner criterion
-/// 2026-08-13; renamed 2026-08-19): `tonic-bounded` (authentic) or
-/// `tonic-centered` (plagal). False — with `error` set — for an empty melody
-/// or one wider than the classifier's two-tonic-octave window; the caller
-/// then keeps the declared token (never a third value).
+/// The Kernel estimates tonic ambit from the designated melody. Substantial
+/// reach on both sides of a tonic may be quite uneven and still be tonic-centered.
+/// Every other melody is tonic-bounded. Neither category limits staff coverage.
+/// Invalid input (such as an empty melody) returns false and supplies an error.
 bool songwideTonicAmbit(const muse::String& spansJson, muse::String& token, muse::String* error = nullptr);
 bool tonicAmbitForMelody(const muse::String& stateJson, const muse::String& melodyJson, muse::String& token, muse::String* error = nullptr);
 
@@ -171,8 +170,7 @@ struct LabeledDotStack {
 };
 
 /// The staff's scale-dot stacks with per-member labels — ordered stack
-/// topology preserved; the flat/sharp side split is the caller's
-/// nGen-sign check, never transported.
+/// topology preserved. Score assigns label sides relative to the collection.
 bool scaleDotLabels(const muse::String& stateJson, const muse::String& packId, std::vector<LabeledDotStack>& stacks, double lowerCents,
                     double upperCents);
 

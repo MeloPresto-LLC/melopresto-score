@@ -156,8 +156,12 @@ Ret SvgWriter::write(INotationPtr notation, io::IODevice& destinationDevice, con
                 Measure* m = mu::engraving::toMeasure(measure);
                 mu::engraving::StaffLines* sl = m->staffLines(static_cast<int>(staffIndex));
 
-                if ((!m->visible(staffIndex) && !m->isCutawayClef(staffIndex)) || !sl->visible()
-                    || (score->staff(staffIndex)->staffType(m->tick()) != prevStaffType)) {
+                StaffType* staffType = score->staff(staffIndex)->staffType(m->tick());
+                const bool visible = (m->visible(staffIndex) || m->isCutawayClef(staffIndex)) && sl->visible();
+                // Melo guide lines are generated per measure, independently
+                // of the ordinary line array that the SVG fast path joins.
+                const bool paintByMeasure = staffType && staffType->isMelo();
+                if (!visible || staffType != prevStaffType || paintByMeasure) {
                     if (concatenatedSL != nullptr) {
                         printer.setElement(concatenatedSL);
                         scoreRenderer()->paintItem(painter, concatenatedSL, eopt);
@@ -166,12 +170,20 @@ Ret SvgWriter::write(INotationPtr notation, io::IODevice& destinationDevice, con
                     }
                 }
 
+                if (paintByMeasure) {
+                    if (visible) {
+                        printer.setElement(sl);
+                        scoreRenderer()->paintItem(painter, sl, eopt);
+                    }
+                    continue;
+                }
+
                 if (concatenatedSL == nullptr) {
-                    if ((m->visible(staffIndex) || m->isCutawayClef(staffIndex)) && sl->visible()) {
+                    if (visible) {
                         concatenatedSL = sl->clone();
                         concatenatedShape.add(sl->ldata()->shape());
                         concatenatedMask.add(sl->ldata()->mask());
-                        prevStaffType = score->staff(staffIndex)->staffType(m->tick());
+                        prevStaffType = staffType;
                     }
                 } else {
                     qreal lastX = sl->ldata()->bbox().right()

@@ -12,9 +12,10 @@ function(setup_melo_bridge target)
     # existing build explicitly.
     if (NOT DEFINED MELO_ROOT)
         set(MELO_ROOT "$ENV{MELO_ROOT}")
-        if (NOT MELO_ROOT)
-            set(MELO_ROOT "/Users/jim/Developer/MeloPresto/GitHub/melopresto")
-        endif()
+    endif()
+    if (NOT MELO_ROOT)
+        message(FATAL_ERROR
+                "Set -DMELO_ROOT=<path> or MELO_ROOT to the reviewed MeloPresto Core checkout.")
     endif()
     set(MELO_ROOT "${MELO_ROOT}" CACHE PATH "MeloPresto Kernel checkout used by this build")
     set(MELO_WORKSPACE "${MELO_ROOT}/Libraries/melo")

@@ -269,7 +269,10 @@ public:
     // this — never independent formulas. Widths in points.
     struct MeloHeaderGeometry {
         double clefRx = 0.0;
-        double indicatorW = 0.0;
+        double indicatorW = 0.0;      // change-indicator terrain
+        double headerIndicatorW = 0.0; // half-width of the header dot/indicator column
+        double tonicRadius = 0.0;     // half the header diamond's diagonal
+        double tonicOffsetX = 0.0;    // tonic member's x-offset within a coincident stack
         double leftLabelBand = 0.0;    // label column left of the dots
         // Band right of the dots, between the dot column and the clef: the
         // Split-mode names, or the constant room when the staff asks for

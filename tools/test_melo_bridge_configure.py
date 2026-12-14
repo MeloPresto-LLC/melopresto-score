@@ -195,6 +195,11 @@ def run_checks(bridge_cmake: Path, expect_env_reset: bool) -> None:
         if library.read_text(encoding="utf-8") != source.read_text(encoding="utf-8"):
             fail("a normal Score build retained stale Kernel code after the selected source changed")
 
+        unset_build = temporary_path / "unset-build"
+        unset_result = configure(project, unset_build, cargo_bin, None)
+        if unset_result.returncode == 0 or "Set -DMELO_ROOT=<path>" not in unset_result.stdout:
+            fail(f"unset checkout did not produce the expected diagnostic:\n{unset_result.stdout}")
+
         missing_build = temporary_path / "missing-build"
         missing_result = configure(project, missing_build, cargo_bin, checkout_a, explicit_root=missing_checkout)
         if missing_result.returncode == 0:

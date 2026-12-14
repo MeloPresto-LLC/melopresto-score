@@ -418,10 +418,24 @@ elseif(OS_IS_MAC)
             ${PROJECT_SOURCE_DIR}/fonts/musejazz/MuseJazzText.otf
             ${PROJECT_SOURCE_DIR}/fonts/petaluma/PetalumaScript.otf
             ${PROJECT_SOURCE_DIR}/fonts/petaluma/PetalumaText.otf
-            ${PROJECT_SOURCE_DIR}/fonts/finalemaestro/FinaleMaestroText-Regular.otf
-            ${PROJECT_SOURCE_DIR}/fonts/finalebroadway/FinaleBroadwayText.otf
             DESTINATION ${Mscore_SHARE_NAME}${Mscore_INSTALL_NAME}fonts
     )
+
+    if (NOT MELO_PUBLIC_ALPHA)
+        install(FILES
+                ${PROJECT_SOURCE_DIR}/fonts/finalemaestro/FinaleMaestroText-Regular.otf
+                ${PROJECT_SOURCE_DIR}/fonts/finalebroadway/FinaleBroadwayText.otf
+                DESTINATION ${Mscore_SHARE_NAME}${Mscore_INSTALL_NAME}fonts
+        )
+    endif()
+
+    if (MUSE_MODULE_AUDIO_EXPORT)
+        install(FILES
+                ${PROJECT_SOURCE_DIR}/src/framework/audio/thirdparty/fdk-aac/fdk-aac-2.0.3/NOTICE
+                DESTINATION ${Mscore_SHARE_NAME}${Mscore_INSTALL_NAME}licenses
+                RENAME Fraunhofer-FDK-AAC-NOTICE.txt
+        )
+    endif()
 
     qt_generate_deploy_qml_app_script(
         TARGET MuseScoreStudio

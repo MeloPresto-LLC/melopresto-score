@@ -34,16 +34,31 @@ struct StaffLabelText {
     muse::String right;
     bool pitchRight = false;
     double pitchOffset = 0.0;
+    // If present, this label is drawn in its own lane inside the clef,
+    // with pitchOffset measured from the right column to the pitch ink.
+    muse::String separatePitch;
+};
+
+// Split at the collection's translated Re position. Compute this once per
+// staff header so drawing, pitch placement and width measurement agree.
+struct StaffLabelSides {
+    StaffLabelSides(const muse::String& state, MeloScaleDotLabelMode mode);
+    bool onLeft(int generator) const;
+
+    MeloScaleDotLabelMode mode;
+    int collectionRotation = 0;
 };
 
 // Compose label columns and place the tonic pitch opposite its name, or
 // outside its own name when another visible label crowds that opposite lane.
 StaffLabelText staffLabelText(const muse::String& state, const std::vector<LabeledDotStack>& stacks, const LabeledDotStack& row,
-                              MeloScaleDotLabelMode mode, int tonicGen, const muse::String& pitch, double unitsPerCent, double clearance,
-                              const muse::draw::Font& font, const IEngravingFontPtr& engravingFont);
+                              const StaffLabelSides& sides, int tonicGen, const muse::String& pitch, double unitsPerCent, double clearance,
+                              const muse::draw::Font& font, const IEngravingFontPtr& engravingFont, double dotMag,
+                              bool reservePitchLane = false);
 SymId scaleDotSymbol(const muse::String& state, int generator);
+RectF scaleDotInk(SymId symbol, double mag, const IEngravingFontPtr& font, PointF& origin);
 bool scaleDotStackIntersects(const muse::String& state, const std::vector<int>& generators, double cents, double lower, double upper,
-                             double unitsPerCent, const IEngravingFontPtr& font);
+                             double unitsPerCent, const IEngravingFontPtr& font, double dotMag);
 
 struct PitchLabelParts {
     muse::String beforeAccidental;

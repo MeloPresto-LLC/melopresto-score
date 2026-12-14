@@ -192,8 +192,6 @@ if (MUSE_MODULE_AUDIO_EXPORT)
         internal/export/flacencoder.h
         internal/export/wavencoder.cpp
         internal/export/wavencoder.h
-        internal/export/aacencoder.cpp
-        internal/export/aacencoder.h
     )
 
     if(MUE_COMPILE_USE_SYSTEM_LAME)
@@ -230,6 +228,10 @@ if (MUSE_MODULE_AUDIO_EXPORT)
     include(../cmake/SetupFlac.cmake)
     target_link_libraries(muse_audio_engine PRIVATE ${FLAC_TARGETS})
 
+    target_sources(muse_audio_engine PRIVATE
+        internal/export/aacencoder.cpp
+        internal/export/aacencoder.h
+    )
     add_subdirectory(../thirdparty/fdk-aac fdk_aac EXCLUDE_FROM_ALL)
     target_link_libraries(muse_audio_engine PRIVATE fdk_aac)
 endif() # MUSE_MODULE_AUDIO_EXPORT
