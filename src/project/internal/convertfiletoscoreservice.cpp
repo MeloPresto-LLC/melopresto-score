@@ -42,6 +42,7 @@
 #include "global/io/path.h"
 #include "global/io/ioretcodes.h"
 #include "global/log.h"
+#include "muse_framework_config.h"
 
 using namespace mu::project;
 using namespace muse;
@@ -136,6 +137,13 @@ void ConvertFileToScoreService::init()
     m_config.audio2score.file.maxFiles = 1;
     m_config.audio2score.link.maxLength = 2048;
     m_config.audio2score.link.allowedSources = LinkSource::YouTube | LinkSource::AudioCom;
+
+#ifndef MUSE_MODULE_CLOUD
+    // The store profile links the cloud stub, not the cloud transport.  Do not
+    // dereference the absent MuseScore.com service or start its config fetch.
+    LOGI() << "Cloud conversion service disabled in this build";
+    return;
+#endif
 
     //! NOTE: prefetch and cache convert config
     museScoreComService()->convert()->fetchConfig().onResolve(this, [this](const RetVal<ConvertConfig>& config) {

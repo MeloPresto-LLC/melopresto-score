@@ -687,6 +687,9 @@ void ProjectConfiguration::setShouldDestinationFolderBeOpenedOnExport(bool shoul
 
 QUrl ProjectConfiguration::supportForumUrl() const
 {
+#ifdef MELO_SCORE_STORE_BUILD
+    return QUrl("https://melopresto.com/support");
+#else
     if (languagesService()->currentLanguage().code.startsWith("en")) {
         // The English support forum
         return QUrl("https://musescore.org/forum/6");
@@ -695,31 +698,44 @@ QUrl ProjectConfiguration::supportForumUrl() const
     // The general forum page, where the support forum is linked at the top
     // (except in English; there you have the Announcements forum)
     return QUrl("https://musescore.org/forum");
+#endif
 }
 
 QUrl ProjectConfiguration::dotComBugReportUrl() const
 {
+#ifdef MELO_SCORE_STORE_BUILD
+    return QUrl("https://melopresto.com/support");
+#else
     // The general .com bug report page
     return QUrl("https://musescore.com/redirect/af?mu_target=https%3A%2F%2Fmusescore.com%2Fgroups%2Fbug-reports"
                 "%3Futm_medium%3DReferral%26utm_source%3Dmss%26utm_campaign%3DMU_WW_REF_MSS_DESKTOP_ALL_261026_crosslink"
                 "%26utm_content%3Derror_dialog"
                 "&utm_medium=Referral&utm_source=mss&utm_campaign=MU_WW_REF_MSS_DESKTOP_ALL_261026_crosslink&utm_content=error_dialog");
+#endif
 }
 
 QUrl ProjectConfiguration::scoreUploadingGuidelinesUrl() const
 {
+#ifdef MELO_SCORE_STORE_BUILD
+    return QUrl("https://melopresto.com/support");
+#else
     return QUrl("https://musescore.com/redirect/af?mu_target=https%3A%2F%2Fmusescore.com%2Fscore-uploading-guidelines"
                 "%3Futm_medium%3DReferral%26utm_source%3Dmss%26utm_campaign%3DMU_WW_REF_MSS_DESKTOP_ALL_261026_crosslink"
                 "%26utm_content%3Dconvert_to_score"
                 "&utm_medium=Referral&utm_source=mss&utm_campaign=MU_WW_REF_MSS_DESKTOP_ALL_261026_crosslink&utm_content=convert_to_score");
+#endif
 }
 
 QUrl ProjectConfiguration::termsOfUseUrl() const
 {
+#ifdef MELO_SCORE_STORE_BUILD
+    return QUrl("https://melopresto.com/terms");
+#else
     return QUrl("https://musescore.com/redirect/af?mu_target=https%3A%2F%2Fmusescore.com%2Flegal%2Fterms"
                 "%3Futm_medium%3DReferral%26utm_source%3Dmss%26utm_campaign%3DMU_WW_REF_MSS_DESKTOP_ALL_261026_crosslink"
                 "%26utm_content%3Dconvert_to_score"
                 "&utm_medium=Referral&utm_source=mss&utm_campaign=MU_WW_REF_MSS_DESKTOP_ALL_261026_crosslink&utm_content=convert_to_score");
+#endif
 }
 
 bool ProjectConfiguration::openDetailedProjectUploadedDialog() const

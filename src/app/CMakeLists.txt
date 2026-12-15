@@ -202,6 +202,12 @@ endif()
 # Resources
 ###########################################
 qt_add_resources(APP_RCC_SOURCES app.qrc)
+if (MUSE_MODULE_UPDATE)
+    # Keep the upstream update feed URL (configs/update.cfg) out of store-profile
+    # binaries entirely, so it can't show up in a binary string scan, since the
+    # update module itself isn't linked in when MUSE_MODULE_UPDATE is OFF.
+    qt_add_resources(APP_RCC_SOURCES update_urls.qrc)
+endif()
 if (OS_IS_WIN)
     qt_add_resources(APP_RCC_SOURCES app_win.qrc)
 endif()
