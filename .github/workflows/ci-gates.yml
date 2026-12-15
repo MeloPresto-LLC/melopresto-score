@@ -1,0 +1,121 @@
+name: Score candidate CI gates
+
+on:
+  pull_request:
+  push:
+    branches:
+      - melo/main
+      - 'codex/**'
+      - 'bobmu/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  MELO_ROOT: ${{ github.workspace }}/melo-kernel
+  CMAKE_BUILD_PARALLEL_LEVEL: "3"
+
+jobs:
+  policy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check shared Music System version
+        run: tools/check-music-system-version
+      - name: Test shared Music System version gate
+        run: tools/test-check-music-system-version.sh
+      - name: Check Score licence and notices
+        run: |
+          mkdir -p build/ci-gates
+          python3 tools/check-score-license-notices.py --report build/ci-gates/licence-notices.txt
+      - name: Test policy scripts and failure fixtures
+        run: |
+          python3 -m unittest tools.tests.test_ci_gates
+          tools/test-check-store-profile.sh
+      - name: Hash policy reports
+        run: python3 tools/hash-artifacts.py build/ci-gates --output build/ci-gates/SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: score-policy-reports
+          path: build/ci-gates
+      - name: Check store profile (fail closed until row 3 lands)
+        run: tools/check-store-profile.sh
+
+  build-unit:
+    name: Build and unit tests (${{ matrix.os }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: linux
+            runner: ubuntu-22.04
+          - os: macos
+            runner: macos-latest
+          - os: windows
+            runner: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check out pinned MeloPresto Core
+        uses: actions/checkout@v4
+        with:
+          repository: MeloPresto-LLC/melopresto-alpha
+          ref: cdd1611c05fa2feffbf45584bdad97c6ae7397ca
+          path: melo-kernel
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: 6.10.2
+          host: ${{ matrix.os == 'linux' && 'linux' || matrix.os == 'macos' && 'mac' || 'windows' }}
+          target: desktop
+          arch: ${{ matrix.os == 'linux' && 'linux_gcc_64' || matrix.os == 'macos' && 'clang_64' || 'win64_msvc2022_64' }}
+          modules: qt5compat qtnetworkauth qtshadertools qtwebsockets
+          cache: true
+      - name: Install Linux build prerequisites
+        if: matrix.os == 'linux'
+        run: bash ./buildscripts/ci/linux/setup.sh
+      - name: Install macOS build dependencies
+        if: matrix.os == 'macos'
+        run: bash ./buildscripts/ci/macos/download_dependencies.sh
+      - name: Build and run unit tests (Linux)
+        if: matrix.os == 'linux'
+        run: |
+          bash ./buildscripts/ci/linux/build_utest.sh -n 42 --enable_code_coverage false
+          bash ./buildscripts/ci/linux/runutests.sh
+      - name: Build and run unit tests (macOS)
+        if: matrix.os == 'macos'
+        env:
+          MUSESCORE_BUILD_CONFIGURATION: utest
+          MUSESCORE_BUILD_UNIT_TESTS: ON
+          MUSESCORE_DOWNLOAD_SOUNDFONT: OFF
+          MUSESCORE_BUILD_VST_MODULE: ON
+          MUSESCORE_COMPILE_USE_UNITY: ON
+        run: |
+          export MUSESCORE_MACOS_DEPS_PATH="$HOME/musescore_deps_macos"
+          bash ./ninja_build.sh -t debug -j3
+          ctest --test-dir build.debug --output-on-failure
+      - name: Build and run unit tests (Windows)
+        if: matrix.os == 'windows'
+        shell: bash
+        env:
+          MUSESCORE_BUILD_CONFIGURATION: utest
+          MUSESCORE_BUILD_UNIT_TESTS: ON
+          MUSESCORE_DOWNLOAD_SOUNDFONT: OFF
+          MUSESCORE_BUILD_VST_MODULE: ON
+          MUSESCORE_COMPILE_USE_UNITY: ON
+        run: |
+          bash ./ninja_build.sh -t debug -j3
+          ctest --test-dir build.debug --output-on-failure
+      - name: Write and hash build evidence
+        shell: bash
+        run: |
+          mkdir -p build/ci-gates
+          printf 'Score build and unit tests passed on %s\n' '${{ matrix.os }}' > build/ci-gates/${{ matrix.os }}-build.txt
+          python3 tools/hash-artifacts.py build/ci-gates --output build/ci-gates/SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: score-${{ matrix.os }}-build-evidence
+          path: build/ci-gates

@@ -83,8 +83,10 @@ StyledDialogView {
 
                 StyledTextLabel {
                     anchors.horizontalCenter: parent.horizontalCenter
-                    text: Qt.application.displayName + " " + Qt.application.version + " (Development)"
-                    + "\n" + qsTrc("appshell/about", "MuseScore engine:") + " " + aboutModel.museScoreVersion()
+                    text: Qt.application.displayName + " " + Qt.application.version
+                          + (aboutModel.isStableRelease() ? "" : " " + qsTrc("appshell/about", "(Development)"))
+                          + "\n" + qsTrc("appshell/about", "Based on MuseScore Studio %1.\nModified by MeloPresto LLC, %2.")
+                              .arg(aboutModel.upstreamVersion()).arg(aboutModel.modificationDate())
                     font: ui.theme.bodyBoldFont
                 }
 

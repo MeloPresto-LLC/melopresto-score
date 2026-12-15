@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+other_repo=""
+if [[ $# -eq 0 ]]; then
+  :
+elif [[ $# -eq 2 && "$1" == "--other-repo" ]]; then
+  other_repo="$2"
+else
+  echo "Usage: $0 [--other-repo PATH]" >&2
+  exit 2
+fi
+
+read_trimmed() {
+  sed -n 's/^[[:space:]]*//; s/[[:space:]]*$//; /^$/d; p; q' "$1"
+}
+
+music_system_version="$(read_trimmed "$repo_root/MUSIC_SYSTEM_VERSION")"
+if [[ ! "$music_system_version" =~ ^[0-9]+\.[0-9]+$ ]]; then
+  echo "MUSIC_SYSTEM_VERSION must contain one major.minor value" >&2
+  exit 1
+fi
+
+app_version_for() {
+  local root="$1"
+  if [[ ! -f "$root/MELOPRESTO_VERSION" ]]; then
+    echo "No MELOPRESTO_VERSION found under $root" >&2
+    return 1
+  fi
+  read_trimmed "$root/MELOPRESTO_VERSION"
+}
+
+app_version="$(app_version_for "$repo_root")"
+if [[ ! "$app_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  echo "Score MELOPRESTO_VERSION must contain major.minor.patch" >&2
+  exit 1
+fi
+app_major_minor="${app_version%.*}"
+if [[ "$app_major_minor" != "$music_system_version" ]]; then
+  echo "Score app version $app_version does not match MeloPresto Music System $music_system_version" >&2
+  exit 1
+fi
+
+if [[ -n "$other_repo" ]]; then
+  other_version_file="$other_repo/sdk/examples/melopresto-jammer-kotlin/iosApp/ReleaseVersion.xcconfig"
+  if [[ -f "$other_version_file" ]]; then
+    other_version="$(sed -n 's/^MARKETING_VERSION[[:space:]]*=[[:space:]]*//p' "$other_version_file" | sed -n '1p')"
+  else
+    other_version="$(app_version_for "$other_repo")"
+  fi
+  if [[ ! "$other_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    echo "Sibling app version must contain major.minor.patch: $other_version" >&2
+    exit 1
+  fi
+  if [[ "${other_version%.*}" != "$music_system_version" ]]; then
+    echo "Sibling app version $other_version does not match MeloPresto Music System $music_system_version" >&2
+    exit 1
+  fi
+fi
+
+echo "Score $app_version matches MeloPresto Music System $music_system_version"

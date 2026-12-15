@@ -22,6 +22,7 @@
 #include "aboutmodel.h"
 
 #include "translation.h"
+#include "muse_framework_config.h"
 
 #include <QApplication>
 #include <QClipboard>
@@ -32,6 +33,25 @@ using namespace mu::appshell;
 AboutModel::AboutModel(QObject* parent)
     : QObject(parent), muse::Contextable(muse::iocCtxForQmlObject(this))
 {
+}
+
+QString AboutModel::upstreamVersion() const
+{
+    return QStringLiteral(MELO_SCORE_UPSTREAM_VERSION);
+}
+
+QString AboutModel::modificationDate() const
+{
+    return QStringLiteral(MELO_SCORE_MODIFICATION_DATE);
+}
+
+bool AboutModel::isStableRelease() const
+{
+#ifdef MELO_SCORE_STABLE_RELEASE
+    return true;
+#else
+    return false;
+#endif
 }
 
 QString AboutModel::museScoreVersion() const

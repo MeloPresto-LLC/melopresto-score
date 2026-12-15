@@ -608,8 +608,8 @@ TEST_F(Engraving_ChordSymbolTests, denseMeloHarmonyLabelsUseAlternatingVerticalL
     ASSERT_TRUE(first && second);
     first->setHarmony(u"!Ri:Ti5+d7,d8/d8");
     second->setHarmony(u"Fa5+A6,m7/5");
-    first->setProperty(Pid::FONT_SIZE, 60.0);
-    second->setProperty(Pid::FONT_SIZE, 60.0);
+    first->setProperty(Pid::FONT_SIZE, 120.0);
+    second->setProperty(Pid::FONT_SIZE, 120.0);
     score->doLayout();
 
     const RectF firstBox = first->ldata()->bbox().translated(first->canvasPos());
