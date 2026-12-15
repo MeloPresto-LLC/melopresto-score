@@ -27,6 +27,7 @@
 #include "../editing/editmeasures.h"
 
 #include "../melo/melobridge.h"
+#include "../melo/melochangecontroller.h"
 #include "../editing/inserttime.h"
 #include "../editing/transpose.h"
 #include "infrastructure/messagebox.h"
