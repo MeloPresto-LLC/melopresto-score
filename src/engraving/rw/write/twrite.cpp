@@ -23,6 +23,8 @@
 
 #include "global/io/fileinfo.h"
 
+#include "../../melo/melobridge.h"
+
 #include "../../iengravingfont.h"
 #include "../../types/typesconv.h"
 #include "../../types/symnames.h"
