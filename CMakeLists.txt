@@ -134,6 +134,11 @@ option(MUE_BUILD_PROJECT_TESTS "Build project tests" ${MUE_BUILD_PROJECT_MODULE}
 
 option(MUE_BUILD_MACOS_INTEGRATION "Build macOS integration module" ON)
 
+option(MELO_DIRECT_DOWNLOAD_UPDATER
+    "Enable Sparkle/WinSparkle for the direct-download build (default OFF)" OFF)
+option(MELO_SCORE_STORE_PROFILE
+    "Build a store-channel profile with no updater code" OFF)
+
 # === Setup ===
 option(MUE_DOWNLOAD_SOUNDFONT "Download the latest soundfont version as part of the build process" ON)
 
@@ -189,6 +194,14 @@ if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/SetupConfigure.local.cmake")
 else()
     include(SetupConfigure)
 endif()
+
+if (MELO_SCORE_STORE_PROFILE)
+    include(${PROJECT_SOURCE_DIR}/MeloScoreStoreProfile.cmake)
+endif()
+
+if (MELO_DIRECT_DOWNLOAD_UPDATER)
+    include(${PROJECT_SOURCE_DIR}/buildscripts/cmake/SetupDirectDownloadUpdater.cmake)
+endif()
 set(MUSE_FRAMEWORK_SRC_PATH ${PROJECT_SOURCE_DIR}/src/framework)
 set(THIRDPARTY_DIR ${PROJECT_SOURCE_DIR}/thirdparty)
 
@@ -228,6 +241,15 @@ endif(MUE_DOWNLOAD_SOUNDFONT)
 if (MUSE_ENABLE_UNIT_TESTS)
     enable_testing()
     message(STATUS "Enabled testing")
+    if (MELO_SCORE_STORE_PROFILE)
+        add_test(
+            NAME MeloScoreStoreProfileUpdaterGate
+            COMMAND ${CMAKE_COMMAND}
+                -DMELO_SCORE_BUILD_DIR=${CMAKE_BINARY_DIR}
+                -DMELO_SCORE_BINARY=$<TARGET_FILE:MuseScoreStudio>
+                -P ${PROJECT_SOURCE_DIR}/tools/melo/check_store_profile.cmake
+        )
+    endif()
 endif()
 
 add_subdirectory(share)

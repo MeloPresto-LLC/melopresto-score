@@ -22,6 +22,8 @@
 
 #include "filteredflyoutmodel.h"
 
+#include <QVariant>
+
 #include "global/translation.h"
 
 using namespace muse::uicomponents;

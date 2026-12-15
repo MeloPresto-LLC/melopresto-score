@@ -319,6 +319,14 @@ target_include_directories(MuseScoreStudio PRIVATE
 
 target_link_libraries(MuseScoreStudio PRIVATE ${LINK_LIB} ${COVERAGE_LINK_FLAGS})
 
+if (MELO_DIRECT_DOWNLOAD_UPDATER)
+    if (OS_IS_MAC)
+        target_link_libraries(MuseScoreStudio PRIVATE MeloSparkle)
+    elseif(OS_IS_WIN)
+        target_link_libraries(MuseScoreStudio PRIVATE MeloWinSparkle)
+    endif()
+endif()
+
 if (CC_IS_EMCC)
     include(exported_functions.cmake)
     target_link_options(MuseScoreStudio PRIVATE ${EMCC_LINKER_FLAGS})
@@ -355,6 +363,20 @@ if (OS_IS_WIN)
 
     if (SNDFILE_DLL)
         install(FILES ${SNDFILE_DLL} DESTINATION bin)
+    endif()
+
+    if (MELO_DIRECT_DOWNLOAD_UPDATER)
+        add_custom_command(TARGET MuseScoreStudio POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${_winsparkle_lib_dir}/WinSparkle.dll"
+                "$<TARGET_FILE_DIR:MuseScoreStudio>/WinSparkle.dll"
+            COMMENT "Embedding WinSparkle.dll"
+        )
+        install(FILES "${_winsparkle_lib_dir}/WinSparkle.dll" DESTINATION bin)
+        install(FILES
+            "${PROJECT_SOURCE_DIR}/share/thirdparty/THIRD_PARTY_NOTICES.txt"
+            DESTINATION licenses
+        )
     endif()
 
     if (WIN_PORTABLE)
@@ -397,6 +419,16 @@ elseif(OS_IS_FBSD)
 # macOS
 ###########################################
 elseif(OS_IS_MAC)
+    if (MELO_DIRECT_DOWNLOAD_UPDATER)
+        add_custom_command(TARGET MuseScoreStudio POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E make_directory
+                "$<TARGET_BUNDLE_DIR:MuseScoreStudio>/Contents/Frameworks"
+            COMMAND ${CMAKE_COMMAND} -E copy_directory
+                "${MELO_SPARKLE_ROOT}"
+                "$<TARGET_BUNDLE_DIR:MuseScoreStudio>/Contents/Frameworks/Sparkle.framework"
+            COMMENT "Embedding Sparkle.framework"
+        )
+    endif()
     install(FILES
             ${PROJECT_SOURCE_DIR}/fonts/bravura/BravuraText.otf
             ${PROJECT_SOURCE_DIR}/fonts/campania/Campania.otf
@@ -434,6 +466,13 @@ elseif(OS_IS_MAC)
                 ${PROJECT_SOURCE_DIR}/src/framework/audio/thirdparty/fdk-aac/fdk-aac-2.0.3/NOTICE
                 DESTINATION ${Mscore_SHARE_NAME}${Mscore_INSTALL_NAME}licenses
                 RENAME Fraunhofer-FDK-AAC-NOTICE.txt
+        )
+    endif()
+
+    if (MELO_DIRECT_DOWNLOAD_UPDATER)
+        install(FILES
+            "${PROJECT_SOURCE_DIR}/share/thirdparty/THIRD_PARTY_NOTICES.txt"
+            DESTINATION ${Mscore_SHARE_NAME}${Mscore_INSTALL_NAME}licenses
         )
     endif()
 

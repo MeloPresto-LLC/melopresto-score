@@ -25,6 +25,7 @@
 
 #include <QQmlParserStatus>
 #include <QQuickItem>
+#include <QQmlEngine>
 #include <QQuickView>
 
 #include "async/asyncable.h"

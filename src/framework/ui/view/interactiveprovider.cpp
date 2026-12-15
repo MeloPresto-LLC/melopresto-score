@@ -27,6 +27,7 @@
 #include <QFileDialog>
 #include <QColorDialog>
 #include <QGuiApplication>
+#include <QQmlEngine>
 #include <QWindow>
 #include <QWidget>
 
@@ -407,19 +408,19 @@ Promise<Ret> InteractiveProvider::closeObjects(const std::vector<ObjectInfo>& ob
             ContainerMeta meta = uriRegister()->meta(obj.query.uri());
 
             switch (meta.type) {
-                case ContainerType::QWidgetDialog: {
-                    if (auto window = dynamic_cast<QWidget*>(obj.window)) {
-                        ok = window->close();
-                    } else {
-                        ok = false;
-                    }
-                } break;
-                case ContainerType::QmlDialog:
-                    closeQml(obj.objectId);
-                    break;
-                case ContainerType::PrimaryPage:
-                case ContainerType::Undefined:
-                    break;
+            case ContainerType::QWidgetDialog: {
+                if (auto window = dynamic_cast<QWidget*>(obj.window)) {
+                    ok = window->close();
+                } else {
+                    ok = false;
+                }
+            } break;
+            case ContainerType::QmlDialog:
+                closeQml(obj.objectId);
+                break;
+            case ContainerType::PrimaryPage:
+            case ContainerType::Undefined:
+                break;
             }
 
             if (!ok) {

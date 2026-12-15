@@ -41,6 +41,21 @@ target_sources(muse_update PRIVATE
     internal/appupdateservice.h
 )
 
+if (MELO_DIRECT_DOWNLOAD_UPDATER)
+    target_compile_definitions(muse_update PRIVATE MELO_DIRECT_DOWNLOAD_UPDATER)
+    target_include_directories(muse_update PRIVATE ${PROJECT_BINARY_DIR})
+    target_sources(muse_update PRIVATE
+        directdownloadupdater.h
+    )
+    if (OS_IS_MAC)
+        target_sources(muse_update PRIVATE directdownloadupdater_mac.mm)
+        target_link_libraries(muse_update PRIVATE MeloSparkle)
+    elseif(OS_IS_WIN)
+        target_sources(muse_update PRIVATE directdownloadupdater_win.cpp)
+        target_link_libraries(muse_update PRIVATE MeloWinSparkle)
+    endif()
+endif()
+
 if (MUSE_QT_SUPPORT)
     target_link_libraries(muse_update PRIVATE Qt::Concurrent)
 endif()

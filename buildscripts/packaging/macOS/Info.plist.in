@@ -734,5 +734,6 @@
 	<string>${MELO_SCORE_ORGANIZATION}</string>
 	<key>MeloPrestoWebsite</key>
 	<string>https://${MELO_SCORE_DOMAIN}</string>
+@MELO_DIRECT_DOWNLOAD_PLIST_ENTRIES@
 </dict>
 </plist>

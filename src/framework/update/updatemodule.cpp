@@ -33,6 +33,10 @@
 #include "internal/appupdatescenario.h"
 #include "internal/appupdateservice.h"
 
+#ifdef MELO_DIRECT_DOWNLOAD_UPDATER
+#include "directdownloadupdater.h"
+#endif
+
 using namespace muse::update;
 using namespace muse::modularity;
 using namespace muse::ui;
@@ -73,4 +77,7 @@ void UpdateModule::onInit(const IApplication::RunMode&)
     m_configuration->init();
     m_appUpdateService->init();
     m_actionController->init();
+#ifdef MELO_DIRECT_DOWNLOAD_UPDATER
+    initDirectDownloadUpdater();
+#endif
 }
