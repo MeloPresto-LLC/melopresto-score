@@ -61,8 +61,13 @@ void UpdateConfiguration::init()
 
 bool UpdateConfiguration::isAppUpdatable() const
 {
-    // Local MeloPresto development builds must never install an upstream app update.
+#ifdef MELO_DIRECT_DOWNLOAD_UPDATER
+    return true;
+#else
+    // Local MeloPresto development builds and store builds must never install
+    // an upstream app update.
     return false;
+#endif
 }
 
 bool UpdateConfiguration::allowUpdateOnPreRelease() const
@@ -77,7 +82,12 @@ void UpdateConfiguration::setAllowUpdateOnPreRelease(bool allow)
 
 bool UpdateConfiguration::needCheckForUpdate() const
 {
+#ifdef MELO_DIRECT_DOWNLOAD_UPDATER
+    // Sparkle/WinSparkle owns scheduled checks in direct-download builds.
+    return false;
+#else
     return isAppUpdatable() && settings()->value(CHECK_FOR_UPDATE_KEY).toBool();
+#endif
 }
 
 void UpdateConfiguration::setNeedCheckForUpdate(bool needCheck)

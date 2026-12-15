@@ -21,6 +21,10 @@
  */
 #include "updateactioncontroller.h"
 
+#ifdef MELO_DIRECT_DOWNLOAD_UPDATER
+#include "update/directdownloadupdater.h"
+#endif
+
 using namespace muse::update;
 
 void UpdateActionController::init()
@@ -35,5 +39,9 @@ bool UpdateActionController::canReceiveAction(const muse::actions::ActionCode&) 
 
 void UpdateActionController::checkForAppUpdate()
 {
+#ifdef MELO_DIRECT_DOWNLOAD_UPDATER
+    checkForDirectDownloadUpdates();
+#else
     appUpdateScenario()->checkForUpdate(/*manual*/ true);
+#endif
 }
