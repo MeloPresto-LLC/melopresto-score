@@ -22,6 +22,8 @@
 
 #include "abstractcloudservice.h"
 
+#include <QTimer>
+
 #include <QBuffer>
 #include <QOAuth2AuthorizationCodeFlow>
 #include <QJsonDocument>
