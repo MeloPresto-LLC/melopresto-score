@@ -43,6 +43,7 @@ target_sources(muse_update PRIVATE
 
 if (MELO_DIRECT_DOWNLOAD_UPDATER)
     target_compile_definitions(muse_update PRIVATE MELO_DIRECT_DOWNLOAD_UPDATER)
+    target_include_directories(muse_update PRIVATE ${PROJECT_BINARY_DIR})
     target_sources(muse_update PRIVATE
         directdownloadupdater.h
     )

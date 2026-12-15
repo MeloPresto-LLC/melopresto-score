@@ -246,6 +246,7 @@ if (MUSE_ENABLE_UNIT_TESTS)
             NAME MeloScoreStoreProfileUpdaterGate
             COMMAND ${CMAKE_COMMAND}
                 -DMELO_SCORE_BUILD_DIR=${CMAKE_BINARY_DIR}
+                -DMELO_SCORE_BINARY=$<TARGET_FILE:MuseScoreStudio>
                 -P ${PROJECT_SOURCE_DIR}/tools/melo/check_store_profile.cmake
         )
     endif()

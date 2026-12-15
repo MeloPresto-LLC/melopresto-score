@@ -68,6 +68,9 @@ else:
     ET.SubElement(channel, "link").text = "https://melopresto.com/updates/score/"
     tree = ET.ElementTree(root)
 
+if root.findall(f".//{{{sparkle}}}channel"):
+    raise SystemExit("beta channels are not permitted in the direct-download appcast")
+
 item = None
 for candidate in channel.findall("item"):
     if candidate.findtext(f"{{{sparkle}}}version") == version:

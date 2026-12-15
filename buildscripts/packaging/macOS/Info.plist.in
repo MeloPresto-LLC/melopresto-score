@@ -734,11 +734,6 @@
 	<string>${MELO_SCORE_ORGANIZATION}</string>
 	<key>MeloPrestoWebsite</key>
 	<string>https://${MELO_SCORE_DOMAIN}</string>
-	<key>SUFeedURL</key>
-	<string>${MELO_DIRECT_DOWNLOAD_APPCAST_URL}</string>
-	<key>SUPublicEDKey</key>
-	<string>${MELO_DIRECT_DOWNLOAD_PUBLIC_KEY}</string>
-	<key>SUVerifyUpdateBeforeExtraction</key>
-	<true/>
+@MELO_DIRECT_DOWNLOAD_PLIST_ENTRIES@
 </dict>
 </plist>

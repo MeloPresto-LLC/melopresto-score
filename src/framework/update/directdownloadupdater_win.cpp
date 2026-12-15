@@ -2,6 +2,8 @@
 
 #include "directdownloadupdater.h"
 
+#include <cstdlib>
+
 #include <winsparkle.h>
 
 #include "direct_download_update_config.h"
@@ -14,6 +16,7 @@ void initDirectDownloadUpdater()
     // WinSparkle persists the user's automatic-check choice in its registry
     // settings. Do not force that choice on startup.
     win_sparkle_init();
+    std::atexit(win_sparkle_cleanup);
 }
 
 void checkForDirectDownloadUpdates()

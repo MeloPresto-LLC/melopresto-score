@@ -22,6 +22,13 @@ if (NOT "${MELO_DIRECT_DOWNLOAD_PUBLIC_KEY_FROM_FILE}" STREQUAL "${MELO_DIRECT_D
     message(FATAL_ERROR "The committed Sparkle public key does not match the product identity")
 endif()
 
+# The macOS bundle advertises the feed only in the direct-download profile.
+# Store-channel bundles use their platform's updater and must not carry these
+# Sparkle metadata keys.
+set(MELO_DIRECT_DOWNLOAD_PLIST_ENTRIES
+    "\t<key>SUFeedURL</key>\n\t<string>${MELO_DIRECT_DOWNLOAD_APPCAST_URL}</string>\n\t<key>SUPublicEDKey</key>\n\t<string>${MELO_DIRECT_DOWNLOAD_PUBLIC_KEY}</string>\n\t<key>SUVerifyUpdateBeforeExtraction</key>\n\t<true/>"
+)
+
 configure_file(
     "${PROJECT_SOURCE_DIR}/src/framework/update/direct_download_update_config.h.in"
     "${PROJECT_BINARY_DIR}/direct_download_update_config.h"
