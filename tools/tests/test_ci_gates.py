@@ -28,10 +28,10 @@ class CiGateTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("NOTICE", result.stderr)
 
-    def test_store_profile_stub_fails_closed(self):
+    def test_store_profile_gate_requires_build_dir(self):
         result = subprocess.run([str(ROOT / "tools/check-store-profile.sh")], text=True, capture_output=True)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("TODO(row 3)", result.stderr)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("usage:", result.stderr)
 
     def test_hash_artifacts_has_pass_and_fail_fixture(self):
         with tempfile.TemporaryDirectory() as directory:
