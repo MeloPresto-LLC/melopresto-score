@@ -22,6 +22,8 @@
 
 #include "lrcwriter.h"
 
+#include <QRegularExpression>
+
 #include <QBuffer>
 
 #include "io/file.h"
