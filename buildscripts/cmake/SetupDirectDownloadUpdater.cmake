@@ -88,7 +88,7 @@ if (OS_IS_MAC)
         IMPORTED_LOCATION "${MELO_SPARKLE_ROOT}/Versions/B/Sparkle"
         INTERFACE_INCLUDE_DIRECTORIES "${MELO_SPARKLE_ROOT}/Headers"
         INTERFACE_COMPILE_OPTIONS "-F${MELO_SPARKLE_ROOT}/.."
-        INTERFACE_LINK_OPTIONS "-F${MELO_SPARKLE_ROOT}/..;-framework Sparkle"
+        INTERFACE_LINK_OPTIONS "-F${MELO_SPARKLE_ROOT}/..;-framework;Sparkle"
     )
 elseif (OS_IS_WIN)
     set(MELO_WINSPARKLE_ROOT "" CACHE PATH "WinSparkle release directory (optional local override)")
