@@ -22,6 +22,7 @@
 #pragma once
 
 #include <QObject>
+#include <QWindow>
 #include <QVariant>
 #include <QMap>
 #include <QStack>
