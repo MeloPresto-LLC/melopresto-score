@@ -15,7 +15,7 @@ talks to.
 | | |
 |---|---|
 | Repo / branch | `melopresto-score`, `codex/score-store-network-defaults-20261215` |
-| Commit | `<!-- filled after commit -->` |
+| Commit | `abed9d0030` (proof commit; later result/report commit may follow) |
 | CMake configure | `-DMELO_SCORE_STORE_BUILD=ON -DMUSESCORE_BUILD_CONFIGURATION=app -DMUSE_APP_BUILD_MODE=release -DCMAKE_OSX_ARCHITECTURES=arm64 -DMELO_ROOT=/Users/jim/Developer/MeloPresto/Core/melopresto-alpha-cdd1611c05fa` |
 | Build dir | `/private/tmp/bobmu-row3/build` |
 | Binary used for capture | `/private/tmp/bobmu-row3/install/mscore.app/Contents/MacOS/mscore` |
