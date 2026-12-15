@@ -36,6 +36,7 @@
 #include "style/style.h"
 
 #include "../melo/melobridge.h"
+#include "../melo/melochange.h"
 #include "../melo/melochangecontroller.h"
 
 #include "rw/xmlreader.h"
