@@ -11,7 +11,8 @@ void initDirectDownloadUpdater()
 {
     win_sparkle_set_appcast_url(MELO_DIRECT_DOWNLOAD_APPCAST_URL);
     win_sparkle_set_eddsa_public_key(MELO_DIRECT_DOWNLOAD_PUBLIC_KEY);
-    win_sparkle_set_automatic_check_for_updates(1);
+    // WinSparkle persists the user's automatic-check choice in its registry
+    // settings. Do not force that choice on startup.
     win_sparkle_init();
 }
 
