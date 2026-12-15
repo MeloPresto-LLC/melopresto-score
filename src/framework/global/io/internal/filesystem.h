@@ -25,10 +25,9 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <QFile>
 
 #include "../ifilesystem.h"
-
-class QFile;
 
 namespace muse::io {
 class FileSystem : public IFileSystem
