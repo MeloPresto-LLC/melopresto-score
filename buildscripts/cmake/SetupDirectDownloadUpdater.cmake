@@ -11,6 +11,24 @@ set(MELO_WINSPARKLE_VERSION "0.9.4")
 set(MELO_WINSPARKLE_URL "https://github.com/vslavik/winsparkle/releases/download/v0.9.4/WinSparkle-0.9.4.zip")
 set(MELO_WINSPARKLE_SHA256 "6037df37fc263bd1650a1c4949681a9d40ffe991d01f35892a406cb5d103c976")
 
+# Keep the network policy explicit for packaging and release audits. The
+# direct-download updater follows only the appcast and release URLs generated
+# from the melopresto.com product identity.
+set(MELO_SCORE_EXPECTED_NETWORK_ENDPOINTS
+    "melopresto.com only (direct-download appcast and release artifacts)"
+    CACHE INTERNAL "")
+
+function(melo_verify_cached_archive archive expected_sha256 component)
+    if (EXISTS "${archive}")
+        file(SHA256 "${archive}" actual_sha256)
+        if (NOT actual_sha256 STREQUAL expected_sha256)
+            message(FATAL_ERROR
+                "Cached ${component} archive has SHA-256 ${actual_sha256}; "
+                "expected ${expected_sha256}: ${archive}")
+        endif()
+    endif()
+endfunction()
+
 set(MELO_DIRECT_DOWNLOAD_PUBLIC_KEY_FILE
     "${PROJECT_SOURCE_DIR}/keys/melopresto-sparkle-ed25519.public")
 if (NOT EXISTS "${MELO_DIRECT_DOWNLOAD_PUBLIC_KEY_FILE}")
@@ -41,6 +59,7 @@ if (OS_IS_MAC)
         set(_sparkle_dir "${CMAKE_BINARY_DIR}/_deps/sparkle-${MELO_SPARKLE_VERSION}")
         set(_sparkle_archive "${CMAKE_BINARY_DIR}/_deps/Sparkle-${MELO_SPARKLE_VERSION}.tar.xz")
         file(MAKE_DIRECTORY "${_sparkle_dir}")
+        melo_verify_cached_archive("${_sparkle_archive}" "${MELO_SPARKLE_SHA256}" "Sparkle")
         if (NOT EXISTS "${_sparkle_archive}")
             file(DOWNLOAD "${MELO_SPARKLE_URL}" "${_sparkle_archive}"
                 EXPECTED_HASH "SHA256=${MELO_SPARKLE_SHA256}"
@@ -76,6 +95,7 @@ elseif (OS_IS_WIN)
         set(_winsparkle_dir "${CMAKE_BINARY_DIR}/_deps/winsparkle-${MELO_WINSPARKLE_VERSION}")
         set(_winsparkle_archive "${CMAKE_BINARY_DIR}/_deps/WinSparkle-${MELO_WINSPARKLE_VERSION}.zip")
         file(MAKE_DIRECTORY "${_winsparkle_dir}")
+        melo_verify_cached_archive("${_winsparkle_archive}" "${MELO_WINSPARKLE_SHA256}" "WinSparkle")
         if (NOT EXISTS "${_winsparkle_archive}")
             file(DOWNLOAD "${MELO_WINSPARKLE_URL}" "${_winsparkle_archive}"
                 EXPECTED_HASH "SHA256=${MELO_WINSPARKLE_SHA256}"

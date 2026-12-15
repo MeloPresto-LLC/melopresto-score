@@ -42,6 +42,11 @@ user's control; product wording must describe this as checking for updates on
 endpoint is `melopresto.com`; it must never contact `musescore.org` or
 `musescore.com`.
 
+The direct-download macOS plist intentionally omits `SUEnableAutomaticChecks`.
+That is Sparkle's documented default for showing its first-launch permission
+prompt; setting the key would bypass that user choice. `SUVerifyUpdateBeforeExtraction`
+is enabled in the same direct-download-only plist block.
+
 Store builds use `MeloScoreStoreProfile.cmake`; Snap and MSIX packaging must
 pass `-DMELO_SCORE_STORE_PROFILE=ON`. Those builds contain no updater code and
 use the store's own update mechanism.
