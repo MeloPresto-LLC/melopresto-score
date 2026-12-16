@@ -1,0 +1,786 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! Score's authenticated endpoint for the Jammer link.
+//!
+//! The link has its own versioned, length-delimited framing. It deliberately
+//! does not allocate a MIDI manufacturer identity: MIDI-CI remains inside the
+//! already-shipped native note/session bridge, while this transport owns the
+//! endpoint authentication, protocol version and frame boundaries.
+
+use mdns_sd::{ServiceDaemon, ServiceInfo};
+use rcgen::generate_simple_self_signed;
+use ring::digest::{digest, SHA256};
+use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
+use rustls::{ServerConfig, ServerConnection};
+use serde_json::{json, Value};
+use std::collections::{HashMap, VecDeque};
+use std::ffi::{c_char, CStr, CString};
+use std::io::{self, Read, Write};
+use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+use subtle::ConstantTimeEq;
+use zeroize::Zeroizing;
+
+// The link's own protocol version, independent of the MeloPresto(TM) Music
+// System major.minor and of the ALPN string below: Jammer's discovery
+// filter and its manual-invitation decoder both require this to read 1.
+pub const LINK_PROTOCOL_VERSION: u16 = 1;
+const ALPN: &[u8] = b"melopresto-score/2";
+const TLS_NAME: &str = "score-pairing.invalid";
+const SECRET_BYTES: usize = 32;
+const MAX_FRAME: usize = 16 * 1024;
+const PAIRING_WINDOW: Duration = Duration::from_secs(5 * 60);
+const APP_IDLE: Duration = Duration::from_secs(30 * 60);
+const HEARTBEAT: Duration = Duration::from_secs(2);
+const PEER_TIMEOUT: Duration = Duration::from_secs(8);
+const TOO_OLD_PROTOCOL: &str =
+    "The Jammer uses an older private link protocol. Update MeloPresto™ Jammer.";
+
+/// Bonjour/NSD service type Jammer browses for (`ScoreBonjourDiscovery`,
+/// `ScoreBonjourBrowser`). Discovery only ever advertises display metadata;
+/// the pinned TLS certificate and pairing secret in the invitation remain
+/// the actual authentication, so nothing secret travels in the TXT record.
+const DISCOVERY_SERVICE_TYPE: &str = "_melopresto-score._tcp.local.";
+const PAIRING_CODE_MODULUS: u32 = 1_000_000;
+
+/// A 6-digit, human-comparable fingerprint of Score's self-signed identity
+/// for this pairing window, safe to broadcast: it reveals nothing an
+/// eavesdropper could not already see in the TLS certificate itself, and it
+/// lets the user confirm they picked the right computer on the Jammer's
+/// discovered-device list before pairing with it.
+fn pairing_code(certificate_der: &[u8]) -> String {
+    let hash = digest(&SHA256, certificate_der);
+    let bytes = hash.as_ref();
+    let value = u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+    format!("{:06}", value % PAIRING_CODE_MODULUS)
+}
+
+fn would_block(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::WouldBlock || error.raw_os_error() == Some(35)
+}
+
+fn tls_handshake_message(error: io::Error) -> String {
+    let text = error.to_string();
+    if text.contains("known protocol") || text.contains("application protocol") {
+        TOO_OLD_PROTOCOL.into()
+    } else {
+        format!("TLS handshake: {text}")
+    }
+}
+
+#[derive(Debug)]
+enum LinkError {
+    Io(io::Error),
+    Protocol(&'static str),
+}
+
+impl From<io::Error> for LinkError {
+    fn from(value: io::Error) -> Self {
+        Self::Io(value)
+    }
+}
+
+impl std::fmt::Display for LinkError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Io(error) => write!(f, "{error}"),
+            Self::Protocol(message) => f.write_str(message),
+        }
+    }
+}
+
+struct Session {
+    socket: TcpStream,
+    tls: ServerConnection,
+    receive: Vec<u8>,
+    send: VecDeque<Vec<u8>>,
+    last_activity: Instant,
+    last_peer: Instant,
+    last_output: Instant,
+    failed: bool,
+}
+
+impl Session {
+    fn queue(&mut self, frame: &[u8]) -> Result<(), LinkError> {
+        if frame.is_empty() || frame.len() > MAX_FRAME {
+            return Err(LinkError::Protocol("invalid private Score frame size"));
+        }
+        let mut encoded = Vec::with_capacity(frame.len() + 2);
+        encoded.extend_from_slice(&(frame.len() as u16).to_be_bytes());
+        encoded.extend_from_slice(frame);
+        self.send.push_back(encoded);
+        self.last_activity = Instant::now();
+        Ok(())
+    }
+
+    fn flush(&mut self, now: Instant) -> Result<(), LinkError> {
+        if self.send.is_empty() && now.saturating_duration_since(self.last_output) >= HEARTBEAT {
+            self.send.push_back(vec![0, 0]);
+        }
+        if !self.send.is_empty() {
+            self.last_output = now;
+        }
+        for _ in 0..8 {
+            if !self.tls.wants_write() {
+                let Some(frame) = self.send.pop_front() else {
+                    break;
+                };
+                if let Err(error) = self.tls.writer().write_all(&frame) {
+                    if would_block(&error) {
+                        return Ok(());
+                    }
+                    return Err(error.into());
+                }
+            }
+            if self.tls.wants_write() {
+                match self.tls.write_tls(&mut self.socket) {
+                    Ok(0) => return Err(LinkError::Io(io::ErrorKind::WriteZero.into())),
+                    Ok(_) => {}
+                    Err(error) if would_block(&error) => break,
+                    Err(error) => return Err(error.into()),
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn read_tls(&mut self) -> Result<(), LinkError> {
+        match self.tls.read_tls(&mut self.socket) {
+            Ok(0) => Err(LinkError::Io(io::ErrorKind::UnexpectedEof.into())),
+            Ok(_) => {
+                self.tls
+                    .process_new_packets()
+                    .map_err(|_| LinkError::Protocol("Jammer sent invalid encrypted data"))?;
+                let mut plain = [0u8; 4096];
+                loop {
+                    match self.tls.reader().read(&mut plain) {
+                        Ok(0) => break,
+                        Ok(count) => self.receive.extend_from_slice(&plain[..count]),
+                        Err(error) if would_block(&error) => break,
+                        Err(error) => return Err(error.into()),
+                    }
+                }
+                self.last_peer = Instant::now();
+                Ok(())
+            }
+            Err(error) if would_block(&error) => Ok(()),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    fn next_frame(&mut self) -> Result<Option<Vec<u8>>, LinkError> {
+        if self.receive.len() < 2 {
+            return Ok(None);
+        }
+        let length = usize::from(u16::from_be_bytes([self.receive[0], self.receive[1]]));
+        if length == 0 {
+            self.receive.drain(..2);
+            return Ok(None);
+        }
+        if length > MAX_FRAME {
+            return Err(LinkError::Protocol(
+                "Jammer sent an oversized private Score frame",
+            ));
+        }
+        if self.receive.len() < length + 2 {
+            return Ok(None);
+        }
+        let frame = self.receive[2..length + 2].to_vec();
+        self.receive.drain(..length + 2);
+        self.last_activity = Instant::now();
+        Ok(Some(frame))
+    }
+
+    fn poll(&mut self) -> Result<Option<Vec<u8>>, LinkError> {
+        let now = Instant::now();
+        if now.saturating_duration_since(self.last_activity) >= APP_IDLE {
+            return Err(LinkError::Protocol(
+                "Jammer link closed after 30 minutes without note activity",
+            ));
+        }
+        if now.saturating_duration_since(self.last_peer) >= PEER_TIMEOUT {
+            return Err(LinkError::Protocol(
+                "Jammer stopped responding on the private Score link",
+            ));
+        }
+        self.flush(now)?;
+        for _ in 0..4 {
+            self.read_tls()?;
+            if let Some(frame) = self.next_frame()? {
+                return Ok(Some(frame));
+            }
+        }
+        Ok(None)
+    }
+}
+
+struct Attempt {
+    worker: JoinHandle<Result<Session, String>>,
+}
+
+struct Host {
+    listener: Option<TcpListener>,
+    config: Arc<ServerConfig>,
+    secret: Zeroizing<[u8; SECRET_BYTES]>,
+    expires: Instant,
+    attempt: Option<Attempt>,
+    session: Option<Session>,
+    error: Option<String>,
+    closed: bool,
+    bound_address: SocketAddr,
+    pairing_code: String,
+    mdns: Option<ServiceDaemon>,
+    mdns_fullname: Option<String>,
+}
+
+fn crypto_provider() -> Arc<rustls::crypto::CryptoProvider> {
+    #[allow(deprecated)]
+    Arc::new(rustls::crypto::ring::default_provider())
+}
+
+fn make_host(address: SocketAddr) -> Result<(Host, Value), String> {
+    if address.ip().is_unspecified() || address.ip().is_multicast() || address.port() != 0 {
+        return Err("Score must bind to one selected interface with an ephemeral port".into());
+    }
+    let identity = generate_simple_self_signed(vec![TLS_NAME.to_owned()])
+        .map_err(|error| error.to_string())?;
+    let mut secret = Zeroizing::new([0u8; SECRET_BYTES]);
+    crypto_provider()
+        .secure_random
+        .fill(secret.as_mut())
+        .map_err(|_| "OS randomness unavailable".to_owned())?;
+    let certificate = identity.cert.der().to_vec();
+    let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(
+        identity.signing_key.serialize_der(),
+    ));
+    let mut config = ServerConfig::builder_with_provider(crypto_provider())
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .map_err(|error| error.to_string())?
+        .with_no_client_auth()
+        .with_single_cert(vec![CertificateDer::from(certificate.clone())], key)
+        .map_err(|error| error.to_string())?;
+    config.alpn_protocols = vec![ALPN.to_vec()];
+    config.send_tls13_tickets = 0;
+    let listener = TcpListener::bind(address).map_err(|error| error.to_string())?;
+    listener
+        .set_nonblocking(true)
+        .map_err(|error| error.to_string())?;
+    let bound = listener.local_addr().map_err(|error| error.to_string())?;
+    let expires = Instant::now() + PAIRING_WINDOW;
+    let code = pairing_code(&certificate);
+    let invitation = json!({
+        "version": LINK_PROTOCOL_VERSION,
+        "host": bound.to_string(),
+        "certificate_der": certificate,
+        "pairing_secret": secret.as_ref().to_vec(),
+        "pairing_code": code,
+    });
+    Ok((
+        Host {
+            listener: Some(listener),
+            config: Arc::new(config),
+            secret,
+            expires,
+            attempt: None,
+            session: None,
+            error: None,
+            closed: false,
+            bound_address: bound,
+            pairing_code: code,
+            mdns: None,
+            mdns_fullname: None,
+        },
+        invitation,
+    ))
+}
+
+/// Starts (or restarts) the Bonjour/NSD advertisement Jammer's
+/// `ScoreBonjourDiscovery`/`ScoreBonjourBrowser` browse for, so the Jammer
+/// finds the user's own computer instead of needing a hard-coded host. The
+/// TXT record carries only display metadata (name, link protocol version,
+/// pairing-code fingerprint); the certificate and pairing secret that
+/// actually authenticate the connection never leave the invitation.
+fn advertise(host: &mut Host, device_name: &str) -> Result<(), String> {
+    unadvertise(host);
+    let daemon = ServiceDaemon::new().map_err(|error| error.to_string())?;
+    let ip = host.bound_address.ip().to_string();
+    // The SRV/A-record target is a DNS label, unlike the user-visible
+    // instance name and the "n" TXT field below: it must not carry spaces,
+    // apostrophes or other characters a strict mDNS stack could reject.
+    let host_label: String = device_name
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    let host_name = format!("{host_label}.{DISCOVERY_SERVICE_TYPE}");
+    let properties: &[(&str, &str)] = &[
+        ("n", device_name),
+        ("pv", "1"),
+        ("pc", host.pairing_code.as_str()),
+    ];
+    let service = ServiceInfo::new(
+        DISCOVERY_SERVICE_TYPE,
+        device_name,
+        &host_name,
+        ip.as_str(),
+        host.bound_address.port(),
+        properties,
+    )
+    .map_err(|error| error.to_string())?;
+    let fullname = service.get_fullname().to_string();
+    daemon.register(service).map_err(|error| error.to_string())?;
+    host.mdns = Some(daemon);
+    host.mdns_fullname = Some(fullname);
+    Ok(())
+}
+
+fn unadvertise(host: &mut Host) {
+    if let Some(daemon) = host.mdns.take() {
+        if let Some(fullname) = host.mdns_fullname.take() {
+            let _ = daemon.unregister(&fullname);
+        }
+        let _ = daemon.shutdown();
+    }
+}
+
+fn accept_session(
+    mut socket: TcpStream,
+    config: Arc<ServerConfig>,
+    secret: [u8; SECRET_BYTES],
+    expires: Instant,
+) -> Result<Session, String> {
+    socket
+        .set_nodelay(true)
+        .map_err(|error| format!("socket nodelay: {error}"))?;
+    socket
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .map_err(|error| format!("socket read timeout: {error}"))?;
+    socket
+        .set_write_timeout(Some(Duration::from_secs(3)))
+        .map_err(|error| format!("socket write timeout: {error}"))?;
+    let mut tls = ServerConnection::new(config).map_err(|error| format!("TLS setup: {error}"))?;
+    while tls.is_handshaking() {
+        if Instant::now() >= expires {
+            return Err("The Score pairing window expired".into());
+        }
+        tls.complete_io(&mut socket)
+            .map_err(tls_handshake_message)?;
+    }
+    if tls.alpn_protocol() != Some(ALPN) {
+        return Err(TOO_OLD_PROTOCOL.into());
+    }
+    let mut offered = [0u8; SECRET_BYTES];
+    {
+        let mut stream = rustls::Stream::new(&mut tls, &mut socket);
+        stream
+            .read_exact(&mut offered)
+            .map_err(|error| format!("pairing secret read: {error}"))?;
+        if !bool::from(offered.ct_eq(&secret)) {
+            return Err("The Jammer pairing invitation was refused".into());
+        }
+        stream
+            .write_all(&[1])
+            .map_err(|error| format!("pairing acknowledgement write: {error}"))?;
+        stream
+            .flush()
+            .map_err(|error| format!("pairing acknowledgement flush: {error}"))?;
+    }
+    socket
+        .set_nonblocking(true)
+        .map_err(|error| format!("socket nonblocking: {error}"))?;
+    let now = Instant::now();
+    Ok(Session {
+        socket,
+        tls,
+        receive: Vec::with_capacity(4096),
+        send: VecDeque::new(),
+        last_activity: now,
+        last_peer: now,
+        last_output: now,
+        failed: false,
+    })
+}
+
+impl Host {
+    fn poll(&mut self) -> Value {
+        if self.closed {
+            return json!({"state":"closed"});
+        }
+        if let Some(attempt) = &self.attempt {
+            if !attempt.worker.is_finished() {
+                return json!({"state":"waiting"});
+            }
+        }
+        if let Some(attempt) = self.attempt.take() {
+            match attempt.worker.join() {
+                Ok(Ok(session)) => {
+                    self.listener = None;
+                    self.session = Some(session);
+                }
+                Ok(Err(error)) => {
+                    self.error = Some(error);
+                }
+                Err(_) => self.error = Some("The Score pairing worker stopped unexpectedly".into()),
+            }
+        }
+        if let Some(error) = self.error.take() {
+            return json!({"state":"error","message":error,"protocol_version":LINK_PROTOCOL_VERSION});
+        }
+        if let Some(session) = &mut self.session {
+            match session.poll() {
+                Ok(Some(frame)) => return json!({"state":"frame","bytes":frame}),
+                Ok(None) => return json!({"state":"waiting"}),
+                Err(error) => {
+                    session.failed = true;
+                    self.session = None;
+                    return json!({"state":"error","message":error.to_string(),"protocol_version":LINK_PROTOCOL_VERSION});
+                }
+            }
+        }
+        if Instant::now() >= self.expires {
+            self.closed = true;
+            self.listener = None;
+            return json!({"state":"closed"});
+        }
+        let Some(listener) = &self.listener else {
+            return json!({"state":"waiting"});
+        };
+        match listener.accept() {
+            Ok((socket, _peer)) => {
+                if let Err(error) = socket.set_nonblocking(false) {
+                    self.error = Some(format!(
+                        "Score could not prepare the pairing socket: {error}"
+                    ));
+                    return json!({"state":"error","message":self.error.clone().unwrap()});
+                }
+                let config = Arc::clone(&self.config);
+                let secret = *self.secret;
+                let expires = self.expires;
+                let worker = thread::Builder::new()
+                    .name("melo-score-link-handshake".into())
+                    .spawn(move || accept_session(socket, config, secret, expires))
+                    .map_err(|error| error.to_string());
+                match worker {
+                    Ok(worker) => self.attempt = Some(Attempt { worker }),
+                    Err(error) => self.error = Some(error),
+                }
+            }
+            Err(error) if would_block(&error) => {}
+            Err(error) => self.error = Some(error.to_string()),
+        }
+        json!({"state":"waiting"})
+    }
+
+    fn send(&mut self, bytes: &[u8]) -> Result<(), String> {
+        let Some(session) = &mut self.session else {
+            return Err("The Score link is not paired".into());
+        };
+        session.queue(bytes).map_err(|error| error.to_string())?;
+        session
+            .flush(Instant::now())
+            .map_err(|error| error.to_string())
+    }
+}
+
+static HOSTS: OnceLock<Mutex<HashMap<u64, Host>>> = OnceLock::new();
+static NEXT_HANDLE: OnceLock<Mutex<u64>> = OnceLock::new();
+
+fn hosts() -> &'static Mutex<HashMap<u64, Host>> {
+    HOSTS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn next_handle() -> u64 {
+    let mut next = NEXT_HANDLE.get_or_init(|| Mutex::new(1)).lock().unwrap();
+    let result = *next;
+    *next = next.saturating_add(1);
+    result
+}
+
+fn output(value: Value) -> *mut c_char {
+    let text = serde_json::to_string(&value).unwrap_or_else(|_| "{\"state\":\"error\"}".into());
+    CString::new(text).unwrap().into_raw()
+}
+
+fn input_text(value: *const c_char) -> Result<String, String> {
+    if value.is_null() {
+        return Err("missing Score link address".into());
+    }
+    unsafe { CStr::from_ptr(value) }
+        .to_str()
+        .map(str::to_owned)
+        .map_err(|_| "Score link address is not UTF-8".into())
+}
+
+#[no_mangle]
+pub extern "C" fn melo_score_link_arm(address: *const c_char) -> *mut c_char {
+    let result: Result<Value, String> = (|| {
+        let text = input_text(address)?;
+        let parsed: SocketAddr = text
+            .parse()
+            .map_err(|_| "invalid Score link address".to_owned())?;
+        if !matches!(parsed.ip(), IpAddr::V4(_) | IpAddr::V6(_)) {
+            return Err("invalid Score link address".into());
+        }
+        let (host, invitation) = make_host(parsed)?;
+        let handle = next_handle();
+        hosts()
+            .lock()
+            .map_err(|_| "Score link lock failed".to_owned())?
+            .insert(handle, host);
+        Ok(
+            json!({"ok":true,"handle":handle,"invitation":invitation,"protocol_version":LINK_PROTOCOL_VERSION}),
+        )
+    })();
+    match result {
+        Ok(value) => output(value),
+        Err(error) => output(json!({"ok":false,"state":"error","message":error})),
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn melo_score_link_advertise(handle: u64, device_name: *const c_char) -> *mut c_char {
+    let result: Result<Value, String> = (|| {
+        let name = input_text(device_name)?;
+        let mut guard = hosts().lock().map_err(|_| "Score link lock failed".to_owned())?;
+        let host = guard
+            .get_mut(&handle)
+            .ok_or_else(|| "The private Jammer link is not open".to_owned())?;
+        advertise(host, &name)?;
+        Ok(json!({"ok":true}))
+    })();
+    match result {
+        Ok(value) => output(value),
+        Err(error) => output(json!({"ok":false,"message":error})),
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn melo_score_link_poll(handle: u64) -> *mut c_char {
+    let result = hosts().lock().map(|mut guard| {
+        guard
+            .get_mut(&handle)
+            .map(Host::poll)
+            .unwrap_or_else(|| json!({"state":"closed"}))
+    });
+    match result {
+        Ok(value) => output(value),
+        Err(_) => output(json!({"state":"error","message":"Score link lock failed"})),
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn melo_score_link_send(handle: u64, bytes: *const u8, length: usize) -> i32 {
+    if bytes.is_null() || length == 0 || length > MAX_FRAME {
+        return 0;
+    }
+    let data = unsafe { std::slice::from_raw_parts(bytes, length) };
+    hosts()
+        .lock()
+        .ok()
+        .and_then(|mut guard| guard.get_mut(&handle).map(|host| host.send(data).is_ok()))
+        .unwrap_or(false) as i32
+}
+
+#[no_mangle]
+pub extern "C" fn melo_score_link_close(handle: u64) {
+    if let Ok(mut guard) = hosts().lock() {
+        if let Some(mut host) = guard.remove(&handle) {
+            unadvertise(&mut host);
+            host.closed = true;
+            host.listener = None;
+            host.session = None;
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn melo_score_link_free(value: *mut c_char) {
+    if !value.is_null() {
+        drop(CString::from_raw(value));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rustls::pki_types::ServerName;
+    use rustls::{ClientConfig, ClientConnection, RootCertStore};
+    use std::net::TcpStream;
+    use std::thread;
+
+    #[test]
+    fn private_protocol_has_an_independent_version() {
+        // Jammer's discovery filter (ScoreBonjourDiscovery.kt,
+        // ScoreBonjourBrowser.swift) and its manual-invitation decoder
+        // (score_sender.rs) both require this to read 1; it is independent
+        // of the ALPN transport string, which stays "/2".
+        assert_eq!(LINK_PROTOCOL_VERSION, 1);
+        assert_eq!(ALPN, b"melopresto-score/2");
+        assert_ne!(ALPN, b"MIDI");
+    }
+
+    #[test]
+    fn pairing_code_is_six_digits_and_stable_for_the_same_certificate() {
+        let certificate = b"a-fake-certificate-der-blob".to_vec();
+        let code = pairing_code(&certificate);
+        assert_eq!(code.len(), 6, "code must be exactly six digits: {code}");
+        assert!(code.chars().all(|c| c.is_ascii_digit()));
+        assert_eq!(code, pairing_code(&certificate), "same certificate, same code");
+    }
+
+    #[test]
+    fn pairing_code_differs_for_different_certificates() {
+        let a = pairing_code(b"certificate-a");
+        let b = pairing_code(b"certificate-b");
+        assert_ne!(a, b, "distinct identities should not usually collide");
+    }
+
+    #[test]
+    fn invitation_carries_a_pairing_code_matching_the_certificate() {
+        let (_host, invitation) = make_host("127.0.0.1:0".parse().unwrap()).unwrap();
+        let certificate: Vec<u8> = invitation["certificate_der"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|value| value.as_u64().unwrap() as u8)
+            .collect();
+        let code = invitation["pairing_code"].as_str().unwrap();
+        assert_eq!(code, pairing_code(&certificate));
+        assert_eq!(code.len(), 6);
+    }
+
+    #[test]
+    fn discovery_service_type_matches_what_jammer_browses_for() {
+        // ScoreBonjourDiscovery.kt: SERVICE_TYPE = "_melopresto-score._tcp."
+        // ScoreBonjourBrowser.swift: .bonjour(type: "_melopresto-score._tcp.", ...)
+        assert_eq!(DISCOVERY_SERVICE_TYPE, "_melopresto-score._tcp.local.");
+        assert!(DISCOVERY_SERVICE_TYPE.starts_with("_melopresto-score._tcp."));
+    }
+
+    #[test]
+    fn advertising_an_unknown_handle_is_rejected_not_panicking() {
+        let name = CString::new("Jim's Mac").unwrap();
+        let raw = melo_score_link_advertise(u64::MAX, name.as_ptr());
+        let response: Value = serde_json::from_str(unsafe { CStr::from_ptr(raw) }.to_str().unwrap()).unwrap();
+        assert_eq!(response["ok"], json!(false));
+        unsafe { melo_score_link_free(raw) };
+    }
+
+    #[test]
+    fn advertise_and_unadvertise_round_trip_without_touching_the_network() {
+        let (mut host, _invitation) = make_host("127.0.0.1:0".parse().unwrap()).unwrap();
+        assert!(host.mdns.is_none());
+        unadvertise(&mut host);
+        assert!(host.mdns.is_none(), "unadvertising an unadvertised host is a no-op");
+    }
+
+    #[test]
+    fn version_warning_is_explicit_for_a_peer_without_the_current_alpn() {
+        assert!(TOO_OLD_PROTOCOL.contains("older"));
+        assert_eq!(
+            tls_handshake_message(io::Error::new(
+                io::ErrorKind::Other,
+                "peer doesn't support any known protocol"
+            )),
+            TOO_OLD_PROTOCOL
+        );
+    }
+
+    #[test]
+    fn wildcard_and_fixed_ports_are_rejected_before_opening_a_listener() {
+        assert!(make_host("0.0.0.0:0".parse().unwrap()).is_err());
+        assert!(make_host("127.0.0.1:5504".parse().unwrap()).is_err());
+    }
+
+    #[test]
+    fn jammer_private_frame_reaches_score_after_tls_pairing() {
+        let (mut host, invitation) = make_host("127.0.0.1:0".parse().unwrap()).unwrap();
+        let address = host.listener.as_ref().unwrap().local_addr().unwrap();
+        let certificate: Vec<u8> = invitation["certificate_der"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|value| value.as_u64().unwrap() as u8)
+            .collect();
+        let secret: Vec<u8> = invitation["pairing_secret"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|value| value.as_u64().unwrap() as u8)
+            .collect();
+        let client = thread::spawn(move || {
+            let mut roots = RootCertStore::empty();
+            roots.add(CertificateDer::from(certificate)).unwrap();
+            let mut config = ClientConfig::builder_with_provider(crypto_provider())
+                .with_protocol_versions(&[&rustls::version::TLS13])
+                .unwrap()
+                .with_root_certificates(roots)
+                .with_no_client_auth();
+            config.alpn_protocols = vec![ALPN.to_vec()];
+            let server_name = ServerName::try_from(TLS_NAME).unwrap();
+            let mut tls = ClientConnection::new(Arc::new(config), server_name).unwrap();
+            let mut socket = TcpStream::connect(address).unwrap();
+            while tls.is_handshaking() {
+                tls.complete_io(&mut socket).unwrap();
+            }
+            let mut stream = rustls::Stream::new(&mut tls, &mut socket);
+            stream.write_all(&secret).unwrap();
+            stream.flush().unwrap();
+            let mut ack = [0u8; 1];
+            stream.read_exact(&mut ack).unwrap();
+            assert_eq!(ack, [1]);
+            stream.write_all(&[0, 4, b'p', b'i', b'n', b'g']).unwrap();
+            stream.flush().unwrap();
+        });
+
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let frame = loop {
+            assert!(
+                Instant::now() < deadline,
+                "Score did not receive the paired frame"
+            );
+            match host.poll() {
+                value if value["state"] == "frame" => break value["bytes"].clone(),
+                value if value["state"] == "error" => panic!("Score link failed: {value}"),
+                _ => thread::yield_now(),
+            }
+        };
+        assert_eq!(frame, json!(b"ping"));
+        client.join().unwrap();
+    }
+
+    /// Exercises the real mDNS multicast socket, unlike the other discovery
+    /// tests above. Not run by default `cargo test` because sandboxed CI
+    /// runners commonly block multicast UDP; run manually with
+    /// `cargo test -- --ignored` on a machine where mDNS actually works to
+    /// confirm Jammer's `ScoreBonjourDiscovery`/`ScoreBonjourBrowser` would
+    /// see the advertised name, protocol version and pairing code.
+    #[test]
+    #[ignore]
+    fn advertised_service_is_actually_discoverable_over_mdns() {
+        let (mut host, invitation) = make_host("127.0.0.1:0".parse().unwrap()).unwrap();
+        advertise(&mut host, "Jim's Test Mac").expect("advertise should succeed");
+
+        let browser = ServiceDaemon::new().unwrap();
+        let receiver = browser.browse(DISCOVERY_SERVICE_TYPE).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut found = false;
+        while Instant::now() < deadline {
+            if let Ok(event) = receiver.recv_timeout(Duration::from_millis(200)) {
+                if let mdns_sd::ServiceEvent::ServiceResolved(info) = event {
+                    assert_eq!(info.get_property_val_str("n"), Some("Jim's Test Mac"));
+                    assert_eq!(info.get_property_val_str("pv"), Some("1"));
+                    assert_eq!(
+                        info.get_property_val_str("pc"),
+                        invitation["pairing_code"].as_str()
+                    );
+                    found = true;
+                    break;
+                }
+            }
+        }
+        unadvertise(&mut host);
+        let _ = browser.shutdown();
+        assert!(found, "did not discover the advertised Score service over mDNS");
+    }
+}

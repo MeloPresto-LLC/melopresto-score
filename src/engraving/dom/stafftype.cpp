@@ -1087,7 +1087,9 @@ StaffType::MeloHeaderGeometry StaffType::meloHeaderGeometry(double spatium, doub
         g.leftLabelBand = maxLeft + gap;
     }
     if (maxRight > 0.0) {
-        g.rightLabelBand = maxRight + gap;
+        // The painter spends the first gap between dots and text.
+        // Leave the same clearance on the clef side of the widest label.
+        g.rightLabelBand = gap + maxRight + gap;
     }
     g.rightLabelBand = std::max(g.rightLabelBand, rightLabelRoom);
     g.headerWidth += g.leftLabelBand + g.rightLabelBand + g.braceWidth;

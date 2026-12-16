@@ -71,6 +71,26 @@ inline muse::String crescentClefName() { return muse::mtrc("engraving", "crescen
 inline muse::String scaleDotsName() { return muse::mtrc("engraving", "scale dots"); }
 inline muse::String scaleDotRightLabelRoomName() { return muse::mtrc("engraving", "Room for names on the right of scale dots"); }
 inline muse::String tonicIndicatorName() { return muse::mtrc("engraving", "tonic indicator"); }
+
+// The seven parallel diatonic modes keep Do and its reference pitch fixed.
+// The numeric values are the Kernel's collection rotations in the canonical
+// Do-degree presentation order; the Fa-to-Ti traversal visits the same values
+// in the reverse fifth-wise order.
+struct ParallelDiatonicMode {
+    const char16_t* label;
+    int collectionRotation;
+};
+
+inline constexpr ParallelDiatonicMode parallelDiatonicModes[] = {
+    { u"Do:Do-mode", 0 },
+    { u"Do:Re-mode", -2 },
+    { u"Do:Mi-mode", -4 },
+    { u"Do:Fa-mode", 1 },
+    { u"Do:Sol-mode", -1 },
+    { u"Do:La-mode", -3 },
+    { u"Do:Ti-mode", -5 },
+};
+
 inline muse::String linkedNoteMissingState()
 {
     return muse::mtrc("engraving", "a linked MeloPresto note has no effective MeloPresto state");

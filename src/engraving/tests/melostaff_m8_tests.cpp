@@ -30,6 +30,8 @@
 
 #include <gtest/gtest.h>
 
+#include "draw/fontmetrics.h"
+
 #include "engraving/dom/barline.h"
 #include "engraving/dom/chord.h"
 #include "engraving/dom/masterscore.h"
@@ -1506,12 +1508,18 @@ TEST_F(Engraving_MeloStaffM8BandElisionTests, changeIndicatorAnchorsOnTheDoLineT
     bool sawA3La = false;
     bool sawLa = false;
     double pitchY = 0.0, nameY = 0.0;
+    // drawText records a baseline. StaffLabelColumn centers the measured
+    // bounds, which can have different ascents for A4 and La.
+    const auto rowCenter = [&](const DrawData::Data& d, const DrawText& text) {
+        const FontMetrics metrics(prv->drawData()->states.at(d.state).font);
+        return text.rect.top() + metrics.boundingRect(text.text).center().y();
+    };
     std::function<void(const DrawData::Item&)> walk = [&](const DrawData::Item& item) {
         for (const DrawData::Data& d : item.datas) {
             for (const DrawText& t : d.texts) {
                 if (t.text == u"A4") {
                     sawA4La = true;
-                    pitchY = t.rect.top();
+                    pitchY = rowCenter(d, t);
                     EXPECT_GE(t.rect.top(), topY - lines->spatium()) << "label above the staff";
                     EXPECT_LE(t.rect.top(), bottomY + lines->spatium()) << "label below the staff";
                 }
@@ -1520,7 +1528,7 @@ TEST_F(Engraving_MeloStaffM8BandElisionTests, changeIndicatorAnchorsOnTheDoLineT
                 }
                 if (t.text == u"La") {
                     sawLa = true;
-                    nameY = t.rect.top();
+                    nameY = rowCenter(d, t);
                 }
             }
         }

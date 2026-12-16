@@ -15,6 +15,7 @@ permissions:
 env:
   MELO_ROOT: ${{ github.workspace }}/melo-kernel
   CMAKE_BUILD_PARALLEL_LEVEL: "3"
+  CARGO_BUILD_JOBS: "3"
 
 jobs:
   policy:
@@ -39,18 +40,18 @@ jobs:
         with:
           name: score-policy-reports
           path: build/ci-gates
-      - name: Check store profile (fail closed until row 3 lands)
-        run: tools/check-store-profile.sh
 
   build-unit:
     name: Build and unit tests (${{ matrix.os }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: linux
+            runner: ubuntu-22.04
+          - os: linux-store
             runner: ubuntu-22.04
           - os: macos
             runner: macos-latest
@@ -69,17 +70,25 @@ jobs:
       - uses: jurplel/install-qt-action@v4
         with:
           version: 6.10.2
-          host: ${{ matrix.os == 'linux' && 'linux' || matrix.os == 'macos' && 'mac' || 'windows' }}
+          host: ${{ runner.os == 'Linux' && 'linux' || matrix.os == 'macos' && 'mac' || 'windows' }}
           target: desktop
-          arch: ${{ matrix.os == 'linux' && 'linux_gcc_64' || matrix.os == 'macos' && 'clang_64' || 'win64_msvc2022_64' }}
+          arch: ${{ runner.os == 'Linux' && 'linux_gcc_64' || matrix.os == 'macos' && 'clang_64' || 'win64_msvc2022_64' }}
           modules: qt5compat qtnetworkauth qtshadertools qtwebsockets
           cache: true
       - name: Install Linux build prerequisites
-        if: matrix.os == 'linux'
+        if: runner.os == 'Linux'
         run: bash ./buildscripts/ci/linux/setup.sh
       - name: Install macOS build dependencies
         if: matrix.os == 'macos'
         run: bash ./buildscripts/ci/macos/download_dependencies.sh
+      - name: Build Score and enforce store policy on the linked application
+        if: matrix.os == 'linux-store'
+        run: |
+          source "$HOME/build_tools/environment.sh"
+          cmake -S . -B build.store -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS_DEBUG=-g0 \
+            -DMUSESCORE_BUILD_CONFIGURATION=app -DMELO_SCORE_STORE_BUILD=ON -DMUE_DOWNLOAD_SOUNDFONT=OFF
+          cmake --build build.store --target MuseScoreStudio
+          tools/check-store-profile.sh build.store build.store/src/app/mscore
       - name: Build and run unit tests (Linux)
         if: matrix.os == 'linux'
         run: |
@@ -95,25 +104,32 @@ jobs:
           MUSESCORE_COMPILE_USE_UNITY: ON
         run: |
           export MUSESCORE_MACOS_DEPS_PATH="$HOME/musescore_deps_macos"
-          bash ./ninja_build.sh -t debug -j3
-          ctest --test-dir build.debug --output-on-failure
+          bash ./ninja_build.sh -t debug -j 3
+          ctest --test-dir build.debug --no-tests=error --output-on-failure
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: matrix.os == 'windows'
+      - name: Install Windows build dependencies
+        if: matrix.os == 'windows'
+        shell: cmd
+        run: buildscripts\ci\windows\setup.bat
       - name: Build and run unit tests (Windows)
         if: matrix.os == 'windows'
-        shell: bash
-        env:
-          MUSESCORE_BUILD_CONFIGURATION: utest
-          MUSESCORE_BUILD_UNIT_TESTS: ON
-          MUSESCORE_DOWNLOAD_SOUNDFONT: OFF
-          MUSESCORE_BUILD_VST_MODULE: ON
-          MUSESCORE_COMPILE_USE_UNITY: ON
+        shell: pwsh
         run: |
-          bash ./ninja_build.sh -t debug -j3
-          ctest --test-dir build.debug --output-on-failure
+          # MSVC AddressSanitizer conflicts with /RTC and incremental linking.
+          cmake -S . -B build.debug -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_COMPILER=cl -DCMAKE_C_COMPILER=cl `
+            "-DCMAKE_CXX_FLAGS_DEBUG=/Od /Zi" "-DCMAKE_C_FLAGS_DEBUG=/Od /Zi" "-DCMAKE_EXE_LINKER_FLAGS_DEBUG=/DEBUG /INCREMENTAL:NO" `
+            -DMUSESCORE_BUILD_CONFIGURATION=utest -DMUSE_ENABLE_UNIT_TESTS=ON -DMUE_DOWNLOAD_SOUNDFONT=OFF `
+            -DMUSE_MODULE_VST=ON -DMUSE_COMPILE_USE_UNITY=ON -DMUSE_MODULE_DIAGNOSTICS_CRASHPAD_CLIENT=OFF
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build build.debug
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ctest --test-dir build.debug --no-tests=error --output-on-failure
       - name: Write and hash build evidence
         shell: bash
         run: |
           mkdir -p build/ci-gates
-          printf 'Score build and unit tests passed on %s\n' '${{ matrix.os }}' > build/ci-gates/${{ matrix.os }}-build.txt
+          printf 'Score candidate checks passed on %s\n' '${{ matrix.os }}' > build/ci-gates/${{ matrix.os }}-build.txt
           python3 tools/hash-artifacts.py build/ci-gates --output build/ci-gates/SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:

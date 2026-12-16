@@ -66,6 +66,7 @@
 #include "engraving/rw/mscsaver.h"
 #include "engraving/infrastructure/mscwriter.h"
 #include "engraving/melo/melointerchange.h"
+#include "engraving/melo/melostrings.h"
 #include "engraving/playback/renderingcontext.h"
 #include "engraving/playback/playbackeventsrenderer.h"
 #include "engraving/playback/playbackcontext.h"
@@ -75,6 +76,7 @@
 #include "io/fileinfo.h"
 #include "io/dir.h"
 #include "engraving/tests/utils/scorerw.h"
+#include "engraving/tests/utils/melocanonical.h"
 #include "draw/bufferedpaintprovider.h"
 #include "draw/painter.h"
 
@@ -1112,6 +1114,154 @@ TEST_F(MusicXml_Melo_Tests, exportWritesV5AndRoundTripsThroughTheNativeImporter)
         delete original;
         delete again;
         delete third;
+    }
+}
+
+TEST_F(MusicXml_Melo_Tests, allParallelDiatonicRotationsRoundTripAtMidScoreWithoutTransposingNotes)
+{
+    const auto importXml = [](MasterScore* target, const muse::io::path_t& path) -> engraving::Err {
+        return importMusicXml(target, path.toQString(), false);
+    };
+    const auto stateAt = [](Score* score, const Fraction& tick) {
+        const StaffType* type = score->staff(0)->staffType(tick);
+        return type ? type->meloStateJson() : String();
+    };
+    const auto identitiesOf = [](Score* score) {
+        std::vector<std::pair<int, int> > result;
+        for (const Note* note : MusicXml_Melo_Tests::notesInOrder(score)) {
+            result.emplace_back(note->meloNPer(), note->meloNGen());
+        }
+        return result;
+    };
+    const auto pitchesOf = [](Score* score) {
+        std::vector<int> result;
+        for (const Note* note : MusicXml_Melo_Tests::notesInOrder(score)) {
+            result.push_back(note->pitch());
+        }
+        return result;
+    };
+    const auto saveMscz = [](MasterScore* score, const String& path) {
+        muse::io::File::remove(path);
+        muse::io::File file(path);
+        if (!file.open(muse::io::IODevice::WriteOnly)) {
+            return false;
+        }
+        MscWriter::Params params;
+        params.device = &file;
+        params.filePath = path;
+        params.mode = MscIoMode::Zip;
+        MscWriter writer(params);
+        if (!writer.open()) {
+            return false;
+        }
+        MscSaver saver(score->iocContext());
+        const bool saved = saver.writeMscz(score, writer, false);
+        writer.close();
+        file.close();
+        return saved;
+    };
+
+    for (const auto& mode : melo::parallelDiatonicModes) {
+        SCOPED_TRACE(muse::String(mode.label).toStdString());
+        std::unique_ptr<MasterScore> score(readMelo("v5/melo-12tet-diatonic.musicxml"));
+        ASSERT_TRUE(score);
+        String initialError;
+        ASSERT_TRUE(test::initialPitch(score.get(), 0, u"C4", initialError)) << initialError.toStdString();
+        score->doLayout();
+        Measure* measure = measureNo(score.get(), 2);
+        ASSERT_TRUE(measure);
+        const Fraction changedTick = measure->tick();
+        const Fraction returnedTick = measure->tick() + Fraction(1, 2);
+        // A no-op Do:Do selection has no owning event to edit. For that one
+        // entry, make a real mid-score change first and return to Do:Do at the
+        // second position; the other six entries are the first change.
+        const int changedRotation = mode.collectionRotation == 0 ? -2 : mode.collectionRotation;
+        const std::vector<std::pair<int, int> > originalIdentities = identitiesOf(score.get());
+        const std::vector<int> originalPitches = pitchesOf(score.get());
+        melo::TonicPitchLabel openingTonic;
+        const String openingState = stateAt(score.get(), Fraction(0, 1));
+        ASSERT_TRUE(melo::tonicPitchLabel(openingState, openingTonic));
+        ASSERT_EQ(openingTonic.label.toStdString(), "C4");
+        ASSERT_EQ(openingTonic.keyNumber, 60);
+        const auto expectStableTonicDegree = [&](const String& state) {
+            melo::TonicPitchLabel tonic;
+            ASSERT_TRUE(melo::tonicPitchLabel(state, tonic));
+            EXPECT_EQ(tonic.nGen, openingTonic.nGen);
+        };
+
+        melo::StateChangeOptions options;
+        ASSERT_TRUE(melo::changeOptions(score.get(), 0, measure, changedTick, options));
+        const auto diatonic = std::find_if(options.cycles.begin(), options.cycles.end(), [](const melo::StateChangeOption& option) {
+            return option.id == u"scale:cycle:diatonic";
+        });
+        ASSERT_NE(diatonic, options.cycles.end());
+        const String rotationId = String(u"scale:rotation:%1").arg(changedRotation);
+        ASSERT_NE(std::find_if(options.rotations.begin(), options.rotations.end(), [&](const melo::StateChangeOption& option) {
+            return option.id == rotationId;
+        }),
+                  options.rotations.end());
+
+        String error;
+        ASSERT_TRUE(melo::applyChangeToAllMeloParts(score.get(), measure, changedTick, { diatonic->id, rotationId }, error))
+            << error.toStdString();
+        ASSERT_TRUE(melo::applyChangeToAllMeloParts(score.get(), measure, returnedTick,
+                                                    { diatonic->id, u"scale:rotation:0" }, error))
+            << error.toStdString();
+        score->doLayout();
+
+        const String changedState = stateAt(score.get(), changedTick);
+        const String returnedState = stateAt(score.get(), returnedTick);
+        EXPECT_TRUE(changedState.contains(String(u"\"collection_rotation\":%1").arg(changedRotation)));
+        EXPECT_TRUE(changedState.contains(u"\"mode_rotation\":0"));
+        EXPECT_TRUE(returnedState.contains(u"\"collection_rotation\":0"));
+        EXPECT_TRUE(returnedState.contains(u"\"mode_rotation\":0"));
+        for (const String& state : { changedState, returnedState }) {
+            std::vector<melo::ScaleDotStack> dots;
+            ASSERT_TRUE(melo::scaleDots(state, dots));
+            ASSERT_EQ(dots.size(), 7u);
+            size_t members = 0;
+            for (const melo::ScaleDotStack& dot : dots) {
+                members += dot.frontToBack.size();
+            }
+            EXPECT_EQ(members, 7u);
+            expectStableTonicDegree(state);
+        }
+
+        EXPECT_EQ(identitiesOf(score.get()), originalIdentities);
+        EXPECT_EQ(pitchesOf(score.get()), originalPitches);
+
+        // Undo removes the return; redo restores it as one complete gesture.
+        score->undoRedo(true, nullptr);
+        score->doLayout();
+        EXPECT_TRUE(stateAt(score.get(), returnedTick).contains(String(u"\"collection_rotation\":%1").arg(changedRotation)));
+        score->undoRedo(false, nullptr);
+        score->doLayout();
+        EXPECT_TRUE(stateAt(score.get(), returnedTick).contains(u"\"collection_rotation\":0"));
+
+        QTemporaryDir nativeDirectory;
+        ASSERT_TRUE(nativeDirectory.isValid());
+        const String nativePath = String::fromQString(nativeDirectory.path() + "/parallel-rotation.mscz");
+        ASSERT_TRUE(saveMscz(score.get(), nativePath));
+        std::unique_ptr<MasterScore> reopened(ScoreRW::readScore(nativePath, true));
+        ASSERT_TRUE(reopened);
+        reopened->doLayout();
+        EXPECT_TRUE(stateAt(reopened.get(), changedTick).contains(String(u"\"collection_rotation\":%1").arg(changedRotation)));
+        EXPECT_TRUE(stateAt(reopened.get(), returnedTick).contains(u"\"collection_rotation\":0"));
+        expectStableTonicDegree(stateAt(reopened.get(), changedTick));
+        expectStableTonicDegree(stateAt(reopened.get(), returnedTick));
+        EXPECT_EQ(identitiesOf(reopened.get()), originalIdentities);
+        EXPECT_EQ(pitchesOf(reopened.get()), originalPitches);
+
+        const String musicXmlPath = exportToScratch(reopened.get(), "parallel-rotation-roundtrip.musicxml");
+        std::unique_ptr<MasterScore> musicXmlReopened(ScoreRW::readScore(musicXmlPath, true, importXml));
+        ASSERT_TRUE(musicXmlReopened);
+        musicXmlReopened->doLayout();
+        EXPECT_TRUE(stateAt(musicXmlReopened.get(), changedTick).contains(String(u"\"collection_rotation\":%1").arg(changedRotation)));
+        EXPECT_TRUE(stateAt(musicXmlReopened.get(), returnedTick).contains(u"\"collection_rotation\":0"));
+        expectStableTonicDegree(stateAt(musicXmlReopened.get(), changedTick));
+        expectStableTonicDegree(stateAt(musicXmlReopened.get(), returnedTick));
+        EXPECT_EQ(identitiesOf(musicXmlReopened.get()), originalIdentities);
+        EXPECT_EQ(pitchesOf(musicXmlReopened.get()), originalPitches);
     }
 }
 

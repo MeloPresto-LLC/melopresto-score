@@ -57,6 +57,9 @@ compile_commands.json
 build.install610
 build.install610.prev
 
+# Score-owned Rust endpoint build output
+/src/engraving/melo/score-link/target/
+
 # Downloaded dependencies
 **/_deps/*
 

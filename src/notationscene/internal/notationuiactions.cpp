@@ -410,6 +410,18 @@ const UiActionList NotationUiActions::s_actions = {
              TranslatableString("action", "Show the current tuning in the note input toolbar"),
              IconCode::Code::STAFF_TYPE_CHANGE
              ),
+    UiAction("melo-start-jammer-input",
+             mu::context::UiCtxProjectOpened,
+             mu::context::CTX_NOTATION_OPENED,
+             TranslatableString("action", "Pair MeloPresto™ Jammer"),
+             TranslatableString("action", "Open a one-use private link from your computer to MeloPresto™ Jammer")
+             ),
+    UiAction("melo-stop-jammer-input",
+             mu::context::UiCtxProjectOpened,
+             mu::context::CTX_NOTATION_OPENED,
+             TranslatableString("action", "Stop MeloPresto™ Jammer link"),
+             TranslatableString("action", "Close the private link from your computer to MeloPresto™ Jammer")
+             ),
     UiAction("melo-change",
              mu::context::UiCtxProjectOpened,
              mu::context::CTX_NOTATION_OPENED,
