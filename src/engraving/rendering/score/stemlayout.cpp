@@ -73,6 +73,18 @@ double StemLayout::calcDefaultStemLength(Chord* item, const LayoutContext& ctx)
 
     int minStemLengthQuarterSpaces = calcMinStemLength(item, ctx);
 
+    if (staffType && staffType->isMelo()) {
+        // The retained diatonic line numbers and the whole-piece frame are
+        // independent of the printed pitch distances. Measure the actual
+        // chord and leave the normal free stem beyond its outermost head.
+        const auto ordinate = [staffType](const Note* note) {
+            return note->hasMeloPitch() && note->meloCentsValid() ? note->meloPosY(staffType) : note->ldata()->pos().y();
+        };
+        const double span = std::abs(ordinate(item->downNote()) - ordinate(item->upNote()));
+        const int freeLength = std::max({ defaultStemLength, shortestStem, minStemLengthQuarterSpaces });
+        return span + freeLength * 0.25 * spatium * item->intrinsicMag();
+    }
+
     int staffLineCount = staff ? staff->lines(item->tick()) : 5;
     int shortStemStart = style.styleI(Sid::shortStemStartLocation) * quarterSpacesPerLine + 1;
     bool useWideBeams = style.styleB(Sid::useWideBeams);

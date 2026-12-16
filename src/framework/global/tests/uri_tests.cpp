@@ -70,7 +70,12 @@ TEST_F(Global_UriTests, Uri_LocalFile)
 {
     //! GIVEN Local file path
 
-    io::path_t originPath = "/home/user/some/path/to/file name.ext";
+#ifdef _WIN32
+    // A slash-only root is relative to the current drive on Windows.
+    const io::path_t originPath = "C:/Users/user/some/path/to/file name.ext";
+#else
+    const io::path_t originPath = "/home/user/some/path/to/file name.ext";
+#endif
 
     Uri uri1 = Uri::fromLocalFile(originPath);
     io::path_t path1 = uri1.toLocalFile();

@@ -37,6 +37,19 @@ using namespace muse::io;
 using namespace muse::draw;
 using namespace mu::engraving;
 
+// Page layout can retain an oversized system at its original print scale.
+// Select each sheet before QPdfWriter opens it, including a single-page
+// export starting partway through a score.
+static void setSheetSize(QPdfWriter& writer, const INotationPtr& notation, int page)
+{
+    INotationPainting::Options options;
+    options.fromPage = page;
+    const QSizeF size = notation->painting()->pageSizeInch(options).toQSizeF();
+    if (size.isValid()) {
+        writer.setPageSize(QPageSize(size, QPageSize::Inch, QString(), QPageSize::ExactMatch));
+    }
+}
+
 std::vector<INotationWriter::UnitType> PdfWriter::supportedUnitTypes() const
 {
     return { UnitType::PER_PART, UnitType::MULTI_PART };
@@ -59,6 +72,9 @@ Ret PdfWriter::write(INotationPtr notation, io::IODevice& destinationDevice, con
 
     QPdfWriter pdfWriter(&buf);
     preparePdfWriter(pdfWriter, notation->projectWorkTitleAndPartName(), notation->painting()->pageSizeInch().toQSizeF());
+    auto pageNumIt = options.find(OptionKey::PAGE_NUMBER);
+    int page = pageNumIt == options.end() ? 0 : pageNumIt->second.toInt();
+    setSheetSize(pdfWriter, notation, page);
 
     Painter painter(&pdfWriter, "pdfwriter");
     if (!painter.isActive()) {
@@ -70,10 +86,12 @@ Ret PdfWriter::write(INotationPtr notation, io::IODevice& destinationDevice, con
 
     INotationPainting::Options opt;
     opt.deviceDpi = pdfWriter.logicalDpiX();
-    opt.onNewPage = [&pdfWriter]() { pdfWriter.newPage(); };
+    opt.onNewPage = [&]() {
+        setSheetSize(pdfWriter, notation, ++page);
+        pdfWriter.newPage();
+    };
     opt.printPageBackground = !TRANSPARENT_BACKGROUND;
 
-    auto pageNumIt = options.find(OptionKey::PAGE_NUMBER);
     if (pageNumIt != options.end()) {
         opt.fromPage = pageNumIt->second.toInt();
         opt.toPage = opt.fromPage;
@@ -122,7 +140,6 @@ Ret PdfWriter::writeList(const INotationPtrList& notations, io::IODevice& destin
 
     INotationPainting::Options opt;
     opt.deviceDpi = pdfWriter.logicalDpiX();
-    opt.onNewPage = [&pdfWriter]() { pdfWriter.newPage(); };
     opt.printPageBackground = !TRANSPARENT_BACKGROUND;
 
     for (const auto& notation : notations) {
@@ -130,9 +147,13 @@ Ret PdfWriter::writeList(const INotationPtrList& notations, io::IODevice& destin
             return make_ret(Ret::Code::UnknownError);
         }
 
+        int page = 0;
+        opt.onNewPage = [&]() {
+            setSheetSize(pdfWriter, notation, ++page);
+            pdfWriter.newPage();
+        };
         if (notation != firstNotation) {
-            QSizeF size = notation->painting()->pageSizeInch().toQSizeF();
-            pdfWriter.setPageSize(QPageSize(size, QPageSize::Inch));
+            setSheetSize(pdfWriter, notation, 0);
             pdfWriter.newPage();
         }
 

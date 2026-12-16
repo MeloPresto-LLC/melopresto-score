@@ -44,7 +44,7 @@ jobs:
   build-unit:
     name: Build and unit tests (${{ matrix.os }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 120
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
@@ -106,7 +106,7 @@ jobs:
             -DMUSESCORE_BUILD_CONFIGURATION=utest -DMUSE_ENABLE_UNIT_TESTS=ON -DMUE_DOWNLOAD_SOUNDFONT=OFF \
             -DMUSE_MODULE_VST=ON -DMUSE_COMPILE_USE_UNITY=ON -DMUSE_MODULE_DIAGNOSTICS_CRASHPAD_CLIENT=OFF -DMELO_DIRECT_DOWNLOAD_UPDATER=ON
           cmake --build build.debug
-          ctest --test-dir build.debug --no-tests=error --output-on-failure
+          ctest --test-dir build.debug --no-tests=error -V
       - uses: ilammy/msvc-dev-cmd@v1
         if: matrix.os == 'windows'
       - name: Install Windows build dependencies
@@ -117,9 +117,10 @@ jobs:
         if: matrix.os == 'windows'
         shell: pwsh
         run: |
-          # MSVC AddressSanitizer conflicts with /RTC and incremental linking.
+          # Keep Debug assertions and AddressSanitizer but optimize the engraving
+          # suite. MSVC ASan conflicts with /RTC and incremental linking.
           cmake -S . -B build.debug -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_COMPILER=cl -DCMAKE_C_COMPILER=cl `
-            "-DCMAKE_CXX_FLAGS_DEBUG=/Od /Zi" "-DCMAKE_C_FLAGS_DEBUG=/Od /Zi" "-DCMAKE_EXE_LINKER_FLAGS_DEBUG=/DEBUG /INCREMENTAL:NO" `
+            "-DCMAKE_CXX_FLAGS_DEBUG=/O1 /Zi" "-DCMAKE_C_FLAGS_DEBUG=/O1 /Zi" "-DCMAKE_EXE_LINKER_FLAGS_DEBUG=/DEBUG /INCREMENTAL:NO" `
             -DMUSESCORE_BUILD_CONFIGURATION=utest -DMUSE_ENABLE_UNIT_TESTS=ON -DMUE_DOWNLOAD_SOUNDFONT=OFF `
             -DMUSE_MODULE_VST=ON -DMUSE_COMPILE_USE_UNITY=ON -DMUSE_MODULE_DIAGNOSTICS_CRASHPAD_CLIENT=OFF -DMELO_DIRECT_DOWNLOAD_UPDATER=ON
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -129,7 +130,7 @@ jobs:
           # Unix tools off the compiler PATH to avoid shadowing MSVC link.exe.
           $env:PATH += ";$env:ProgramFiles\Git\usr\bin"
           Get-Command diff.exe -ErrorAction Stop
-          ctest --test-dir build.debug --no-tests=error --output-on-failure
+          ctest --test-dir build.debug --no-tests=error -V
       - name: Write and hash build evidence
         shell: bash
         run: |

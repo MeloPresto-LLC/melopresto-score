@@ -162,6 +162,11 @@ SpannerSegment* SlurTieLayout::layoutSystem(Slur* item, System* system, LayoutCo
             Shape chordShape = chord->shape();
             chordShape.removeTypes({ ElementType::ACCIDENTAL });
             y = item->up() ? chordShape.top() : chordShape.bottom();
+            // The shape is chord-local. A Melo octave-band shift moves
+            // the chord in system coordinates, including at a line break.
+            if (chord->staffType() && chord->staffType()->isMelo()) {
+                y += chord->y();
+            }
             bool isAboveStem = chord->stem() && chord->up() == item->up();
             if (!isAboveStem) {
                 y += continuedSlurOffsetY * (item->up() ? -1 : 1);
@@ -252,6 +257,11 @@ SpannerSegment* SlurTieLayout::layoutSystem(Slur* item, System* system, LayoutCo
             Shape chordShape = chord->shape();
             chordShape.removeTypes({ ElementType::ACCIDENTAL });
             y = item->up() ? chordShape.top() : chordShape.bottom();
+            // The shape is chord-local. A Melo octave-band shift moves
+            // the chord in system coordinates, including at a line break.
+            if (chord->staffType() && chord->staffType()->isMelo()) {
+                y += chord->y();
+            }
             bool isAboveStem = chord->stem() && chord->up() == item->up();
             if (!isAboveStem) {
                 y += continuedSlurOffsetY * (item->up() ? -1 : 1);

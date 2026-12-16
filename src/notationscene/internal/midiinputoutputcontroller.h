@@ -87,7 +87,7 @@ private:
     void pollPrivateNativeLink();
     void nativeLinkTick();
     void resetNativeLink(const QString& reason, bool notify = true);
-    void establishNativeLink();
+    bool ensureNativeSession();
     bool deliverNativeUmp(const QByteArray& bytes);
     void sendNativeUmp(const QByteArray& bytes);
     void nativeLinkError(const QString& message);

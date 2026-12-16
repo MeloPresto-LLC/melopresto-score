@@ -878,7 +878,27 @@ void ChordLayout::layoutArticulations(Chord* item, LayoutContext& ctx)
             x = centerX(item);
         }
 
-        if (bottom) {
+        if (staffType->isMelo()) {
+            // Close articulations follow the printed head or stem. Snapping
+            // to the retained diatonic line can displace them by octaves.
+            const double direction = bottom ? 1.0 : -1.0;
+            const EngravingItem* anchor = bottom ? item->downNote() : item->upNote();
+            double gap = headSideDistance;
+            if (!headSide && item->stem()) {
+                anchor = item->stem();
+                if (item->hook()) {
+                    anchor = item->hook();
+                }
+                gap = stemSideDistance;
+            } else if (leaveTieSpace) {
+                gap += a->isStaccato() ? staccatoAdditionalTieDistance : tenutoAdditionalTieDistance;
+            }
+            const RectF edge = anchor->ldata()->bbox().translated(anchor->pos());
+            y = (bottom ? edge.bottom() : edge.top()) + direction * gap;
+            if (prevVisibleArticulation && prevVisibleArticulation->up() == a->up()) {
+                y = prevVisibleArticulation->y() + direction * (prevVisibleArticulation->height() + minDist);
+            }
+        } else if (bottom) {
             if (!headSide && item->stem()) {
                 double stemBottom = item->stem()->ldata()->bbox().translated(item->stem()->pos()).bottom();
                 // Check if there's a hook, because the tip of the hook always extends slightly past the end of the stem
@@ -1060,6 +1080,17 @@ void ChordLayout::layoutArticulations2(Chord* item, LayoutContext& ctx, bool lay
 
     double staffTopY = -staffDist + yOffset;
     double staffBotY = item->staff()->staffHeight(item->tick()) + staffDist + yOffset;
+    const StaffType* staffType = item->staffType();
+    if (staffType && staffType->isMelo() && item->measure() && item->measure()->system()) {
+        // Staff-side articulation positions are relative to the chord,
+        // which has already moved into the displayed octave band.
+        const auto& view = staffType->meloFrameView(item->score(), item->staffIdx(), item->measure()->system());
+        if (!view.empty()) {
+            const double height = view.heightLd() * staffType->lineDistance().val() * item->staff()->spatium(item->tick());
+            staffTopY = -item->y() - staffDist + yOffset;
+            staffBotY = height - item->y() + staffDist + yOffset;
+        }
+    }
 
     // avoid collisions of staff articulations with chord notes:
     // gap between note and staff articulation is distance0 + 0.5 spatium
@@ -1247,24 +1278,6 @@ void ChordLayout::layoutStem(Chord* item, const LayoutContext& ctx)
     // we should calculate default stem length for this chord even if it doesn't have a stem
     // because this length is used for tremolos or other things that attach to where the stem WOULD be
     item->setDefaultStemLength(StemLayout::calcDefaultStemLength(item, ctx));
-
-    // MeloStaff (owner correction 2026-08-14, tuning-sweep finding): the
-    // default length assumes diatonic line spacing, but on the
-    // continuous cents axis the chord's actual head span is the
-    // Kernel-derived ordinate difference — correct by the difference so
-    // the stem tracks the far head at EVERY tuning.
-    {
-        const StaffType* meloSt = item->staff() ? item->staff()->staffTypeForElement(item) : nullptr;
-        if (meloSt && meloSt->isMelo() && item->notes().size() > 1
-            && item->upNote()->hasMeloPitch() && item->downNote()->hasMeloPitch()
-            && item->upNote()->meloCentsValid() && item->downNote()->meloCentsValid()) {
-            const double lineSpan = (item->downLine() - item->upLine()) * 0.5
-                                    * item->spatium() * meloSt->lineDistance().val();
-            const double centsSpan = std::abs(item->downNote()->meloPosY(meloSt)
-                                              - item->upNote()->meloPosY(meloSt));
-            item->setDefaultStemLength(item->defaultStemLength() + (centsSpan - lineSpan));
-        }
-    }
 
     if (!item->stem()) {
         return;
