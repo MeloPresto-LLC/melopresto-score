@@ -49,7 +49,10 @@ if (MELO_DIRECT_DOWNLOAD_UPDATER)
     )
     if (OS_IS_MAC)
         # AppKit and Sparkle require Objective-C++, even in C++ unity builds.
-        set_source_files_properties(directdownloadupdater_mac.mm PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
+        set_source_files_properties(directdownloadupdater_mac.mm PROPERTIES
+            SKIP_UNITY_BUILD_INCLUSION ON
+            SKIP_PRECOMPILE_HEADERS ON
+        )
         target_sources(muse_update PRIVATE directdownloadupdater_mac.mm)
         target_link_libraries(muse_update PRIVATE MeloSparkle)
     elseif(OS_IS_WIN)
