@@ -89,6 +89,7 @@ jobs:
             -DMUSESCORE_BUILD_CONFIGURATION=app -DMELO_SCORE_STORE_BUILD=ON -DMUE_DOWNLOAD_SOUNDFONT=OFF
           cmake --build build.store --target MuseScoreStudio
           tools/check-store-profile.sh build.store build.store/src/app/mscore
+          ctest --test-dir build.store --no-tests=error --output-on-failure -R '^MeloScoreStoreProfileUpdaterGate$'
       - name: Build and run unit tests (Linux)
         if: matrix.os == 'linux'
         run: |
@@ -96,15 +97,14 @@ jobs:
           bash ./buildscripts/ci/linux/runutests.sh
       - name: Build and run unit tests (macOS)
         if: matrix.os == 'macos'
-        env:
-          MUSESCORE_BUILD_CONFIGURATION: utest
-          MUSESCORE_BUILD_UNIT_TESTS: ON
-          MUSESCORE_DOWNLOAD_SOUNDFONT: OFF
-          MUSESCORE_BUILD_VST_MODULE: ON
-          MUSESCORE_COMPILE_USE_UNITY: ON
         run: |
           export MUSESCORE_MACOS_DEPS_PATH="$HOME/musescore_deps_macos"
-          bash ./ninja_build.sh -t debug -j 3
+          cmake -S . -B build.debug -G Ninja -DCMAKE_BUILD_TYPE=Debug \
+            -DMUE_COMPILE_MACOS_PRECOMPILED_DEPS_PATH="$MUSESCORE_MACOS_DEPS_PATH" \
+            -DMUSESCORE_BUILD_CONFIGURATION=utest -DMUSE_ENABLE_UNIT_TESTS=ON -DMUE_DOWNLOAD_SOUNDFONT=OFF \
+            -DMUSE_MODULE_VST=ON -DMUSE_COMPILE_USE_UNITY=ON -DMUSE_MODULE_DIAGNOSTICS_CRASHPAD_CLIENT=OFF \
+            -DMELO_DIRECT_DOWNLOAD_UPDATER=ON
+          cmake --build build.debug
           ctest --test-dir build.debug --no-tests=error --output-on-failure
       - uses: ilammy/msvc-dev-cmd@v1
         if: matrix.os == 'windows'
@@ -120,7 +120,7 @@ jobs:
           cmake -S . -B build.debug -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_COMPILER=cl -DCMAKE_C_COMPILER=cl `
             "-DCMAKE_CXX_FLAGS_DEBUG=/Od /Zi" "-DCMAKE_C_FLAGS_DEBUG=/Od /Zi" "-DCMAKE_EXE_LINKER_FLAGS_DEBUG=/DEBUG /INCREMENTAL:NO" `
             -DMUSESCORE_BUILD_CONFIGURATION=utest -DMUSE_ENABLE_UNIT_TESTS=ON -DMUE_DOWNLOAD_SOUNDFONT=OFF `
-            -DMUSE_MODULE_VST=ON -DMUSE_COMPILE_USE_UNITY=ON -DMUSE_MODULE_DIAGNOSTICS_CRASHPAD_CLIENT=OFF
+            -DMUSE_MODULE_VST=ON -DMUSE_COMPILE_USE_UNITY=ON -DMUSE_MODULE_DIAGNOSTICS_CRASHPAD_CLIENT=OFF -DMELO_DIRECT_DOWNLOAD_UPDATER=ON
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cmake --build build.debug
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
