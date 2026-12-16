@@ -304,6 +304,11 @@ fn make_host(address: SocketAddr) -> Result<(Host, Value), String> {
 fn advertise(host: &mut Host, device_name: &str) -> Result<(), String> {
     unadvertise(host);
     let daemon = ServiceDaemon::new().map_err(|error| error.to_string())?;
+    // Jammer already browses for this 16-byte label. mdns-sd otherwise
+    // rejects it asynchronously (after register() has reported success).
+    daemon
+        .set_service_name_len_max("melopresto-score".len() as u8)
+        .map_err(|error| error.to_string())?;
     let ip = host.bound_address.ip().to_string();
     // The SRV/A-record target is a DNS label, unlike the user-visible
     // instance name and the "n" TXT field below: it must not carry spaces,
@@ -751,15 +756,23 @@ mod tests {
 
     /// Exercises the real mDNS multicast socket, unlike the other discovery
     /// tests above. Not run by default `cargo test` because sandboxed CI
-    /// runners commonly block multicast UDP; run manually with
-    /// `cargo test -- --ignored` on a machine where mDNS actually works to
+    /// runners commonly block multicast UDP. Set MELO_TEST_LAN_IP to a
+    /// local IPv4 address and run `cargo test -- --ignored` on a LAN to
     /// confirm Jammer's `ScoreBonjourDiscovery`/`ScoreBonjourBrowser` would
     /// see the advertised name, protocol version and pairing code.
     #[test]
     #[ignore]
     fn advertised_service_is_actually_discoverable_over_mdns() {
-        let (mut host, invitation) = make_host("127.0.0.1:0".parse().unwrap()).unwrap();
-        advertise(&mut host, "Jim's Test Mac").expect("advertise should succeed");
+        // mdns-sd excludes loopback interfaces. Use the same type of
+        // interface as MidiInputOutputController, never a wildcard listener.
+        let ip: std::net::Ipv4Addr = std::env::var("MELO_TEST_LAN_IP")
+            .expect("set MELO_TEST_LAN_IP to a local LAN IPv4 address")
+            .parse()
+            .unwrap();
+        assert!(!ip.is_loopback());
+        let (mut host, invitation) = make_host(SocketAddr::from((ip, 0))).unwrap();
+        let name = format!("Score test {}", host.bound_address.port());
+        advertise(&mut host, &name).expect("advertise should succeed");
 
         let browser = ServiceDaemon::new().unwrap();
         let receiver = browser.browse(DISCOVERY_SERVICE_TYPE).unwrap();
@@ -768,7 +781,11 @@ mod tests {
         while Instant::now() < deadline {
             if let Ok(event) = receiver.recv_timeout(Duration::from_millis(200)) {
                 if let mdns_sd::ServiceEvent::ServiceResolved(info) = event {
-                    assert_eq!(info.get_property_val_str("n"), Some("Jim's Test Mac"));
+                    if info.get_property_val_str("n") != Some(name.as_str()) {
+                        continue;
+                    }
+                    assert_eq!(info.get_port(), host.bound_address.port());
+                    assert!(info.get_addresses().contains(&host.bound_address.ip()));
                     assert_eq!(info.get_property_val_str("pv"), Some("1"));
                     assert_eq!(
                         info.get_property_val_str("pc"),
