@@ -23,12 +23,18 @@
 
 #include "midi/miditypes.h"
 #include "engraving/melo/melobridge.h"
+#include "engraving/melo/melo_score_link.h"
 
+#include <QHostInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLabel>
 #include <QMessageBox>
+#include <QNetworkInterface>
+#include <QPlainTextEdit>
 #include <QRandomGenerator>
+#include <QVBoxLayout>
 
 #include "log.h"
 
@@ -38,7 +44,19 @@ using namespace muse::midi;
 
 void MidiInputOutputController::init()
 {
-    startNativeLink();
+    // The Jammer link no longer starts here: security review #27 found this
+    // listener always-on at startup, unauthenticated, on every interface.
+    // It now only starts when setNativeLinkEnabled(true) is called, which is
+    // off by default and is the hook the "enable Jammer link" setting calls.
+    dispatcher()->reg(this, "melo-start-jammer-input", [this]() { setNativeLinkEnabled(true); });
+    dispatcher()->reg(this, "melo-stop-jammer-input", [this]() { setNativeLinkEnabled(false); });
+
+    globalContext()->currentNotationChanged().onNotify(this, [this]() {
+        if (m_nativeTimer.isActive() && !globalContext()->currentNotation()) {
+            setNativeLinkEnabled(false);
+        }
+    });
+
     if (!midiConfiguration()->midiPortIsAvalaible()) {
         return;
     }
@@ -174,8 +192,6 @@ muse::midi::MidiDeviceID MidiInputOutputController::firstAvailableDeviceId(const
 }
 
 namespace {
-constexpr quint16 NATIVE_SCORE_PORT = 5504;
-
 QJsonObject kernelNativeRequest(const QJsonObject& request)
 {
     const QByteArray bytes = QJsonDocument(request).toJson(QJsonDocument::Compact);
@@ -201,28 +217,152 @@ QJsonArray jsonBytes(const QByteArray& bytes)
     }
     return result;
 }
-
-void appendCommand(QByteArray& packet, int code, int data, const QByteArray& payload)
-{
-    packet.append(char(code));
-    packet.append(char(payload.size() / 4));
-    packet.append(char((data >> 8) & 0xff));
-    packet.append(char(data & 0xff));
-    packet.append(payload);
 }
+
+void MidiInputOutputController::setNativeLinkEnabled(bool enabled)
+{
+    if (enabled == m_nativeLinkEnabled) {
+        return;
+    }
+    if (enabled) {
+        m_nativeLinkEnabled = true;
+        startNativeLink();
+    } else {
+        resetNativeLink(QString(), /*notify*/ false);
+        m_nativeTimer.stop();
+        m_nativeLinkEnabled = false;
+        LOGI() << "Native Jammer-to-Score link disabled; no longer listening.";
+    }
 }
 
 void MidiInputOutputController::startNativeLink()
 {
-    if (!m_nativeSocket.bind(QHostAddress::AnyIPv4, NATIVE_SCORE_PORT)) {
-        LOGE() << "Cannot listen for native Jammer on UDP port " << NATIVE_SCORE_PORT << ": " << m_nativeSocket.errorString();
+    if (m_nativeTimer.isActive()) {
         return;
     }
-    m_nativeClock.start();
-    QObject::connect(&m_nativeSocket, &QUdpSocket::readyRead, &m_nativeSocket, [this]() { receiveNativeDatagram(); });
-    QObject::connect(&m_nativeTimer, &QTimer::timeout, &m_nativeTimer, [this]() { nativeLinkTick(); });
+    if (!globalContext()->currentNotation()) {
+        m_nativeLinkEnabled = false;
+        return;
+    }
+    QHostAddress selected;
+    for (const QHostAddress& address : QNetworkInterface::allAddresses()) {
+        if (address.protocol() == QAbstractSocket::IPv4Protocol
+            && !address.isLoopback() && !address.isNull() && !address.isMulticast()) {
+            selected = address;
+            break;
+        }
+    }
+    if (selected.isNull()) {
+        nativeLinkError(QStringLiteral("MeloPresto™ Score could not find a local-network address for your computer."));
+        m_nativeLinkEnabled = false;
+        return;
+    }
+    const QString bind = QStringLiteral("%1:0").arg(selected.toString());
+    char* raw = melo_score_link_arm(bind.toUtf8().constData());
+    if (!raw) {
+        nativeLinkError(QStringLiteral("MeloPresto™ Score could not start the private Jammer link."));
+        m_nativeLinkEnabled = false;
+        return;
+    }
+    const QByteArray response(raw);
+    melo_score_link_free(raw);
+    const QJsonObject reply = QJsonDocument::fromJson(response).object();
+    if (!reply.value("ok").toBool()) {
+        nativeLinkError(reply.value("message").toString(QStringLiteral("MeloPresto™ Score could not start the private Jammer link.")));
+        m_nativeLinkEnabled = false;
+        return;
+    }
+    m_nativeTransportHandle = reply.value("handle").toVariant().toULongLong();
+    const QJsonObject invitation = reply.value("invitation").toObject();
+    if (!m_nativeTransportHandle || invitation.isEmpty()) {
+        nativeLinkError(QStringLiteral("MeloPresto™ Score received an invalid Jammer invitation."));
+        m_nativeLinkEnabled = false;
+        return;
+    }
+    const QString deviceName = QHostInfo::localHostName();
+    const QString pairingCode = invitation.value("pairing_code").toString();
+    {
+        char* advertised = melo_score_link_advertise(m_nativeTransportHandle, deviceName.toUtf8().constData());
+        if (advertised) {
+            const QJsonObject advertisedReply = QJsonDocument::fromJson(QByteArray(advertised)).object();
+            melo_score_link_free(advertised);
+            if (!advertisedReply.value("ok").toBool()) {
+                LOGW() << "Could not advertise the Jammer link on the local network: "
+                       << advertisedReply.value("message").toString();
+            }
+        }
+    }
+
+    auto* dialog = new QDialog;
+    m_nativePairingDialog = dialog;
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setWindowTitle(QStringLiteral("Pair MeloPresto™ Jammer"));
+    auto* layout = new QVBoxLayout(dialog);
+    auto* label = new QLabel(QStringLiteral(
+                                 "Your computer (\"%1\") is now discoverable by MeloPresto™ Jammer on your local network. "
+                                 "On Jammer, choose your computer from the list and confirm it shows the code below, then "
+                                 "copy this one-use invitation from your computer into MeloPresto™ Jammer.").arg(deviceName), dialog);
+    label->setWordWrap(true);
+    layout->addWidget(label);
+    auto* codeLabel = new QLabel(QStringLiteral("Confirm this code on MeloPresto™ Jammer: %1").arg(
+                                     pairingCode.isEmpty() ? QStringLiteral("(unavailable)") : pairingCode), dialog);
+    codeLabel->setAccessibleName(QStringLiteral("Jammer pairing confirmation code"));
+    layout->addWidget(codeLabel);
+    auto* code = new QPlainTextEdit(dialog);
+    code->setReadOnly(true);
+    code->setAccessibleName(QStringLiteral("One-use Jammer invitation"));
+    code->setPlainText(QString::fromLatin1(QJsonDocument(invitation).toJson(QJsonDocument::Compact)
+                                           .toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals)));
+    layout->addWidget(code);
+    dialog->resize(560, 280);
+    dialog->show();
+    if (!m_nativeSignalsConnected) {
+        QObject::connect(&m_nativeTimer, &QTimer::timeout, &m_nativeTimer, [this]() { nativeLinkTick(); });
+        m_nativeSignalsConnected = true;
+    }
     m_nativeTimer.start(10);
-    LOGI() << "Native Jammer-to-Score input listening on UDP port " << NATIVE_SCORE_PORT;
+    m_nativePaired = true;
+    LOGI() << "Private Jammer-to-Score pairing window opened on the selected interface.";
+}
+
+void MidiInputOutputController::pollPrivateNativeLink()
+{
+    if (!m_nativeTransportHandle) {
+        return;
+    }
+    for (int count = 0; count < 16 && m_nativePaired; ++count) {
+        char* raw = melo_score_link_poll(m_nativeTransportHandle);
+        if (!raw) {
+            resetNativeLink(QStringLiteral("The private Jammer link stopped unexpectedly."));
+            return;
+        }
+        const QByteArray response(raw);
+        melo_score_link_free(raw);
+        const QJsonObject reply = QJsonDocument::fromJson(response).object();
+        const QString state = reply.value("state").toString();
+        if (state == QStringLiteral("waiting")) {
+            return;
+        }
+        if (state == QStringLiteral("closed")) {
+            resetNativeLink({}, false);
+            return;
+        }
+        if (state == QStringLiteral("error")) {
+            resetNativeLink(reply.value("message").toString(QStringLiteral("The private Jammer link stopped.")));
+            return;
+        }
+        if (state != QStringLiteral("frame")) {
+            resetNativeLink(QStringLiteral("The private Jammer link returned an invalid frame."));
+            return;
+        }
+        const QByteArray bytes = umpBytes(reply.value("bytes"));
+        if (bytes.isEmpty() || bytes.size() > 256 || !deliverNativeUmp(bytes)) {
+            return;
+        }
+        if (m_nativePairingDialog) {
+            m_nativePairingDialog->close();
+        }
+    }
 }
 
 void MidiInputOutputController::nativeLinkError(const QString& message)
@@ -233,21 +373,10 @@ void MidiInputOutputController::nativeLinkError(const QString& message)
     box->open();
 }
 
-void MidiInputOutputController::sendNativeCommand(int code, int data, const QByteArray& payload)
-{
-    if (!m_nativePeerPort || payload.size() % 4 || payload.size() > 1020) {
-        return;
-    }
-    QByteArray packet("MIDI", 4);
-    appendCommand(packet, code, data, payload);
-    m_nativeSocket.writeDatagram(packet, m_nativePeerAddress, m_nativePeerPort);
-    m_nativeLastSent = m_nativeClock.elapsed();
-}
-
 void MidiInputOutputController::sendNativeUmp(const QByteArray& stream)
 {
     int offset = 0;
-    while (offset < stream.size() || (stream.isEmpty() && offset == 0)) {
+    while (offset < stream.size()) {
         const int start = offset;
         while (offset < stream.size()) {
             const int type = (quint8(stream[offset]) >> 4);
@@ -262,20 +391,12 @@ void MidiInputOutputController::sendNativeUmp(const QByteArray& stream)
             offset += size;
         }
         const QByteArray payload = stream.mid(start, offset - start);
-        QByteArray packet("MIDI", 4);
-        for (const UmpCommand& prior : m_nativeSentHistory) {
-            appendCommand(packet, 0xff, prior.sequence, prior.payload);
-        }
-        const quint16 sequence = m_nativeNextSend++;
-        appendCommand(packet, 0xff, sequence, payload);
-        m_nativeSocket.writeDatagram(packet, m_nativePeerAddress, m_nativePeerPort);
-        m_nativeSentHistory.push_back({ sequence, payload });
-        if (m_nativeSentHistory.size() > 2) {
-            m_nativeSentHistory.pop_front();
-        }
-        m_nativeLastSent = m_nativeClock.elapsed();
-        if (stream.isEmpty()) {
-            break;
+        if (!m_nativePaired || !m_nativeTransportHandle
+            || !melo_score_link_send(m_nativeTransportHandle,
+                                     reinterpret_cast<const std::uint8_t*>(payload.constData()),
+                                     static_cast<std::size_t>(payload.size()))) {
+            resetNativeLink(QStringLiteral("The private Jammer link could not send a Score reply."));
+            return;
         }
     }
 }
@@ -290,15 +411,16 @@ void MidiInputOutputController::resetNativeLink(const QString& reason, bool noti
         m_nativeNotationInput->resetNativeMidiInput(m_nativeGeneration);
         m_nativeNotationInput.reset();
     }
-    m_nativePeerPort = 0;
-    m_nativePeerAddress = QHostAddress();
-    m_nativePending.clear();
-    m_nativeRecent.clear();
-    m_nativeRecentOrder.clear();
-    m_nativeSentHistory.clear();
-    m_nativeGapSince = -1;
-    m_nativeNextReceive = 0;
-    m_nativeNextSend = 0;
+    if (m_nativeTransportHandle) {
+        melo_score_link_close(m_nativeTransportHandle);
+        m_nativeTransportHandle = 0;
+    }
+    if (m_nativePairingDialog) {
+        m_nativePairingDialog->close();
+    }
+    m_nativePaired = false;
+    m_nativeTimer.stop();
+    m_nativeLinkEnabled = false;
     if (notify && !reason.isEmpty()) {
         nativeLinkError(reason);
     }
@@ -314,18 +436,9 @@ void MidiInputOutputController::establishNativeLink()
         m_nativeNotationInput.reset();
     }
     ++m_nativeGeneration;
-    m_nativePending.clear();
-    m_nativeRecent.clear();
-    m_nativeRecentOrder.clear();
-    m_nativeSentHistory.clear();
-    m_nativeGapSince = -1;
-    m_nativeNextReceive = 0;
-    m_nativeNextSend = 0;
     const quint32 muid = QRandomGenerator::global()->generate() & 0x0ffffefe;
     const QJsonObject result = kernelNativeRequest({ { "abi", 2 }, { "op", "native_score_open" }, { "muid", qint64(muid) } });
     m_nativeHandle = result.value("ok").toBool() ? quint64(result.value("result").toObject().value("handle").toInteger()) : 0;
-    m_nativeLastReceived = m_nativeClock.elapsed();
-    m_nativeLastSent = 0;
     if (!m_nativeHandle) {
         resetNativeLink(QStringLiteral("The Kernel could not start a native input session."));
     }
@@ -398,117 +511,9 @@ bool MidiInputOutputController::deliverNativeUmp(const QByteArray& bytes)
     return true;
 }
 
-void MidiInputOutputController::receiveNativeDatagram()
-{
-    while (m_nativeSocket.hasPendingDatagrams()) {
-        QByteArray datagram(m_nativeSocket.pendingDatagramSize(), Qt::Uninitialized);
-        QHostAddress address;
-        quint16 port = 0;
-        m_nativeSocket.readDatagram(datagram.data(), datagram.size(), &address, &port);
-        if (datagram.size() < 8 || datagram.size() > 1400 || datagram.size() % 4 || datagram.left(4) != "MIDI") {
-            continue;
-        }
-        int offset = 4;
-        while (offset + 4 <= datagram.size()) {
-            const int code = quint8(datagram[offset]);
-            const int length = quint8(datagram[offset + 1]) * 4;
-            const int data = (quint8(datagram[offset + 2]) << 8) | quint8(datagram[offset + 3]);
-            offset += 4;
-            if (offset + length > datagram.size()) {
-                break;
-            }
-            const QByteArray payload = datagram.mid(offset, length);
-            offset += length;
-            if (code == 0x01) {
-                const int nameBytes = (data >> 8) * 4;
-                if (nameBytes < 4 || nameBytes > 100 || length < nameBytes + 4 || length > 144) {
-                    continue;
-                }
-                if (m_nativePeerPort && (address != m_nativePeerAddress || port != m_nativePeerPort)) {
-                    continue;
-                }
-                m_nativePeerAddress = address;
-                m_nativePeerPort = port;
-                establishNativeLink();
-                if (!m_nativeHandle) {
-                    break;
-                }
-                QByteArray name("MeloPresto Score");
-                name.append(QByteArray((4 - name.size() % 4) % 4, 0));
-                QByteArray instance("MeloPrestoScore");
-                instance.append(QByteArray((4 - instance.size() % 4) % 4, 0));
-                sendNativeCommand(0x10, (name.size() / 4) << 8, name + instance);
-                continue;
-            }
-            if (!m_nativePeerPort || address != m_nativePeerAddress || port != m_nativePeerPort) {
-                continue;
-            }
-            m_nativeLastReceived = m_nativeClock.elapsed();
-            if (code == 0xf0) {
-                sendNativeCommand(0xf1);
-                resetNativeLink({}, false);
-                break;
-            }
-            if (code == 0x82) {
-                if (length || data) {
-                    resetNativeLink(QStringLiteral("Malformed Network MIDI session reset."));
-                    break;
-                }
-                establishNativeLink();
-                sendNativeCommand(0x83);
-                sendNativeUmp({});
-                continue;
-            }
-            if (code != 0xff) {
-                continue;
-            }
-            const quint16 sequence = quint16(data);
-            const quint16 distance = quint16(sequence - m_nativeNextReceive);
-            if (distance >= 32768) {
-                auto prior = m_nativeRecent.find(sequence);
-                if (prior != m_nativeRecent.end() && prior->second != payload) {
-                    resetNativeLink(QStringLiteral("Conflicting duplicate Network MIDI packet."));
-                    break;
-                }
-                continue;
-            }
-            if (distance > 256 || (m_nativePending.count(sequence) && m_nativePending[sequence] != payload)) {
-                resetNativeLink(QStringLiteral("Network MIDI packet order exceeded recovery."));
-                break;
-            }
-            m_nativePending[sequence] = payload;
-            while (m_nativePending.count(m_nativeNextReceive)) {
-                const QByteArray next = m_nativePending[m_nativeNextReceive];
-                m_nativePending.erase(m_nativeNextReceive);
-                m_nativeRecent[m_nativeNextReceive] = next;
-                m_nativeRecentOrder.push_back(m_nativeNextReceive);
-                if (m_nativeRecentOrder.size() > 256) {
-                    m_nativeRecent.erase(m_nativeRecentOrder.front());
-                    m_nativeRecentOrder.pop_front();
-                }
-                ++m_nativeNextReceive;
-                if (!deliverNativeUmp(next)) {
-                    break;
-                }
-            }
-            if (!m_nativePeerPort) {
-                break;
-            }
-            m_nativeGapSince = m_nativePending.empty() ? -1 : (m_nativeGapSince < 0 ? m_nativeClock.elapsed() : m_nativeGapSince);
-        }
-    }
-}
-
 void MidiInputOutputController::nativeLinkTick()
 {
-    if (!m_nativePeerPort) {
-        return;
-    }
-    const qint64 now = m_nativeClock.elapsed();
-    if (now - m_nativeLastReceived > 1000 || (m_nativeGapSince >= 0 && now - m_nativeGapSince >= 50)) {
-        resetNativeLink(QStringLiteral("Jammer connection lost or a MIDI packet was not recovered."));
-        return;
-    }
+    pollPrivateNativeLink();
     if (m_nativeNotationInput) {
         auto notation = globalContext()->currentNotation();
         if (!notation || notation->midiInput() != m_nativeNotationInput) {
@@ -520,8 +525,5 @@ void MidiInputOutputController::nativeLinkTick()
             resetNativeLink(QString::fromUtf8(error.toUtf8().constChar()));
             return;
         }
-    }
-    if (now - m_nativeLastSent >= 10) {
-        sendNativeUmp({});
     }
 }

@@ -47,7 +47,34 @@ function(setup_melo_bridge target)
         message(FATAL_ERROR "expected staticlib missing after build: ${MELO_BRIDGE_LIB}")
     endif()
 
+    # Score owns the endpoint transport. It is a small GPL Rust staticlib so
+    # the pinned Core checkout remains read-only; the Core bridge continues to
+    # own the existing native note/session state below.
+    set(MELO_SCORE_LINK_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/melo/score-link")
+    set(MELO_SCORE_LINK_TARGET_DIR "${CMAKE_BINARY_DIR}/melo-score-link-rust")
+    set(MELO_SCORE_LINK_LIB "${MELO_SCORE_LINK_TARGET_DIR}/release/libmelo_score_link.a")
+    if (APPLE AND CMAKE_OSX_DEPLOYMENT_TARGET)
+        set(MELO_SCORE_LINK_CARGO_COMMAND ${CMAKE_COMMAND} -E env
+            "MACOSX_DEPLOYMENT_TARGET=${CMAKE_OSX_DEPLOYMENT_TARGET}" ${CARGO_EXECUTABLE})
+    else()
+        set(MELO_SCORE_LINK_CARGO_COMMAND ${CARGO_EXECUTABLE})
+    endif()
+    execute_process(
+        COMMAND ${MELO_SCORE_LINK_CARGO_COMMAND} build --locked --release
+                --manifest-path "${MELO_SCORE_LINK_ROOT}/Cargo.toml"
+                --target-dir "${MELO_SCORE_LINK_TARGET_DIR}"
+        RESULT_VARIABLE MELO_SCORE_LINK_CARGO_RESULT
+        OUTPUT_VARIABLE MELO_SCORE_LINK_CARGO_OUT
+        ERROR_VARIABLE MELO_SCORE_LINK_CARGO_ERR)
+    if (NOT MELO_SCORE_LINK_CARGO_RESULT EQUAL 0)
+        message(FATAL_ERROR "cargo build of melo-score-link failed:\n${MELO_SCORE_LINK_CARGO_ERR}")
+    endif()
+    if (NOT EXISTS "${MELO_SCORE_LINK_LIB}")
+        message(FATAL_ERROR "expected Score link staticlib missing after build: ${MELO_SCORE_LINK_LIB}")
+    endif()
+
     add_library(melo_musescore_bridge STATIC IMPORTED GLOBAL)
+    add_library(melo_score_link STATIC IMPORTED GLOBAL)
     # Cargo checks its complete dependency graph on every Score build. A
     # configure-only invocation leaves the imported archive stale after Rust
     # source edits, even when MELO_ROOT still selects the correct checkout.
@@ -59,15 +86,27 @@ function(setup_melo_bridge target)
         VERBATIM)
     add_dependencies(melo_musescore_bridge melo_bridge_build)
     add_dependencies(${target} melo_bridge_build)
+    add_custom_target(melo_score_link_build
+        COMMAND ${MELO_SCORE_LINK_CARGO_COMMAND} build --locked --release
+                --manifest-path "${MELO_SCORE_LINK_ROOT}/Cargo.toml"
+                --target-dir "${MELO_SCORE_LINK_TARGET_DIR}"
+        BYPRODUCTS "${MELO_SCORE_LINK_LIB}"
+        COMMENT "Checking the private Jammer-to-Score endpoint"
+        VERBATIM)
+    add_dependencies(melo_score_link melo_score_link_build)
+    add_dependencies(${target} melo_score_link_build)
     set_target_properties(melo_musescore_bridge PROPERTIES
                           IMPORTED_LOCATION "${MELO_BRIDGE_LIB}"
                           INTERFACE_INCLUDE_DIRECTORIES "${MELO_BRIDGE_CRATE}/include")
+    set_target_properties(melo_score_link PROPERTIES
+                          IMPORTED_LOCATION "${MELO_SCORE_LINK_LIB}"
+                          INTERFACE_INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/melo")
     # The receiver profiles are data the application loads: installed beside
     # its other data, read when a synthesizer plug-in is opened.
     install(DIRECTORY "${MELO_ROOT}/sdk/realtime-export/profiles/"
             DESTINATION "${Mscore_SHARE_NAME}${Mscore_INSTALL_NAME}melo_profiles"
             FILES_MATCHING PATTERN "*.json" PATTERN "schema.json" EXCLUDE)
     target_include_directories(${target} PRIVATE "${MELO_BRIDGE_CRATE}/include")
-    target_link_libraries(${target} PRIVATE melo_musescore_bridge)
+    target_link_libraries(${target} PRIVATE melo_musescore_bridge PUBLIC melo_score_link)
     message(STATUS "MeloPresto bridge linked from ${MELO_BRIDGE_LIB}")
 endfunction()

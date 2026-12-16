@@ -395,8 +395,15 @@ MenuItem* AppMenuModel::makeToolsMenu()
         makeMenuItem("pitch-spell"),
     };
 
+    MenuItemList jammerLinkItems {
+        makeMenuItem("melo-start-jammer-input"),
+        makeMenuItem("melo-stop-jammer-input"),
+    };
+
     MenuItemList toolsItems {
         makeMenuItem("transpose"),
+        makeSeparator(),
+        makeMenu(TranslatableString("appshell/menu/tools", "MeloPresto™ &Jammer link"), jammerLinkItems, "menu-melo-jammer-link"),
         makeSeparator(),
         makeMenuItem("explode"),
         makeMenuItem("implode"),

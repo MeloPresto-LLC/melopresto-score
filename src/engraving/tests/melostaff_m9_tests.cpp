@@ -42,6 +42,7 @@
 
 #include <fstream>
 #include <algorithm>
+#include <iterator>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -68,6 +69,7 @@
 #include "engraving/melo/melobridge.h"
 #include "engraving/melo/melochange.h"
 #include "engraving/melo/melochangecontroller.h"
+#include "engraving/melo/melostrings.h"
 
 #include "utils/scorerw.h"
 #include "utils/melocanonical.h"
@@ -608,6 +610,114 @@ TEST(Engraving_MeloStaffM9SATBTests, m9MultiChoiceScaleChangeIsOneAtomicOperatio
                     || !stateAt(score, i, m2).contains(u"\"collection_rotation\":-3"))
             << "one undo must take staff " << i << " back one gesture, not one Kernel id";
     }
+
+    delete score;
+}
+
+TEST(Engraving_MeloStaffM9SATBTests, m9AllParallelDiatonicModesKeepDoAndNotesInPlace)
+{
+    MasterScore* score = openShippedTemplate();
+    ASSERT_TRUE(score);
+    muse::String initialError;
+    ASSERT_TRUE(test::initialPitch(score, 0, u"C4", initialError)) << initialError.toStdString();
+    score->doLayout();
+    Measure* m2 = measureNo(score, 2);
+    ASSERT_TRUE(m2);
+
+    melo::StateChangeOptions options;
+    ASSERT_TRUE(melo::changeOptions(score, 0, m2, options));
+    const auto diatonic = std::find_if(options.cycles.begin(), options.cycles.end(), [](const melo::StateChangeOption& option) {
+        return option.id == u"scale:cycle:diatonic";
+    });
+    ASSERT_NE(diatonic, options.cycles.end());
+    ASSERT_EQ(std::size(melo::parallelDiatonicModes), 7u);
+
+    const std::vector<std::pair<int, int> > originalIdentities = [&]() {
+        std::vector<std::pair<int, int> > result;
+        for (staff_idx_t staff = 0; staff < score->nstaves(); ++staff) {
+            for (const Note* note : notesOn(score, staff)) {
+                result.emplace_back(note->meloNPer(), note->meloNGen());
+            }
+        }
+        return result;
+    }();
+    const std::vector<int> originalPitches = [&]() {
+        std::vector<int> result;
+        for (staff_idx_t staff = 0; staff < score->nstaves(); ++staff) {
+            for (const Note* note : notesOn(score, staff)) {
+                result.push_back(note->pitch());
+            }
+        }
+        return result;
+    }();
+
+    melo::TonicPitchLabel openingTonic;
+    const muse::String openingState = stateAt(score, 0, m2);
+    ASSERT_TRUE(melo::tonicPitchLabel(openingState, openingTonic));
+    ASSERT_EQ(openingTonic.label.toStdString(), "C4");
+    ASSERT_EQ(openingTonic.keyNumber, 60);
+    const double openingReference = test::referenceNumber(openingState);
+
+    muse::String error;
+    size_t lastUndoDepth = undoDepth(score);
+    bool firstMode = true;
+    for (const auto& mode : melo::parallelDiatonicModes) {
+        const muse::String rotationId = muse::String(u"scale:rotation:%1").arg(mode.collectionRotation);
+        const auto rotation = std::find_if(options.rotations.begin(), options.rotations.end(), [&](const melo::StateChangeOption& option) {
+            return option.id == rotationId;
+        });
+        ASSERT_NE(rotation, options.rotations.end()) << muse::String(mode.label).toStdString();
+
+        if (!firstMode) {
+            ASSERT_TRUE(melo::applyChangeToAllMeloParts(score, m2, { diatonic->id, rotationId }, error)) << error.toStdString();
+            score->doLayout();
+            EXPECT_EQ(undoDepth(score), lastUndoDepth + 1) << muse::String(mode.label).toStdString();
+            lastUndoDepth = undoDepth(score);
+        }
+        firstMode = false;
+
+        for (staff_idx_t staff = 0; staff < score->nstaves(); ++staff) {
+            const muse::String state = stateAt(score, staff, m2);
+            EXPECT_TRUE(state.contains(muse::String(u"\"collection_rotation\":%1").arg(mode.collectionRotation)))
+                << muse::String(mode.label).toStdString();
+            EXPECT_TRUE(state.contains(u"\"mode_rotation\":0")) << muse::String(mode.label).toStdString();
+            EXPECT_EQ(test::referenceNumber(state), openingReference) << muse::String(mode.label).toStdString();
+
+            std::vector<melo::ScaleDotStack> dots;
+            ASSERT_TRUE(melo::scaleDots(state, dots));
+            ASSERT_EQ(dots.size(), 7u) << muse::String(mode.label).toStdString();
+            size_t dotMembers = 0;
+            for (const melo::ScaleDotStack& dot : dots) {
+                dotMembers += dot.frontToBack.size();
+            }
+            EXPECT_EQ(dotMembers, 7u) << muse::String(mode.label).toStdString();
+
+            melo::TonicPitchLabel tonic;
+            ASSERT_TRUE(melo::tonicPitchLabel(state, tonic));
+            EXPECT_EQ(tonic.nGen, openingTonic.nGen) << muse::String(mode.label).toStdString();
+        }
+
+        size_t identityIndex = 0;
+        size_t pitchIndex = 0;
+        for (staff_idx_t staff = 0; staff < score->nstaves(); ++staff) {
+            for (const Note* note : notesOn(score, staff)) {
+                EXPECT_EQ(note->meloNPer(), originalIdentities[identityIndex].first) << muse::String(mode.label).toStdString();
+                EXPECT_EQ(note->meloNGen(), originalIdentities[identityIndex].second) << muse::String(mode.label).toStdString();
+                ++identityIndex;
+                ASSERT_EQ(note->pitch(), originalPitches[pitchIndex++]) << muse::String(mode.label).toStdString();
+            }
+        }
+    }
+
+    // The final selection remains one undoable UI gesture and redo restores it.
+    const int finalRotation = (std::begin(melo::parallelDiatonicModes) + 6)->collectionRotation;
+    score->undoRedo(true, nullptr);
+    score->doLayout();
+    EXPECT_TRUE(stateAt(score, 0, m2).contains(muse::String(u"\"collection_rotation\":%1").arg(
+                                                   melo::parallelDiatonicModes[5].collectionRotation)));
+    score->undoRedo(false, nullptr);
+    score->doLayout();
+    EXPECT_TRUE(stateAt(score, 0, m2).contains(muse::String(u"\"collection_rotation\":%1").arg(finalRotation)));
 
     delete score;
 }

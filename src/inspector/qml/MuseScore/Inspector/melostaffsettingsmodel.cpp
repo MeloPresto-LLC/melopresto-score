@@ -11,6 +11,9 @@
 #include "engraving/melo/melochange.h"
 #include "engraving/melo/melostrings.h"
 #include "engraving/dom/masterscore.h"
+
+#include <algorithm>
+
 using namespace mu::inspector;
 using namespace mu::engraving;
 
@@ -120,22 +123,12 @@ void MeloStaffSettingsModel::loadProperties()
 
         const melo::StateChangeOption* diatonic = nullptr;
         const melo::StateChangeOption* harmonic = nullptr;
-        const melo::StateChangeOption* zero = nullptr;
-        const melo::StateChangeOption* minor = nullptr;
         for (const auto& option : m_options.cycles) {
             if (option.id == u"scale:cycle:diatonic") {
                 diatonic = &option;
             }
             if (option.id == u"scale:cycle:double-harmonic-minor") {
                 harmonic = &option;
-            }
-        }
-        for (const auto& option : m_options.rotations) {
-            if (option.id == u"scale:rotation:0") {
-                zero = &option;
-            }
-            if (option.id == u"scale:rotation:-3") {
-                minor = &option;
             }
         }
         QVariantList scales;
@@ -149,14 +142,23 @@ void MeloStaffSettingsModel::loadProperties()
             }
             scales << QVariantMap { { "text", name }, { "value", int(scales.size()) } };
             std::vector<muse::String> steps;
-            if (cycle != rotation) {
+            if (cycle->id != rotation->id) {
                 steps.push_back(cycle->id);
             }
             steps.push_back(rotation->id);
             m_scaleSteps.push_back(steps);
         };
-        addScale(muse::qtrc("inspector", "Diatonic (White notes)"), diatonic, zero);
-        addScale(muse::qtrc("inspector", "Parallel Minor"), diatonic, minor);
+        // The seven parallel diatonic modes keep Do (and its reference pitch)
+        // fixed while rotating the collection.  These are the Kernel's
+        // collection rotations in the Fa-to-Ti traversal order, presented in
+        // canonical Do-degree order for the Scale dropdown.
+        for (const auto& mode : melo::parallelDiatonicModes) {
+            const muse::String rotationId = muse::String(u"scale:rotation:%1").arg(mode.collectionRotation);
+            const auto rotation = std::find_if(m_options.rotations.begin(), m_options.rotations.end(),
+                                               [&](const melo::StateChangeOption& option) { return option.id == rotationId; });
+            addScale(muse::qtrc("inspector", mode.label), diatonic,
+                     rotation == m_options.rotations.end() ? nullptr : &*rotation);
+        }
         addScale(muse::qtrc("inspector", "Double Harmonic Minor"), harmonic, harmonic);
         m_settings["scales"] = scales;
         m_settings["scalesIndex"] = currentScale;

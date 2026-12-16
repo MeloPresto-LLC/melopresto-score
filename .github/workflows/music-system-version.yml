@@ -1,0 +1,15 @@
+name: MeloPresto Music System version
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check Score version
+        run: tools/check-music-system-version
+      - name: Test version check
+        run: tools/test-check-music-system-version.sh

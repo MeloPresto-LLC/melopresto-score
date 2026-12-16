@@ -65,7 +65,7 @@ elseif(OS_IS_MAC)
 
     set(MACOSX_BUNDLE_GUI_IDENTIFIER ${MUSE_APP_GUI_IDENTIFIER})
     set(MACOSX_BUNDLE_BUNDLE_NAME ${MUSE_APP_TITLE})
-    set(MACOSX_BUNDLE_LONG_VERSION_STRING ${MUSE_APP_VERSION})
+    set(MACOSX_BUNDLE_LONG_VERSION_STRING ${MELO_SCORE_APP_VERSION})
     set(MACOSX_BUNDLE_SHORT_VERSION_STRING ${MELO_SCORE_APP_VERSION})
     set(MACOSX_BUNDLE_BUNDLE_VERSION ${CMAKE_BUILD_NUMBER})
     set(MACOSX_BUNDLE_COPYRIGHT "Copyright © 1999-2026 MuseScore Limited. Published under the GNU General Public License version 3.")
@@ -202,6 +202,12 @@ endif()
 # Resources
 ###########################################
 qt_add_resources(APP_RCC_SOURCES app.qrc)
+if (MUSE_MODULE_UPDATE)
+    # Keep the upstream update feed URL (configs/update.cfg) out of store-profile
+    # binaries entirely, so it can't show up in a binary string scan, since the
+    # update module itself isn't linked in when MUSE_MODULE_UPDATE is OFF.
+    qt_add_resources(APP_RCC_SOURCES update_urls.qrc)
+endif()
 if (OS_IS_WIN)
     qt_add_resources(APP_RCC_SOURCES app_win.qrc)
 endif()

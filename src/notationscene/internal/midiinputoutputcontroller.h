@@ -23,6 +23,8 @@
 #pragma once
 
 #include "async/asyncable.h"
+#include "actions/actionable.h"
+#include "actions/iactionsdispatcher.h"
 #include "context/iglobalcontext.h"
 #include "midi/imidiconfiguration.h"
 #include "midi/imidiinport.h"
@@ -31,21 +33,20 @@
 #include "modularity/ioc.h"
 #include "notation/inotationconfiguration.h"
 #include "notation/inotationmidiinput.h"
-#include <QElapsedTimer>
+#include <QDialog>
 #include <QHostAddress>
+#include <QPointer>
 #include <QTimer>
-#include <QUdpSocket>
-#include <deque>
-#include <map>
 
 namespace mu::notation {
-class MidiInputOutputController : public muse::async::Asyncable, public muse::Contextable
+class MidiInputOutputController : public muse::async::Asyncable, public muse::Contextable, public muse::actions::Actionable
 {
     muse::GlobalInject<INotationConfiguration> configuration;
     muse::GlobalInject<muse::midi::IMidiConfiguration> midiConfiguration;
     muse::ContextInject<muse::midi::IMidiInPort> midiInPort = { this };
     muse::ContextInject<muse::midi::IMidiOutPort> midiOutPort = { this };
     muse::ContextInject<muse::midiremote::IMidiRemote> midiRemote  = { this };
+    muse::ContextInject<muse::actions::IActionsDispatcher> dispatcher = { this };
     muse::ContextInject<context::IGlobalContext> globalContext = { this };
 
 public:
@@ -57,6 +58,12 @@ public:
 
     void init();
 
+    /// Opt-in only (security review #27): nothing listens for Jammer until
+    /// this is explicitly turned on, and it is off by default. Safe to call
+    /// repeatedly with the same value.
+    void setNativeLinkEnabled(bool enabled);
+    bool nativeLinkEnabled() const { return m_nativeLinkEnabled; }
+
 private:
     void checkInputConnection();
     void checkOutputConnection();
@@ -65,7 +72,11 @@ private:
                          const muse::midi::MidiDeviceList& availableDevices, const std::function<muse::Ret(
                                                                                                      const
                                                                                                      muse
-                                                                                                     ::midi::MidiDeviceID&)>&
+                                                                                                     ::
+                                                                                                     midi
+                                                                                                     ::
+                                                                                                     MidiDeviceID
+                                                                                                     &)>&
                          connectCallback);
 
     void onMidiEventReceived(const muse::midi::tick_t tick, const muse::midi::Event& event);
@@ -73,35 +84,22 @@ private:
     muse::midi::MidiDeviceID firstAvailableDeviceId(const muse::midi::MidiDeviceList& devices) const;
 
     void startNativeLink();
-    void receiveNativeDatagram();
+    void pollPrivateNativeLink();
     void nativeLinkTick();
     void resetNativeLink(const QString& reason, bool notify = true);
     void establishNativeLink();
     bool deliverNativeUmp(const QByteArray& bytes);
-    void sendNativeCommand(int code, int data = 0, const QByteArray& payload = {});
     void sendNativeUmp(const QByteArray& bytes);
     void nativeLinkError(const QString& message);
 
-    struct UmpCommand {
-        quint16 sequence = 0;
-        QByteArray payload;
-    };
-    QUdpSocket m_nativeSocket;
     QTimer m_nativeTimer;
-    QElapsedTimer m_nativeClock;
-    QHostAddress m_nativePeerAddress;
-    quint16 m_nativePeerPort = 0;
     quint64 m_nativeGeneration = 0;
     quint64 m_nativeHandle = 0;
-    quint16 m_nativeNextReceive = 0;
-    quint16 m_nativeNextSend = 0;
-    qint64 m_nativeLastReceived = 0;
-    qint64 m_nativeLastSent = 0;
-    qint64 m_nativeGapSince = -1;
-    std::map<quint16, QByteArray> m_nativePending;
-    std::map<quint16, QByteArray> m_nativeRecent;
-    std::deque<quint16> m_nativeRecentOrder;
-    std::deque<UmpCommand> m_nativeSentHistory;
+    quint64 m_nativeTransportHandle = 0;
     INotationMidiInputPtr m_nativeNotationInput;
+    QPointer<QDialog> m_nativePairingDialog;
+    bool m_nativeLinkEnabled = false;
+    bool m_nativePaired = false;
+    bool m_nativeSignalsConnected = false;
 };
 }

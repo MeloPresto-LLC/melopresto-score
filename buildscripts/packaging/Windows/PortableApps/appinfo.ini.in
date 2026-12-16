@@ -19,8 +19,8 @@ Freeware=true
 CommercialUse=true
 
 [Version]
-PackageVersion=@MUSE_APP_VERSION@.1
-DisplayVersion=@MUSE_APP_VERSION@
+PackageVersion=@MELO_SCORE_MSIX_VERSION@
+DisplayVersion=@MELO_SCORE_APP_VERSION@
 
 [Control]
 Icons=1
