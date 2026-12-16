@@ -7,7 +7,7 @@ file(READ "${_repo_root}/buildscripts/packaging/macOS/Info.plist.in" _plist_temp
 if (NOT _profile MATCHES "MELO_DIRECT_DOWNLOAD_UPDATER[ \t\n]+OFF")
     message(FATAL_ERROR "Store profile does not force the direct-download updater OFF")
 endif()
-if (_profile MATCHES "MeloSparkle|MeloWinSparkle|Sparkle\.framework|WinSparkle\.dll")
+if (_profile MATCHES "MeloSparkle|MeloWinSparkle|Sparkle[.]framework|WinSparkle[.]dll")
     message(FATAL_ERROR "Store profile mentions a direct-download updater target")
 endif()
 if (NOT _root_cmake MATCHES "MELO_SCORE_STORE_PROFILE")
@@ -34,7 +34,7 @@ if (DEFINED MELO_SCORE_BUILD_DIR AND EXISTS "${MELO_SCORE_BUILD_DIR}/CMakeCache.
             "${MELO_SCORE_BUILD_DIR}/CMakeFiles/rules.ninja")
         if (EXISTS "${_generated_file}")
             file(READ "${_generated_file}" _generated_content)
-            if (_generated_content MATCHES "MeloSparkle|MeloWinSparkle|Sparkle\.framework|WinSparkle|directdownloadupdater")
+            if (_generated_content MATCHES "MeloSparkle|MeloWinSparkle|Sparkle[.]framework|WinSparkle|directdownloadupdater")
                 message(FATAL_ERROR "Store build generated updater references in ${_generated_file}")
             endif()
         endif()
@@ -44,12 +44,16 @@ if (DEFINED MELO_SCORE_BUILD_DIR AND EXISTS "${MELO_SCORE_BUILD_DIR}/CMakeCache.
         find_program(_nm NAMES nm llvm-nm)
         if (_nm)
             execute_process(
-                COMMAND "${_nm}" -gU "${MELO_SCORE_BINARY}"
+                COMMAND "${_nm}" -g "${MELO_SCORE_BINARY}"
                 RESULT_VARIABLE _nm_result
                 OUTPUT_VARIABLE _nm_output
                 ERROR_VARIABLE _nm_error
             )
-            if (_nm_result EQUAL 0 AND _nm_output MATCHES "(?i)sparkle")
+            if (NOT _nm_result EQUAL 0)
+                message(FATAL_ERROR "Could not inspect store binary: ${_nm_error}")
+            endif()
+            string(TOLOWER "${_nm_output}" _symbols)
+            if (_symbols MATCHES "sparkle")
                 message(FATAL_ERROR "Store binary contains Sparkle symbols: ${MELO_SCORE_BINARY}")
             endif()
         endif()

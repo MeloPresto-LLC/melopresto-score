@@ -6,6 +6,8 @@
 
 option(MELO_SCORE_STORE_BUILD "Build Score without cloud services, built-in updates, or crash uploads" OFF)
 if (MELO_SCORE_STORE_PROFILE OR MELO_SCORE_STORE_BUILD)
+    # Both public switches must select the same network and updater policy.
+    set(MELO_SCORE_STORE_BUILD ON CACHE BOOL "Build without cloud, updater or crash uploads" FORCE)
     # Store channels use their platform's updater. They must never contain the
     # direct-download updater or the retained generic updater module.
     set(MELO_SCORE_STORE_PROFILE ON CACHE BOOL "Build for a store channel" FORCE)
