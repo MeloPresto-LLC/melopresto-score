@@ -173,9 +173,9 @@ Rectangle {
             width: 200
             navigation.panel: navPanel
             navigation.row: 6
-            text: "Open musescore.com"
+            text: "Open melopresto.com"
             onClicked: {
-                api.launcher.openUrl("https://musescore.com/")
+                api.launcher.openUrl("https://melopresto.com/")
             }
         }
 
