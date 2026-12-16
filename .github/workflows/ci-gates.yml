@@ -125,6 +125,10 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cmake --build build.debug
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          # ScoreComp invokes GNU diff directly, outside a shell. Keep Git's
+          # Unix tools off the compiler PATH to avoid shadowing MSVC link.exe.
+          $env:PATH += ";$env:ProgramFiles\Git\usr\bin"
+          Get-Command diff.exe -ErrorAction Stop
           ctest --test-dir build.debug --no-tests=error --output-on-failure
       - name: Write and hash build evidence
         shell: bash
