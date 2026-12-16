@@ -98,6 +98,18 @@ assert_exit "audio-com-string-in-binary" 1 "$audiocom_leak_dir"
 no_binary_dir="$(make_fixture no-binary 0 0 0 '')"
 assert_exit "missing-binary" 1 "$no_binary_dir"
 
+# Qt embeds URLs as UTF-16 in compiled QML. Check both byte orders, including
+# a string beginning on an odd byte boundary and a mixed-case subdomain.
+for encoding in utf-16le utf-16be; do
+    qt_dir="$(make_fixture "$encoding" 0 0 0 '')"
+    python3 - "$encoding" "$qt_dir/src/app/mscore" <<'ENDPY'
+import sys
+from pathlib import Path
+Path(sys.argv[2]).write_bytes(b"x" + "HTTPS://Desktop.MuseScore.COM/?x".encode(sys.argv[1]))
+ENDPY
+    assert_exit "qml-leak-$encoding" 1 "$qt_dir"
+done
+
 echo
 if [[ "$overall_failures" -eq 0 ]]; then
     echo "check-store-profile-test: ALL CASES PASSED"

@@ -30,6 +30,10 @@ using namespace mu::appshell;
 
 static std::vector<QVariantMap> welcomeDialogData()
 {
+#ifdef MELO_SCORE_STORE_BUILD
+    // The runtime promotion switch alone leaves the feed URLs in Debug binaries.
+    return {};
+#else
     QVariantMap museSoundsPro;
     museSoundsPro.insert("title", muse::qtrc("appshell/welcome", "Unlock Premium Playback"));
     museSoundsPro.insert("imageUrl", "qrc:/resources/welcomedialog/MuseSoundsPro.png");
@@ -76,6 +80,7 @@ static std::vector<QVariantMap> welcomeDialogData()
 
     //! NOTE: This is the order the above items will appear in the carousel
     return { museSoundsPro, whatsNew, cloudStorage, freeMuseSounds, exploreTutorials };
+#endif
 }
 
 WelcomeDialogModel::WelcomeDialogModel()

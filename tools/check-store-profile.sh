@@ -66,20 +66,8 @@ check_module_off "MUSE_MODULE_DIAGNOSTICS_CRASHPAD_CLIENT"
 if [[ -z "$binary_path" || ! -f "$binary_path" ]]; then
     echo "FAIL: no built binary found under $build_dir (looked via find_app_binary; pass it explicitly as \$2 if it lives elsewhere)"
     failures=$((failures + 1))
-else
-    for host in 'musescore\.com' 'audio\.com'; do
-        hits="$(strings -a "$binary_path" 2>/dev/null \
-            | grep -Eio 'https?://[^"[:space:]<>]+' \
-            | grep -Ei '^https?://([[:alnum:]-]+\.)*'"$host"'([/:]|$)' \
-            | sort -u)"
-        if [[ -n "$hits" ]]; then
-            echo "FAIL: binary contains '$host' URL(s):"
-            echo "$hits" | sed 's/^/  /'
-            failures=$((failures + 1))
-        else
-            echo "PASS: binary contains no '$host' URL"
-        fi
-    done
+elif ! python3 "$root/tools/lib/check-store-endpoints.py" "$binary_path"; then
+    failures=$((failures + 1))
 fi
 
 echo
