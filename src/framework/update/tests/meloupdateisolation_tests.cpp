@@ -51,14 +51,19 @@ TEST(MeloUpdateIsolation, ManualAndAutomaticChecksNeverCallUpstreamService)
     auto previousService = local->resolve<IAppUpdateService>("meloupdate-test");
     local->unregister<IAppUpdateService>("meloupdate-test");
     local->registerExport<IAppUpdateService>("meloupdate-test", service);
-    EXPECT_FALSE(config->isAppUpdatable());
+#ifdef MELO_DIRECT_DOWNLOAD_UPDATER
+    constexpr bool hasDirectUpdater = true;
+#else
+    constexpr bool hasDirectUpdater = false;
+#endif
+    EXPECT_EQ(config->isAppUpdatable(), hasDirectUpdater);
     EXPECT_FALSE(scenario.needCheckForUpdate());
     EXPECT_CALL(*service, checkForUpdate()).Times(0);
     scenario.checkForUpdate(false);
     scenario.checkForUpdate(true);
     EXPECT_FALSE(scenario.checkInProgress());
     UpdateActionController controller(context);
-    EXPECT_FALSE(controller.canReceiveAction("check-update"));
+    EXPECT_EQ(controller.canReceiveAction("check-update"), hasDirectUpdater);
     global->unregister<IUpdateConfiguration>("meloupdate-test");
     if (previousConfig) {
         global->registerExport<IUpdateConfiguration>("meloupdate-test", previousConfig);

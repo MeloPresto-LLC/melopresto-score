@@ -41,6 +41,12 @@ bool AppUpdateScenario::needCheckForUpdate() const
 
 void AppUpdateScenario::checkForUpdate(bool manual)
 {
+#ifdef MELO_DIRECT_DOWNLOAD_UPDATER
+    // Only UpdateActionController may dispatch to Sparkle or WinSparkle.
+    // Generic scenario callers must never reach the upstream feed.
+    (void)manual;
+    return;
+#else
     if (!configuration()->isAppUpdatable() || m_checkInProgress) {
         return;
     }
@@ -66,6 +72,7 @@ void AppUpdateScenario::checkForUpdate(bool manual)
         m_checkInProgress = false;
         m_checkInProgressChanged.notify();
     });
+#endif
 }
 
 bool AppUpdateScenario::checkInProgress() const
