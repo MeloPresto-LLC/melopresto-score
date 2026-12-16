@@ -2,9 +2,15 @@
 # SPDX-License-Identifier: GPL-3.0-only
 #
 # Build and package the direct-download MeloPresto Score macOS release
-# candidate. This script never creates, stores, prints, or uploads signing
-# secrets. A Developer ID identity is optional; without one the app and DMG
-# are explicitly marked ADHOC-UNSIGNED.
+# candidate: build, codesign nested code with hardened runtime, DMG, sign
+# the DMG, notarize, staple, validate, and sign the Sparkle appcast. This
+# script never creates, stores, prints, or uploads signing secrets, and it
+# never calls `op`: every secret (the Sparkle private key, the notarization
+# API key) is read only from environment variables, which the caller (e.g.
+# `op run --env-file=...`) is responsible for populating. A Developer ID
+# identity is auto-detected from the keychain, or optional via
+# --signing-identity; without one the app and DMG are explicitly marked
+# ADHOC-UNSIGNED and the pipeline stops cleanly before notarization.
 
 set -euo pipefail
 
@@ -17,27 +23,46 @@ SIGNING_IDENTITY="${MACOS_SIGNING_IDENTITY:-}"
 RELEASE_NOTES_URL="${MACOS_RELEASE_NOTES_URL:-https://melopresto.com/updates/score/1.0.0.html}"
 SPARKLE_SIGN_UPDATE="${MELO_SPARKLE_SIGN_UPDATE:-/Users/jim/Developer/MeloPresto/tools/sparkle/bin/sign_update}"
 SPARKLE_KEYCHAIN_ACCOUNT="${MELO_SPARKLE_KEYCHAIN_ACCOUNT:-melopresto-score}"
+NOTARY_KEY_ID="${MACOS_NOTARY_KEY_ID:-}"
+NOTARY_ISSUER_ID="${MACOS_NOTARY_ISSUER_ID:-}"
 UNSIGNED_REQUESTED=0
+NOTARIZATION_STATUS="NOT-ATTEMPTED"
+STAPLE_STATUS="NOT-ATTEMPTED"
+APPCAST_VERIFIED="no"
 
 usage() {
     cat <<'EOF'
 Usage: tools/release/macos-release.sh [options]
 
-Builds a Release arm64 app, deploys Qt, signs nested code, creates a DMG,
-generates appcast.xml, and writes SHA-256 hashes.
+Builds a Release arm64 app, deploys Qt, signs nested code and the DMG,
+notarizes and staples when a Developer ID identity is present, generates a
+signed appcast.xml, and writes SHA-256 hashes.
 
 Options:
   --build-dir DIR          CMake build directory
   --output-dir DIR         Artifact directory
   --melo-root DIR          Alpha Core checkout (default is the pinned local path)
-  --signing-identity ID    Developer ID Application identity; absent means ad hoc
+  --signing-identity ID    Developer ID Application identity; default is to
+                           auto-detect one from the keychain via
+                           `security find-identity -v -p codesigning`. Absent
+                           (none found and none given) means ad hoc signing
+                           and the pipeline stops cleanly before notarization.
   --release-notes-url URL  HTTPS melopresto.com release-notes URL
   --unsigned               Do not try an EdDSA key; create a marked RC appcast
   -h, --help               Show this help
 
-The Sparkle private key is read only from MELO_SPARKLE_PRIVATE_KEY or the
-Sparkle keychain account named by MELO_SPARKLE_KEYCHAIN_ACCOUNT. It is never
-written to a file by this script.
+The Sparkle private key is read, in order, from MELO_SPARKLE_PRIVATE_KEY or
+the Sparkle keychain account named by MELO_SPARKLE_KEYCHAIN_ACCOUNT. It is
+never written to a file by this script.
+
+Notarization credentials are read only from environment variables:
+MACOS_NOTARY_KEY_ID, MACOS_NOTARY_ISSUER_ID, and the .p8 private key either
+inline as MACOS_NOTARY_API_KEY_P8 or as a path in MACOS_NOTARY_API_KEY_PATH.
+This script never calls `op`; populate those variables (for example with
+`op run --env-file=...`) before invoking it. An inline key is written to a
+mode-600 file under a private mktemp directory that is deleted by a trap as
+soon as notarization finishes; no secret is ever echoed, logged, or
+committed.
 EOF
 }
 
@@ -84,12 +109,25 @@ if [[ "$(uname -s)" != "Darwin" ]]; then
     exit 2
 fi
 
-for command_name in cmake ninja macdeployqt codesign ditto hdiutil python3 shasum file; do
+for command_name in cmake ninja macdeployqt codesign ditto hdiutil python3 shasum file security xcrun spctl; do
     if ! command -v "$command_name" >/dev/null 2>&1; then
         echo "required command not found: $command_name" >&2
         exit 2
     fi
 done
+
+detect_developer_id_identity() {
+    security find-identity -v -p codesigning 2>/dev/null \
+        | sed -nE 's/^[[:space:]]*[0-9]+\) [0-9A-Fa-f]+ "(Developer ID Application:[^"]*)".*/\1/p' \
+        | head -n1
+}
+
+if [[ -z "$SIGNING_IDENTITY" ]]; then
+    SIGNING_IDENTITY="$(detect_developer_id_identity)"
+    if [[ -n "$SIGNING_IDENTITY" ]]; then
+        echo "Auto-detected Developer ID identity from the keychain"
+    fi
+fi
 
 if [[ ! -d "$MELO_ROOT" || ! -d "$MELO_ROOT/Libraries/melo" ]]; then
     echo "MELO_ROOT must be the Alpha checkout containing Libraries/melo: $MELO_ROOT" >&2
@@ -204,6 +242,58 @@ is_macho() {
     file -b "$1" 2>/dev/null | grep -q 'Mach-O'
 }
 
+# Submits the already-signed DMG for notarization using an App Store Connect
+# API key supplied only via environment variables (MACOS_NOTARY_KEY_ID,
+# MACOS_NOTARY_ISSUER_ID, and MACOS_NOTARY_API_KEY_P8 or
+# MACOS_NOTARY_API_KEY_PATH), then staples and validates the app and DMG.
+# This function never calls `op`; the caller (or `op run`) is responsible
+# for populating those variables. An inline key is written to a mode-600
+# file under a private mktemp directory removed by a RETURN trap; nothing
+# is ever echoed, logged, or committed.
+notarize_and_staple() {
+    local app_path="$1" dmg_path="$2"
+    local secure_dir keyfile
+
+    if [[ -z "$NOTARY_KEY_ID" || -z "$NOTARY_ISSUER_ID" ]]; then
+        echo "error: MACOS_NOTARY_KEY_ID and MACOS_NOTARY_ISSUER_ID must be set in the environment" >&2
+        return 1
+    fi
+
+    secure_dir="$(mktemp -d "${TMPDIR:-/private/tmp}/macos-notary.XXXXXX")"
+    chmod 700 "$secure_dir"
+    keyfile="$secure_dir/AuthKey_${NOTARY_KEY_ID}.p8"
+    # shellcheck disable=SC2064
+    trap "rm -f \"$keyfile\"; rmdir \"$secure_dir\" 2>/dev/null" RETURN
+
+    if [[ -n "${MACOS_NOTARY_API_KEY_P8:-}" ]]; then
+        printf '%s\n' "$MACOS_NOTARY_API_KEY_P8" > "$keyfile"
+    elif [[ -n "${MACOS_NOTARY_API_KEY_PATH:-}" && -f "${MACOS_NOTARY_API_KEY_PATH:-}" ]]; then
+        cp "$MACOS_NOTARY_API_KEY_PATH" "$keyfile"
+    else
+        echo "error: set MACOS_NOTARY_API_KEY_P8 (key contents) or MACOS_NOTARY_API_KEY_PATH (path to the .p8 file)" >&2
+        return 1
+    fi
+    chmod 600 "$keyfile"
+    if [[ ! -s "$keyfile" ]]; then
+        echo "error: resolved an empty notarization API key" >&2
+        return 1
+    fi
+
+    echo "Submitting $(basename "$dmg_path") for notarization (contacts Apple; may take several minutes)"
+    if ! xcrun notarytool submit "$dmg_path" --key "$keyfile" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID" --wait; then
+        echo "error: notarytool submit failed; app and DMG are signed but not notarized" >&2
+        return 1
+    fi
+
+    echo "Stapling notarization ticket to app and DMG"
+    xcrun stapler staple "$app_path"
+    xcrun stapler staple "$dmg_path"
+    xcrun stapler validate "$app_path"
+    xcrun stapler validate "$dmg_path"
+    spctl --assess --type execute -vv "$app_path"
+    spctl --assess --type open --context context:primary-signature -vv "$dmg_path"
+}
+
 echo "Signing nested code"
 if [[ -n "$SIGNING_IDENTITY" ]]; then
     SIGNING_STATUS="DEVELOPER-ID:$SIGNING_IDENTITY"
@@ -291,6 +381,28 @@ hdiutil detach "$DEVICE" >/dev/null
 hdiutil convert "$UNCOMPRESSED_DMG" -format UDZO -ov -o "$DMG_PATH" >/dev/null
 rm -f "$UNCOMPRESSED_DMG"
 
+if [[ -n "$SIGNING_IDENTITY" ]]; then
+    echo "Signing DMG"
+    sign_code "$DMG_PATH"
+    codesign --verify --strict --verbose=2 "$DMG_PATH"
+
+    echo "Developer ID identity present; proceeding to notarization"
+    if notarize_and_staple "$APP_PATH" "$DMG_PATH"; then
+        NOTARIZATION_STATUS="ACCEPTED"
+        STAPLE_STATUS="STAPLED-VALIDATED"
+    else
+        NOTARIZATION_STATUS="FAILED"
+        STAPLE_STATUS="SKIPPED"
+        echo "Notarization or stapling failed; app and DMG are Developer ID signed but not notarized." >&2
+        exit 1
+    fi
+else
+    echo "No Developer ID Application identity found (security find-identity -v -p codesigning returned none, and none was passed with --signing-identity)."
+    echo "Stopping cleanly before notarization. App and DMG remain ADHOC-UNSIGNED and are not publishable."
+    NOTARIZATION_STATUS="SKIPPED-NO-IDENTITY"
+    STAPLE_STATUS="SKIPPED"
+fi
+
 APPCAST_PATH="$OUTPUT_DIR/appcast.xml"
 ARCHIVE_NAME="$(basename "$DMG_PATH")"
 ARCHIVE_URL="https://melopresto.com/updates/score/$ARCHIVE_NAME"
@@ -301,11 +413,23 @@ APPCAST_STATUS=""
 if [[ "$UNSIGNED_REQUESTED" -eq 0 && -n "${MELO_SPARKLE_PRIVATE_KEY:-}" && -x "$SPARKLE_SIGN_UPDATE" ]]; then
     echo "Signing appcast entry with the supplied private-key environment value"
     APPCAST_SIGNATURE="$(printf '%s' "$MELO_SPARKLE_PRIVATE_KEY" | "$SPARKLE_SIGN_UPDATE" --ed-key-file - -p "$DMG_PATH")"
-    APPCAST_STATUS="SIGNED-WITH-ENVIRONMENT-KEY"
+    if printf '%s' "$MELO_SPARKLE_PRIVATE_KEY" | "$SPARKLE_SIGN_UPDATE" --verify --ed-key-file - "$DMG_PATH" "$APPCAST_SIGNATURE" >/dev/null 2>&1; then
+        APPCAST_STATUS="SIGNED-WITH-ENVIRONMENT-KEY"
+        APPCAST_VERIFIED="yes"
+    else
+        echo "error: Sparkle signature from the environment key failed self-verification" >&2
+        exit 1
+    fi
 elif [[ "$UNSIGNED_REQUESTED" -eq 0 && -x "$SPARKLE_SIGN_UPDATE" ]]; then
     echo "Trying Sparkle keychain account '$SPARKLE_KEYCHAIN_ACCOUNT'"
     if APPCAST_SIGNATURE="$("$SPARKLE_SIGN_UPDATE" --account "$SPARKLE_KEYCHAIN_ACCOUNT" -p "$DMG_PATH")"; then
-        APPCAST_STATUS="SIGNED-WITH-KEYCHAIN-ACCOUNT"
+        if "$SPARKLE_SIGN_UPDATE" --verify --account "$SPARKLE_KEYCHAIN_ACCOUNT" "$DMG_PATH" "$APPCAST_SIGNATURE" >/dev/null 2>&1; then
+            APPCAST_STATUS="SIGNED-WITH-KEYCHAIN-ACCOUNT"
+            APPCAST_VERIFIED="yes"
+        else
+            echo "error: Sparkle signature from the keychain account failed self-verification" >&2
+            exit 1
+        fi
     else
         APPCAST_STATUS="UNSIGNED-RELEASE-CANDIDATE"
         APPCAST_SIGNATURE="UNSIGNED-RELEASE-CANDIDATE"
@@ -387,8 +511,11 @@ PY
 
 cat > "$OUTPUT_DIR/signing-status.txt" <<EOF
 app-signing=$SIGNING_STATUS
+notarization=$NOTARIZATION_STATUS
+stapling=$STAPLE_STATUS
 appcast-signing=$APPCAST_STATUS
-publishable=$([[ "$SIGNING_STATUS" == DEVELOPER-ID:* && "$APPCAST_STATUS" != UNSIGNED-* ]] && echo yes || echo no)
+appcast-verified=$APPCAST_VERIFIED
+publishable=$([[ "$SIGNING_STATUS" == DEVELOPER-ID:* && "$NOTARIZATION_STATUS" == ACCEPTED && "$STAPLE_STATUS" == STAPLED-VALIDATED && "$APPCAST_STATUS" != UNSIGNED-* && "$APPCAST_VERIFIED" == yes ]] && echo yes || echo no)
 EOF
 
 shasum -a 256 "$DMG_PATH" "$APPCAST_PATH" "$OUTPUT_DIR/version.txt" > "$OUTPUT_DIR/SHA256SUMS.txt"
@@ -396,4 +523,4 @@ echo "Artifacts:"
 cat "$OUTPUT_DIR/SHA256SUMS.txt"
 echo "DMG: $DMG_PATH"
 echo "Appcast: $APPCAST_PATH"
-echo "Signing status: $SIGNING_STATUS; appcast status: $APPCAST_STATUS"
+echo "Signing status: $SIGNING_STATUS; notarization: $NOTARIZATION_STATUS; stapling: $STAPLE_STATUS; appcast status: $APPCAST_STATUS; appcast verified: $APPCAST_VERIFIED"
