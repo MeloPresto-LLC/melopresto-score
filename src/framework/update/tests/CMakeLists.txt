@@ -34,3 +34,7 @@ set(MODULE_TEST_LINK
 set(MODULE_TEST_DATA_ROOT ${CMAKE_CURRENT_LIST_DIR})
 
 include(SetupGTest)
+
+if (MELO_DIRECT_DOWNLOAD_UPDATER)
+    target_compile_definitions(muse_update_test PRIVATE MELO_DIRECT_DOWNLOAD_UPDATER)
+endif()

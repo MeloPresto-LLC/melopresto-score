@@ -72,12 +72,16 @@ void UpdateModule::resolveImports()
     }
 }
 
-void UpdateModule::onInit(const IApplication::RunMode&)
+void UpdateModule::onInit(const IApplication::RunMode& mode)
 {
     m_configuration->init();
     m_appUpdateService->init();
     m_actionController->init();
 #ifdef MELO_DIRECT_DOWNLOAD_UPDATER
-    initDirectDownloadUpdater();
+    if (mode == IApplication::RunMode::GuiApp) {
+        initDirectDownloadUpdater();
+    }
+#else
+    (void)mode;
 #endif
 }
