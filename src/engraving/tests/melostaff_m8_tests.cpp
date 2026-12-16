@@ -1508,10 +1508,13 @@ TEST_F(Engraving_MeloStaffM8BandElisionTests, changeIndicatorAnchorsOnTheDoLineT
     bool sawA3La = false;
     bool sawLa = false;
     double pitchY = 0.0, nameY = 0.0;
-    // drawText records a baseline. StaffLabelColumn centers the measured
-    // bounds, which can have different ascents for A4 and La.
-    const auto rowCenter = [&](const DrawData::Data& d, const DrawText& text) {
-        const FontMetrics metrics(prv->drawData()->states.at(d.state).font);
+    // The buffer records the baseline in layout units, but Painter has
+    // already scaled the recorded font for the output device. Measure the
+    // centers with the original change-terrain font, as StaffLabelColumn does.
+    Font labelFont(u"Edwin", Font::Type::Text);
+    labelFont.setPointSizeF(9.0 * lines->spatium() / lines->defaultSpatium());
+    const FontMetrics metrics(labelFont);
+    const auto rowCenter = [&](const DrawText& text) {
         return text.rect.top() + metrics.boundingRect(text.text).center().y();
     };
     std::function<void(const DrawData::Item&)> walk = [&](const DrawData::Item& item) {
@@ -1519,7 +1522,7 @@ TEST_F(Engraving_MeloStaffM8BandElisionTests, changeIndicatorAnchorsOnTheDoLineT
             for (const DrawText& t : d.texts) {
                 if (t.text == u"A4") {
                     sawA4La = true;
-                    pitchY = rowCenter(d, t);
+                    pitchY = rowCenter(t);
                     EXPECT_GE(t.rect.top(), topY - lines->spatium()) << "label above the staff";
                     EXPECT_LE(t.rect.top(), bottomY + lines->spatium()) << "label below the staff";
                 }
@@ -1528,7 +1531,7 @@ TEST_F(Engraving_MeloStaffM8BandElisionTests, changeIndicatorAnchorsOnTheDoLineT
                 }
                 if (t.text == u"La") {
                     sawLa = true;
-                    nameY = rowCenter(d, t);
+                    nameY = rowCenter(t);
                 }
             }
         }
