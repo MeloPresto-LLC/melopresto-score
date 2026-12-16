@@ -1699,7 +1699,7 @@ TEST(MeloLatticeConformanceTests, TieAcrossAChangeOfTuningRoundTripsThroughWrite
 TEST(MeloLatticeConformanceTests, TieBetweenDifferentNotesOfDifferentPitchIsStillRefusedOnOpening)
 {
     QFile source(String(ScoreRW::rootPath() + u"/melostaff_data/tie-across-tuning-change.mscx").toQString());
-    ASSERT_TRUE(source.open(QIODevice::ReadOnly));
+    ASSERT_TRUE(source.open(QIODevice::ReadOnly | QIODevice::Text));
     QString text = QString::fromUtf8(source.readAll());
     // The second bar's Do becomes Re: the tie from the first bar's Do would
     // join two different notes that differ in pitch.

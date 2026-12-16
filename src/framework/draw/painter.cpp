@@ -535,6 +535,13 @@ const Painter::State& Painter::state() const
 void Painter::updateViewTransform()
 {
     State& st = editableState();
+    // A viewport can be specified before the logical window. Keep the world
+    // transform usable until both window dimensions can define a scale.
+    if (st.window.width() == 0.0 || st.window.height() == 0.0) {
+        st.viewTransform = Transform();
+        updateMatrix();
+        return;
+    }
     double scaleW = double(st.viewport.width()) / double(st.window.width());
     double scaleH = double(st.viewport.height()) / double(st.window.height());
     st.viewTransform = Transform(scaleW, 0, 0, scaleH, st.viewport.x() - st.window.x() * scaleW, st.viewport.y() - st.window.y() * scaleH);

@@ -118,6 +118,8 @@ TEST_F(Engraving_DrawDataTests, SimpleDraw)
         Painter p(prv, "test");
 
         p.setViewport(RectF(0, 0, 450, 450));
+        ASSERT_DOUBLE_EQ(prv->transform().m11(), 1.0);
+        ASSERT_DOUBLE_EQ(prv->transform().m22(), 1.0);
 
         p.setAntialiasing(true);
         p.beginObject("page_1");
@@ -151,13 +153,14 @@ TEST_F(Engraving_DrawDataTests, SimpleDraw)
         data = prv->drawData();
     }
 
-    DrawDataRW::writeData("1_data.json", data);
+    ASSERT_TRUE(DrawDataRW::writeData("1_data.json", data));
 
     // convert
     {
         DrawDataConverter c;
         Pixmap px = c.drawDataToPixmap(data);
-        io::File::writeFile("1_data.png", px.data());
+        ASSERT_FALSE(px.data().empty());
+        ASSERT_TRUE(io::File::writeFile("1_data.png", px.data()));
     }
 }
 

@@ -286,7 +286,7 @@ bool Score::cmdRepeatListSelection()
     InputState& is = inputState();
 
     std::vector<Note*> notes = m_selection.noteList();
-    std::sort(notes.begin(), notes.end(), [](const Note* a, const Note* b) { return a->track() < b->track(); });
+    std::stable_sort(notes.begin(), notes.end(), [](const Note* a, const Note* b) { return a->track() < b->track(); });
 
     std::vector<EngravingItem*> toSelect;
     std::unordered_set<const Chord*> foundChords;
@@ -301,7 +301,8 @@ bool Score::cmdRepeatListSelection()
         PointF leftOffset;
         PointF rightOffset;
     };
-    std::unordered_map</*leftParen*/ const Parenthesis*, ParenGroup> parenMap;
+    std::unordered_map<const Parenthesis*, size_t> groupIndex;
+    std::vector<ParenGroup> groups;
 
     for (Note* n : notes) {
         if (n->isGrace() || n->incomingPartialTie() || n->outgoingPartialTie()) {
@@ -379,24 +380,29 @@ bool Score::cmdRepeatListSelection()
             tie = tiedNote->tieBack();
         }
 
-        auto search = parenMap.find(leftParen);
-        if (search != parenMap.end()) {
-            NoteList& nl = search->second.notes;
+        auto [it, inserted] = groupIndex.emplace(leftParen, groups.size());
+        if (!inserted) {
+            NoteList& nl = groups[it->second].notes;
             nl.insert(nl.end(), notesForParen.begin(), notesForParen.end());
             continue;
         }
 
-        ParenGroup group;
+        ParenGroup& group = groups.emplace_back();
         group.notes = std::move(notesForParen);
         group.leftVisible = leftParen->visible();
         group.rightVisible = rightParen->visible();
         group.leftOffset = leftParen->offset();
         group.rightOffset = rightParen->offset();
-        parenMap.emplace(leftParen, std::move(group));
     }
 
-    for (auto& pair : parenMap) {
-        ParenGroup& group = pair.second;
+    // Keep the serialized groups in descending pitch order within each track.
+    // Iterating a map keyed by parenthesis addresses made this platform dependent.
+    std::stable_sort(groups.begin(), groups.end(), [](const ParenGroup& a, const ParenGroup& b) {
+        const Note* lhs = a.notes.front();
+        const Note* rhs = b.notes.front();
+        return lhs->track() == rhs->track() ? lhs->pitch() > rhs->pitch() : lhs->track() < rhs->track();
+    });
+    for (ParenGroup& group : groups) {
         cmdAddParenthesesToNotes(group.notes);
 
         // Restore the original parentheses' visibility and offset on each newly-created pair...

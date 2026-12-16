@@ -58,6 +58,9 @@ jobs:
           - os: windows
             runner: windows-latest
     steps:
+      - name: Keep reference files byte-identical to the repository on Windows
+        if: matrix.os == 'windows'
+        run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
       - name: Check out pinned MeloPresto Core
         uses: actions/checkout@v4
@@ -130,7 +133,9 @@ jobs:
           # Unix tools off the compiler PATH to avoid shadowing MSVC link.exe.
           $env:PATH += ";$env:ProgramFiles\Git\usr\bin"
           Get-Command diff.exe -ErrorAction Stop
-          ctest --test-dir build.debug --no-tests=error -V
+          # Run the long engraving and import suites concurrently. Bound each
+          # suite so a stalled test produces a failure and a log before job expiry.
+          ctest --test-dir build.debug --no-tests=error --parallel 2 --timeout 6000 -V
       - name: Write and hash build evidence
         shell: bash
         run: |

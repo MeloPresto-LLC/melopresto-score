@@ -21,6 +21,7 @@
  */
 #include "accessibleroot.h"
 
+#include "../dom/measure.h"
 #include "../dom/score.h"
 #include "../dom/staff.h"
 #include "../dom/part.h"
@@ -176,8 +177,11 @@ QString AccessibleRoot::rangeSelectionInfo()
     Segment* endSegment = selection.endSegment();
 
     if (endSegment) {
-        // Make end beat match status bar text
+        // The end segment is exclusive.
         endSegment = endSegment->prev1(SegmentType::ChordRest);
+    } else if (const Measure* lastMeasure = score->lastMeasureMM()) {
+        // A null end means the range includes the final measure.
+        endSegment = lastMeasure->last(SegmentType::ChordRest);
     }
 
     IF_ASSERT_FAILED(selection.isRange() && startSegment && endSegment) {

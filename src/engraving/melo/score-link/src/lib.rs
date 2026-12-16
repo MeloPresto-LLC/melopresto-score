@@ -196,7 +196,7 @@ impl Session {
         let now = Instant::now();
         if now.saturating_duration_since(self.last_activity) >= APP_IDLE {
             return Err(LinkError::Protocol(
-                "Jammer link closed after 30 minutes without note activity",
+                "Jammer link closed after 30 minutes without application activity",
             ));
         }
         if now.saturating_duration_since(self.last_peer) >= PEER_TIMEOUT {
@@ -697,8 +697,9 @@ mod tests {
         assert!(make_host("127.0.0.1:5504".parse().unwrap()).is_err());
     }
 
-    #[test]
-    fn jammer_private_frame_reaches_score_after_tls_pairing() {
+    type Jammer = rustls::StreamOwned<ClientConnection, TcpStream>;
+
+    fn paired_link() -> (Host, Jammer) {
         let (mut host, invitation) = make_host("127.0.0.1:0".parse().unwrap()).unwrap();
         let address = host.listener.as_ref().unwrap().local_addr().unwrap();
         let certificate: Vec<u8> = invitation["certificate_der"]
@@ -725,6 +726,9 @@ mod tests {
             let server_name = ServerName::try_from(TLS_NAME).unwrap();
             let mut tls = ClientConnection::new(Arc::new(config), server_name).unwrap();
             let mut socket = TcpStream::connect(address).unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
             while tls.is_handshaking() {
                 tls.complete_io(&mut socket).unwrap();
             }
@@ -734,10 +738,25 @@ mod tests {
             let mut ack = [0u8; 1];
             stream.read_exact(&mut ack).unwrap();
             assert_eq!(ack, [1]);
-            stream.write_all(&[0, 4, b'p', b'i', b'n', b'g']).unwrap();
-            stream.flush().unwrap();
+            rustls::StreamOwned::new(tls, socket)
         });
 
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while host.session.is_none() {
+            assert!(Instant::now() < deadline, "Score did not pair");
+            let reply = host.poll();
+            assert_eq!(reply["state"], "waiting", "{reply}");
+            thread::yield_now();
+        }
+        (host, client.join().unwrap())
+    }
+
+    fn receive_from_jammer(host: &mut Host, jammer: &mut Jammer, bytes: &[u8]) {
+        jammer
+            .write_all(&(bytes.len() as u16).to_be_bytes())
+            .unwrap();
+        jammer.write_all(bytes).unwrap();
+        jammer.flush().unwrap();
         let deadline = Instant::now() + Duration::from_secs(3);
         let frame = loop {
             assert!(
@@ -750,8 +769,118 @@ mod tests {
                 _ => thread::yield_now(),
             }
         };
-        assert_eq!(frame, json!(b"ping"));
-        client.join().unwrap();
+        assert_eq!(frame, json!(bytes));
+    }
+
+    #[test]
+    fn jammer_private_frame_reaches_score_after_tls_pairing() {
+        let (mut host, mut jammer) = paired_link();
+        receive_from_jammer(&mut host, &mut jammer, b"ping");
+    }
+
+    mod pairing_timer {
+        use super::*;
+
+        // Age the application timestamp only. The live TLS peer must stay
+        // within its separate eight-second timeout throughout these tests.
+        const NEAR_EXPIRY: Duration = Duration::from_secs(29 * 60 + 55);
+
+        fn assert_idle_expiry(host: &mut Host) {
+            host.session.as_mut().unwrap().last_activity -= Duration::from_secs(5);
+            let reply = host.poll();
+            assert_eq!(reply["state"], "error", "{reply}");
+            assert_eq!(
+                reply["message"],
+                "Jammer link closed after 30 minutes without application activity"
+            );
+            assert!(host.session.is_none());
+        }
+
+        fn assert_renewed(host: &mut Host, before_frame: Instant) {
+            let session = host.session.as_mut().unwrap();
+            assert!(session.last_activity >= before_frame);
+            session.last_activity -= NEAR_EXPIRY;
+            assert_eq!(host.poll()["state"], "waiting");
+            assert_idle_expiry(host);
+        }
+
+        #[test]
+        fn heartbeats_in_both_directions_do_not_extend_thirty_minutes() {
+            assert_eq!(APP_IDLE, Duration::from_secs(30 * 60));
+            let (mut host, mut jammer) = paired_link();
+            let session = host.session.as_mut().unwrap();
+            session.last_activity -= NEAR_EXPIRY;
+            let idle_since = session.last_activity;
+            session.last_output -= HEARTBEAT;
+            session.last_peer -= HEARTBEAT;
+            let previous_peer = session.last_peer;
+
+            jammer.write_all(&[0, 0]).unwrap();
+            jammer.flush().unwrap();
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while host.session.as_ref().unwrap().last_peer == previous_peer {
+                assert!(Instant::now() < deadline, "Score missed the heartbeat");
+                assert_eq!(host.poll()["state"], "waiting");
+                thread::yield_now();
+            }
+            let mut heartbeat = [0xff; 2];
+            jammer.read_exact(&mut heartbeat).unwrap();
+            assert_eq!(heartbeat, [0, 0]);
+            let session = host.session.as_ref().unwrap();
+            assert!(session.receive.is_empty());
+            assert_eq!(session.last_activity, idle_since);
+            assert_idle_expiry(&mut host);
+        }
+
+        #[test]
+        fn incoming_controller_renews_idle_clock() {
+            let (mut host, mut jammer) = paired_link();
+            host.session.as_mut().unwrap().last_activity -= NEAR_EXPIRY;
+            // MIDI 2.0 per-note assignable controller, accepted without a note event.
+            let controller = [0x40, 0x10, 60, 1, 0x80, 0, 0, 0];
+            let before = Instant::now();
+            receive_from_jammer(&mut host, &mut jammer, &controller);
+            assert_renewed(&mut host, before);
+        }
+
+        #[test]
+        fn outgoing_staff_ready_renews_idle_clock() {
+            let (mut host, mut jammer) = paired_link();
+            host.session.as_mut().unwrap().last_activity -= NEAR_EXPIRY;
+            // Score's "melo-score-ready-v1" SysEx8 reply, group 0, stream 1.
+            let ready = b"\x50\x1e\x01melo-score-re\x50\x37\x01ady-v1\0\0\0\0\0\0\0";
+            let before = Instant::now();
+            host.send(ready).unwrap();
+            let mut received = [0; 34];
+            jammer.read_exact(&mut received).unwrap();
+            assert_eq!(&received[..2], &[0, 32]);
+            assert_eq!(&received[2..], ready);
+            assert_renewed(&mut host, before);
+        }
+
+        #[test]
+        fn note_release_just_before_expiry_renews_idle_clock() {
+            let (mut host, mut jammer) = paired_link();
+            host.session.as_mut().unwrap().last_activity -= NEAR_EXPIRY;
+            // MIDI 2.0 Note Off with native voice slot 1.
+            let note_off = [0x40, 0x80, 60, 1, 0, 0, 0, 1];
+            let before = Instant::now();
+            receive_from_jammer(&mut host, &mut jammer, &note_off);
+            assert_renewed(&mut host, before);
+        }
+
+        #[test]
+        fn authentication_without_staff_confirmation_survives_ten_minutes() {
+            let (mut host, _jammer) = paired_link();
+            assert_eq!(PAIRING_WINDOW, Duration::from_secs(5 * 60));
+            assert!(host.listener.is_none());
+            let elapsed = Duration::from_secs(11 * 60);
+            host.expires -= elapsed;
+            host.session.as_mut().unwrap().last_activity -= elapsed;
+            assert!(host.expires < Instant::now());
+            assert_eq!(host.poll()["state"], "waiting");
+            assert!(host.session.is_some());
+        }
     }
 
     /// Exercises the real mDNS multicast socket, unlike the other discovery
