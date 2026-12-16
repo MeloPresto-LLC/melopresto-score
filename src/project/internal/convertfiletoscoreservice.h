@@ -85,6 +85,10 @@ protected:
     //! NOTE: protected so tests can trigger a poll directly instead of waiting on the real timer
     void poll();
 
+    // Allows tests to exercise the injected conversion service independently
+    // of whether the application starts cloud services.
+    void prefetchConfig();
+
 private:
     static constexpr int MIN_RETRY_INTERVAL_MS = 60000;
     static constexpr int MAX_POLL_RETRY_DURATION_MS = 10 * 60000; // gives up after ~10 minutes

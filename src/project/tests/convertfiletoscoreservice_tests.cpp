@@ -21,6 +21,8 @@
  */
 #include <gmock/gmock.h>
 
+#include "muse_framework_config.h"
+
 #include <algorithm>
 #include <functional>
 #include <optional>
@@ -113,6 +115,16 @@ public:
     using ConvertFileToScoreService::ConvertFileToScoreService;
     using ConvertFileToScoreService::poll;
 
+    void initWithMockConfig()
+    {
+        init();
+#ifndef MUSE_MODULE_CLOUD
+        // In the unit-test profile init() must stop after setting defaults.
+        // Run the same fetch against the fixture's injected mock only.
+        prefetchConfig();
+#endif
+    }
+
     int64_t fakeNowMs = 0;
 
 protected:
@@ -154,7 +166,7 @@ protected:
             return resolvedPromise<RetVal<ConvertConfig> >(RetVal<ConvertConfig>::make_ok(config));
         }));
 
-        m_service->init();
+        m_service->initWithMockConfig();
         pumpEvents();
     }
 
@@ -221,6 +233,17 @@ protected:
 // init()
 // ==================================================
 
+#ifndef MUSE_MODULE_CLOUD
+TEST_F(Project_ConvertFileToScoreServiceTest, Init_CloudDisabled_DoesNotAccessTransport)
+{
+    EXPECT_CALL(*m_museScoreComService, convert()).Times(0);
+    EXPECT_CALL(*m_convertService, fetchConfig()).Times(0);
+    m_service->init();
+    pumpEvents();
+    expectFallbackConfig(m_service->config());
+}
+#endif
+
 TEST_F(Project_ConvertFileToScoreServiceTest, Init_SetsFallbackConfig_BeforeFetchResolves)
 {
     // [GIVEN] fetchConfig() that hasn't resolved yet
@@ -230,7 +253,7 @@ TEST_F(Project_ConvertFileToScoreServiceTest, Init_SetsFallbackConfig_BeforeFetc
     }));
 
     // [WHEN] Initializing the service
-    m_service->init();
+    m_service->initWithMockConfig();
 
     // [THEN] The config is already usable, with the hardcoded fallback values
     expectFallbackConfig(m_service->config());
@@ -257,7 +280,7 @@ TEST_F(Project_ConvertFileToScoreServiceTest, Init_FetchConfigSucceeds_Overwrite
     }));
 
     // [WHEN] Initializing the service
-    m_service->init();
+    m_service->initWithMockConfig();
     pumpEvents();
 
     // [THEN] The fetched config fully replaces the fallback
@@ -285,7 +308,7 @@ TEST_F(Project_ConvertFileToScoreServiceTest, Init_FetchConfigFails_KeepsFallbac
     }));
 
     // [WHEN] Initializing the service
-    m_service->init();
+    m_service->initWithMockConfig();
     pumpEvents();
 
     // [THEN] The fallback config is kept

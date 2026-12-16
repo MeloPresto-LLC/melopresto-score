@@ -145,14 +145,7 @@ void ConvertFileToScoreService::init()
     return;
 #endif
 
-    //! NOTE: prefetch and cache convert config
-    museScoreComService()->convert()->fetchConfig().onResolve(this, [this](const RetVal<ConvertConfig>& config) {
-        if (!config.ret) {
-            LOGE() << "Could not prefetch convert config: " << config.ret.toString();
-        } else {
-            m_config = config.val;
-        }
-    });
+    prefetchConfig();
 
     multiwindowsProvider()->resourceChanged().onReceive(this, [this](const std::string& resourceName) {
         if (resourceName == WATCHED_CONVERTS_RESOURCE_NAME && !m_isSaving) {
@@ -163,6 +156,17 @@ void ConvertFileToScoreService::init()
             }
 
             m_watchedScoresChanged.notify();
+        }
+    });
+}
+
+void ConvertFileToScoreService::prefetchConfig()
+{
+    museScoreComService()->convert()->fetchConfig().onResolve(this, [this](const RetVal<ConvertConfig>& config) {
+        if (!config.ret) {
+            LOGE() << "Could not prefetch convert config: " << config.ret.toString();
+        } else {
+            m_config = config.val;
         }
     });
 }
