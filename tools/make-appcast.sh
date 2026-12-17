@@ -36,13 +36,22 @@ archive_name=$(basename "$archive")
 appcast="$archive_dir/appcast.xml"
 archive_url="https://melopresto.com/updates/score/$archive_name"
 archive_length=$(wc -c < "$archive" | tr -d ' ')
-signature=$("$sign_update" --account melopresto-score -p "$archive")
+sparkle_sign() {
+    if [[ -n "${MELO_SPARKLE_PRIVATE_KEY:-}" ]]; then
+        printf '%s' "$MELO_SPARKLE_PRIVATE_KEY" | "$sign_update" --ed-key-file - "$@"
+    else
+        "$sign_update" --account melopresto-score "$@"
+    fi
+}
 
 case "$archive_name" in
     *.dmg) archive_type="application/octet-stream"; platform="macos" ;;
     *.zip) archive_type="application/zip"; platform="windows" ;;
     *) echo "archive must be a .zip or .dmg: $archive_name" >&2; exit 2 ;;
 esac
+
+signature=$(sparkle_sign -p "$archive")
+sparkle_sign --verify "$archive" "$signature" >/dev/null
 
 python3 - "$appcast" "$version" "$release_notes_url" "$archive_url" "$archive_length" "$signature" "$archive_type" "$platform" <<'PY'
 import datetime

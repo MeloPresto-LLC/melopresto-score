@@ -10,32 +10,31 @@ if [[ ! -x "$sign_update" ]]; then
     exit 2
 fi
 
-test_dir=$(mktemp -d /private/tmp/bobmu-row18-signature.XXXXXX)
+test_dir=$(mktemp -d "${TMPDIR:-/tmp}/score-signature.XXXXXX")
 trap 'rm -rf "$test_dir"' EXIT
 archive="$test_dir/Score-1.0.1.zip"
-key="$test_dir/throwaway-ed25519-key"
 appcast="$test_dir/appcast.xml"
 
 printf 'throwaway updater fixture\n' > "$archive"
-openssl rand -base64 32 > "$key"
-signature=$("$sign_update" --ed-key-file "$key" -p "$archive")
-"$sign_update" --ed-key-file "$key" --verify "$archive" "$signature"
-
-cat > "$appcast" <<EOF
-<?xml version="1.0" encoding="UTF-8"?>
-<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
-  <channel>
-    <title>MeloPresto™ Score updates</title>
-    <item>
-      <sparkle:version>1.0.1</sparkle:version>
-      <enclosure url="https://melopresto.com/updates/score/Score-1.0.1.zip"
-                 sparkle:version="1.0.1" sparkle:edSignature="$signature"
-                 length="$(wc -c < "$archive" | tr -d ' ')" type="application/zip"/>
-    </item>
-  </channel>
-</rss>
-EOF
-
-grep -F 'https://melopresto.com/updates/score/' "$appcast" >/dev/null
-grep -F "sparkle:edSignature=\"$signature\"" "$appcast" >/dev/null
+key=$(openssl rand -base64 32)
+MELO_SPARKLE_PRIVATE_KEY="$key" MELO_SPARKLE_SIGN_UPDATE="$sign_update" \
+    "$(dirname "$0")/make-appcast.sh" "$archive" 1.0.1 https://melopresto.com/updates/score/1.0.1.html
+signature=$(python3 - "$appcast" <<'PY'
+import sys
+import xml.etree.ElementTree as ET
+entry = ET.parse(sys.argv[1]).find("./channel/item/enclosure")
+if entry.attrib["url"] != "https://melopresto.com/updates/score/Score-1.0.1.zip":
+    raise SystemExit("Incorrect enclosure URL")
+print(entry.attrib["{http://www.andymatuschak.org/xml-namespaces/sparkle}edSignature"])
+PY
+)
+verify() {
+    printf '%s' "$key" | "$sign_update" --ed-key-file - --verify "$archive" "$signature"
+}
+verify
+printf 'tampered\n' >> "$archive"
+if verify >/dev/null 2>&1; then
+    echo "Sparkle accepted a modified archive" >&2
+    exit 1
+fi
 echo "throwaway appcast signature round trip passed"
