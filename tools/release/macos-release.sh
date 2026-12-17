@@ -192,8 +192,12 @@ if [[ ! -d "$STAGE_DIR/mscore.app" ]]; then
 fi
 
 echo "Deploying Qt into the app bundle"
+qt_libs="$(sed -n 's/^QT_INSTALL_LIBS:PATH=//p' "$BUILD_DIR/CMakeCache.txt")"
+[[ -d "$qt_libs" ]] || { echo "Cannot locate Qt libraries" >&2; exit 1; }
 macdeployqt "$STAGE_DIR/mscore.app" \
     -always-overwrite \
+    -no-codesign \
+    -libpath="$qt_libs" \
     -verbose=1 \
     -qmldir="$ROOT/src/app" \
     -executable="$STAGE_DIR/mscore.app/Contents/PlugIns/MuseScoreQuickLookPreviewExtension.appex/Contents/MacOS/MuseScoreQuickLookPreviewExtension"
@@ -224,6 +228,19 @@ normalize_sparkle_framework() {
 }
 
 normalize_sparkle_framework "$APP_PATH/Contents/Frameworks/Sparkle.framework"
+
+python3 - "$APP_PATH" <<'PY'
+from pathlib import Path
+import sys
+
+app = Path(sys.argv[1]).resolve()
+for entry in app.rglob("*"):
+    if entry.is_symlink() and (not entry.exists() or app not in entry.resolve().parents):
+        raise SystemExit(f"Broken or external bundle symlink: {entry}")
+PY
+
+# An incremental build may have created the extension with a private umask.
+find "$PREVIEW_PATH" -type d -exec chmod a+rx {} +
 
 sign_code() {
     local path="$1"
@@ -344,19 +361,9 @@ if [[ -d "$PREVIEW_PATH" ]]; then
     sign_code "$PREVIEW_PATH" "$ROOT/src/macos_integration/entitlements.plist"
 fi
 sign_code "$APP_PATH" "$ROOT/buildscripts/packaging/macOS/entitlements.plist"
-# On this macOS toolchain, `codesign --verify` on the Quick Look `.appex`
-# container itself reports a spurious "No such file or directory" even though
-# the containing app's deep verification walks and validates it. Verify the
-# app seal and each executable payload directly; this avoids treating that
-# container-only diagnostic as a false release failure.
 codesign --verify --strict --deep --verbose=2 "$APP_PATH"
 codesign --verify --strict --verbose=2 "$APP_EXECUTABLE"
-if [[ -f "$PREVIEW_PATH/Contents/MacOS/MuseScoreQuickLookPreviewExtension" ]]; then
-    # `codesign --verify` on this XPC/Quick Look payload returns the same
-    # macOS diagnostic as the `.appex` container; display the signature
-    # metadata without making that OS diagnostic a false pipeline failure.
-    codesign -dv --verbose=2 "$PREVIEW_PATH/Contents/MacOS/MuseScoreQuickLookPreviewExtension" 2>&1 | sed -n '1,12p'
-fi
+codesign --verify --strict --deep --verbose=2 "$PREVIEW_PATH"
 
 python3 "$ROOT/tools/melo/check_score_identity.py" --app "$APP_PATH" --require-preview
 

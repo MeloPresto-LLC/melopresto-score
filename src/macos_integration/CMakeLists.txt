@@ -111,7 +111,10 @@ set(the_appex_path "${CMAKE_INSTALL_PREFIX}/mscore.app/Contents/PlugIns/MuseScor
 # Due to sandboxing, this does not work if the plugin is outside the .appex
 # bundle, not even if it is inside the main .app bundle. So we shamelessly
 # copy it into the .appex bundle.
-install(FILES ${QT_INSTALL_PLUGINS}/platforms/libqcocoa.dylib
+# Homebrew exposes this plugin through a relative symlink into its Cellar.
+# Install the executable itself so the extension is self-contained.
+file(REAL_PATH "${QT_INSTALL_PLUGINS}/platforms/libqcocoa.dylib" quicklook_cocoa_plugin)
+install(FILES "${quicklook_cocoa_plugin}"
     DESTINATION ${the_appex_path}/Contents/MacOS/platforms
 )
 
