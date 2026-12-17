@@ -49,6 +49,13 @@ def write_fake_cargo(directory: Path) -> None:
         "#!/bin/sh\n"
         "set -eu\n"
         "if [ \"${1:-}\" = --version ]; then echo fixture-cargo; exit 0; fi\n"
+        'if [ "${4:-}" = --manifest-path ]; then\n'
+        '  test -f "$5" && test "$6" = --target-dir || exit 1\n'
+        '  case "$5" in */melo/score-link/Cargo.toml) ;; *) exit 1 ;; esac\n'
+        '  mkdir -p "$7/release"\n'
+        '  : > "$7/release/libmelo_score_link.a"\n'
+        '  exit 0\n'
+        'fi\n'
         "test -f .melo-configure-fixture || { echo 'refusing non-fixture workspace' >&2; exit 1; }\n"
         "mkdir -p target/release\n"
         "cat crates/melo-musescore-bridge/src/lib.rs > target/release/libmelo_musescore_bridge.a\n",
@@ -58,6 +65,9 @@ def write_fake_cargo(directory: Path) -> None:
 
 
 def write_fixture_project(directory: Path, bridge_cmake: Path) -> None:
+    link = directory / "melo/score-link"
+    link.mkdir(parents=True)
+    (link / "Cargo.toml").touch()
     cmake_path = bridge_cmake.resolve().as_posix()
     (directory / "CMakeLists.txt").write_text(
         "cmake_minimum_required(VERSION 3.18)\n"
@@ -91,23 +101,17 @@ def configure(project: Path, build: Path, cargo_bin: Path, melo_root: Optional[P
     return subprocess.run(command, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=environment)
 
 
-def workflow_environment(workspace: Path, cargo_bin: Path) -> dict[str, str]:
-    """Execute the actual workflow export step, then consume GITHUB_ENV as Actions does."""
-    workflow = (REPOSITORY_ROOT / ".github/workflows/check_unit_tests.yml").read_text(encoding="utf-8")
-    match = re.search(r"    - name: Point the build at the Kernel\n      run: \|\n((?:        .*\n|\n)+)", workflow)
-    if match is None:
-        fail("Kernel environment step was not found in the unit-test workflow")
-    script = "\n".join(line[8:] for line in match.group(1).splitlines())
-    script = script.replace("${{ github.workspace }}", str(workspace))
-    environment_file = workspace / "github-env"
-    environment = os.environ.copy()
-    environment.pop("MELO_ROOT", None)
-    environment["GITHUB_ENV"] = str(environment_file)
-    environment["PATH"] = str(cargo_bin) + os.pathsep + environment.get("PATH", "")
-    result = subprocess.run(["bash", "-eu", "-c", script], env=environment, text=True,
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    require_success(result, "workflow Kernel environment export")
-    return dict(line.split("=", 1) for line in environment_file.read_text().splitlines() if line)
+def workflow_environment(workspace: Path) -> dict[str, str]:
+    """Resolve the job-level checkout path from both workflows without a YAML dependency."""
+    for filename, job in (("ci-gates.yml", "build-unit"), ("check_unit_tests.yml", "run_tests")):
+        workflow = (REPOSITORY_ROOT / ".github/workflows" / filename).read_text(encoding="utf-8")
+        block = re.search(rf"^  {job}:\n((?:    .*\n|\n)+)", workflow, re.MULTILINE)
+        match = block and re.search(r"^    env:\n(?:      .*\n)*?      MELO_ROOT: (.+)$", block[1], re.MULTILINE)
+        if not match or match[1] != "${{ github.workspace }}/melo-kernel":
+            fail(f"Missing job-level Kernel path in {filename}")
+        if "repository: MeloPresto-LLC/melopresto\n" not in block[1] or "path: melo-kernel\n" not in block[1]:
+            fail(f"Missing public Kernel checkout in {filename}")
+    return {"MELO_ROOT": str(workspace / "melo-kernel")}
 
 
 def selected_root(build: Path) -> Path:
@@ -147,7 +151,7 @@ def run_checks(bridge_cmake: Path, expect_env_reset: bool) -> None:
 
         workflow_checkout = temporary_path / "melo-kernel"
         write_checkout(workflow_checkout)
-        workflow_env = workflow_environment(temporary_path, cargo_bin)
+        workflow_env = workflow_environment(temporary_path)
         workflow_build = temporary_path / "workflow-build"
         require_success(configure(project, workflow_build, cargo_bin, None, workflow_env=workflow_env),
                         "workflow-to-CMake selection")

@@ -1,5 +1,6 @@
 # Normalise text files by default
 *               text=auto
+.github/melo-kernel.sha text eol=lf
 
 # Shell scripts with shebang lines must have LF line endings
 *.sh            text            eol=lf

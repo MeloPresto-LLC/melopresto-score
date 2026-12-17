@@ -53,6 +53,7 @@ public:
     muse::async::Channel<std::vector<const Note*> > notesReceived() const override;
 
     void onRealtimeAdvance() override;
+    bool nativeStaffState(muse::String& state, muse::String& error) const override;
     bool prepareNativeMidiInput(const muse::String& snapshotJson, uint64_t generation, muse::String& error) override;
     bool onNativeMidiEvent(const NativeMidiNoteEvent& event, muse::String& error) override;
     bool nativeMidiInputContextValid(muse::String& error) const override;

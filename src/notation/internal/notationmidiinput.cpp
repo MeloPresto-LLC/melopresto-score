@@ -131,11 +131,8 @@ bool NotationMidiInput::nativeMidiInputContextValid(muse::String& error) const
     return nativeContextValid(error);
 }
 
-bool NotationMidiInput::prepareNativeMidiInput(const muse::String& snapshotJson, uint64_t generation, muse::String& error)
+bool NotationMidiInput::nativeStaffState(muse::String& state, muse::String& error) const
 {
-    resetNativeMidiInput(generation);
-    m_eventsQueue.clear();
-    m_processTimer.stop();
     auto* sc = score();
     if (!sc || !configuration()->isMidiInputEnabled() || !isNoteInputMode() || !isRealtime() || !sc->inputState().isValid()) {
         error = u"Select real-time note entry on a MeloPresto staff before connecting Jammer.";
@@ -147,11 +144,25 @@ bool NotationMidiInput::prepareNativeMidiInput(const muse::String& snapshotJson,
         error = u"The selected staff needs a fixed MeloPresto state for native entry.";
         return false;
     }
+    state = staff->meloStateAt(input.tick());
+    return true;
+}
+
+bool NotationMidiInput::prepareNativeMidiInput(const muse::String& snapshotJson, uint64_t generation, muse::String& error)
+{
+    resetNativeMidiInput(generation);
+    m_eventsQueue.clear();
+    m_processTimer.stop();
+    muse::String state;
+    if (!nativeStaffState(state, error)) {
+        return false;
+    }
+    auto* sc = score();
+    const auto& input = sc->inputState();
     if (!sc->activeMidiPitches().empty()) {
         error = u"Release the current MIDI notes before starting native entry.";
         return false;
     }
-    const muse::String state = staff->meloStateAt(input.tick());
     const muse::String request = muse::String(u"{\"abi\":2,\"op\":\"native_score_match_staff\",\"snapshot\":%1,\"state\":%2}")
                                  .arg(snapshotJson).arg(state);
     const auto replyBytes = mu::engraving::melo::nativeScoreRequest(request).toUtf8();

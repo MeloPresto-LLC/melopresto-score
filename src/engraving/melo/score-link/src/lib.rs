@@ -517,7 +517,12 @@ fn input_text(value: *const c_char) -> Result<String, String> {
 }
 
 #[no_mangle]
-pub extern "C" fn melo_score_link_arm(address: *const c_char) -> *mut c_char {
+pub extern "C" fn melo_score_link_arm(
+    address: *const c_char,
+    generator_cents: f64,
+    period_cents: f64,
+    reference_frequency_hz: f64,
+) -> *mut c_char {
     let result: Result<Value, String> = (|| {
         let text = input_text(address)?;
         let parsed: SocketAddr = text
@@ -526,7 +531,19 @@ pub extern "C" fn melo_score_link_arm(address: *const c_char) -> *mut c_char {
         if !matches!(parsed.ip(), IpAddr::V4(_) | IpAddr::V6(_)) {
             return Err("invalid Score link address".into());
         }
-        let (host, invitation) = make_host(parsed)?;
+        if [generator_cents, period_cents, reference_frequency_hz]
+            .iter()
+            .any(|n| !n.is_finite() || *n <= 0.0)
+        {
+            return Err("Score could not read the selected staff’s tuning.".into());
+        }
+        let (host, mut invitation) = make_host(parsed)?;
+        // Only the private invitation carries tuning. Discovery stays unchanged.
+        invitation["staff_tuning"] = json!({
+            "generator_cents": generator_cents,
+            "period_cents": period_cents,
+            "reference_frequency_hz": reference_frequency_hz,
+        });
         let handle = next_handle();
         hosts()
             .lock()
@@ -612,6 +629,19 @@ mod tests {
     use rustls::{ClientConfig, ClientConnection, RootCertStore};
     use std::net::TcpStream;
     use std::thread;
+
+    #[test]
+    fn private_invitation_includes_the_selected_staff_tuning() {
+        let address = CString::new("127.0.0.1:0").unwrap();
+        let raw = melo_score_link_arm(address.as_ptr(), 694.736842, 1200.0, 301.25);
+        let response: Value = serde_json::from_str(&input_text(raw).unwrap()).unwrap();
+        unsafe { melo_score_link_free(raw) };
+        melo_score_link_close(response["handle"].as_u64().unwrap());
+        assert_eq!(
+            response["invitation"]["staff_tuning"],
+            json!({"generator_cents":694.736842,"period_cents":1200.0,"reference_frequency_hz":301.25})
+        );
+    }
 
     #[test]
     fn private_protocol_has_an_independent_version() {

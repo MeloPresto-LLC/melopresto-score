@@ -13,7 +13,6 @@ permissions:
   contents: read
 
 env:
-  MELO_ROOT: ${{ github.workspace }}/melo-kernel
   CMAKE_BUILD_PARALLEL_LEVEL: "3"
   CARGO_BUILD_JOBS: "3"
 
@@ -42,6 +41,8 @@ jobs:
           path: build/ci-gates
 
   build-unit:
+    env:
+      MELO_ROOT: ${{ github.workspace }}/melo-kernel
     name: Build and unit tests (${{ matrix.os }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 180
@@ -62,14 +63,50 @@ jobs:
         if: matrix.os == 'windows'
         run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
-      - name: Check out pinned MeloPresto Core
+      - name: Read the public Kernel revision
+        id: core
+        shell: bash
+        run: |
+          pin=.github/melo-kernel.sha
+          if ! IFS= read -r ref < "$pin" || [[ ! "$ref" =~ ^[0-9a-f]{40}$ || $(wc -c < "$pin") -ne 41 ]]; then
+            echo "::error::Expected one lowercase 40-hex Kernel commit followed by LF"
+            exit 1
+          fi
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+      - name: Check out the pinned public Kernel
         uses: actions/checkout@v4
         with:
-          repository: MeloPresto-LLC/melopresto-alpha
-          ref: cdd1611c05fa2feffbf45584bdad97c6ae7397ca
+          repository: MeloPresto-LLC/melopresto
+          ref: ${{ steps.core.outputs.ref }}
           path: melo-kernel
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
+        if: runner.os != 'macOS'
+      - name: Install stable Rust with retries on macOS
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          # Hosted macOS occasionally fails DNS lookup for static.rust-lang.org.
+          # Retry only provisioning. A failed build or test is always fatal.
+          for attempt in 1 2 3; do
+            if rustup toolchain install stable --profile minimal --no-self-update; then
+              rustup default stable
+              break
+            fi
+            if [[ "$attempt" == 3 ]]; then exit 1; fi
+            sleep "$((attempt * 15))"
+          done
+      - name: Verify Kernel revision, bridge inputs and version
+        shell: bash
+        run: |
+          test "$(git -C melo-kernel rev-parse HEAD)" = "${{ steps.core.outputs.ref }}"
+          test -f melo-kernel/Libraries/melo/crates/melo-musescore-bridge/Cargo.toml
+          test -d melo-kernel/sdk/realtime-export/profiles
+          tools/check-music-system-version --other-repo melo-kernel
+          (cd melo-kernel/Libraries/melo && cargo metadata --locked --format-version 1 > /dev/null)
+      - name: Verify bridge configuration
+        if: matrix.os == 'linux'
+        run: python3 tools/test_melo_bridge_configure.py
       - uses: jurplel/install-qt-action@v4
         with:
           version: 6.10.2
@@ -140,6 +177,8 @@ jobs:
         shell: bash
         run: |
           mkdir -p build/ci-gates
+          git rev-parse HEAD > build/ci-gates/score.sha
+          git -C melo-kernel rev-parse HEAD > build/ci-gates/melo-kernel.sha
           printf 'Score candidate checks passed on %s\n' '${{ matrix.os }}' > build/ci-gates/${{ matrix.os }}-build.txt
           python3 tools/hash-artifacts.py build/ci-gates --output build/ci-gates/SHA256SUMS
       - uses: actions/upload-artifact@v4
