@@ -22,6 +22,7 @@
 
 #include "scorecomp.h"
 
+#include <QFile>
 #include <QProcess>
 #include <QTextStream>
 
@@ -53,6 +54,21 @@ bool ScoreComp::saveCompareMimeData(muse::ByteArray mimeData, const muse::String
 
 bool ScoreComp::compareFiles(const String& fullPath1, const String& fullPath2)
 {
+    // Avoid spawning thousands of diff processes during a full test run.
+    // Keep the original CRLF handling and diagnostics for any differing bytes.
+    QFile expected(fullPath1);
+    QFile actual(fullPath2);
+    if (expected.open(QIODevice::ReadOnly) && actual.open(QIODevice::ReadOnly)
+        && expected.size() == actual.size()) {
+        const QByteArray reference = expected.readAll();
+        const QByteArray generated = actual.readAll();
+        if (reference.size() == expected.size() && generated.size() == actual.size()
+            && expected.error() == QFileDevice::NoError && actual.error() == QFileDevice::NoError
+            && reference == generated) {
+            return true;
+        }
+    }
+
     QString cmd = "diff";
     QStringList args;
     args.append("-u");

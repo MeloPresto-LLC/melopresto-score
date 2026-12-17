@@ -52,6 +52,7 @@ public:
     virtual muse::async::Channel<std::vector<const Note*> > notesReceived() const = 0;
 
     virtual void onRealtimeAdvance() = 0;
+    virtual bool nativeStaffState(muse::String& state, muse::String& error) const = 0;
     virtual bool prepareNativeMidiInput(const muse::String& snapshotJson, uint64_t generation, muse::String& error) = 0;
     virtual bool onNativeMidiEvent(const NativeMidiNoteEvent& event, muse::String& error) = 0;
     virtual bool nativeMidiInputContextValid(muse::String& error) const = 0;

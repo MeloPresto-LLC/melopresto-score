@@ -42,6 +42,9 @@
 #include "dom/spacer.h"
 #include "dom/spannermap.h"
 #include "dom/staff.h"
+#include "dom/stafflines.h"
+#include "melo/melobridge.h"
+#include "melo/melochange.h"
 #include "dom/staffvisibilityindicator.h"
 #include "dom/system.h"
 #include "dom/tremolosinglechord.h"
@@ -96,20 +99,155 @@ void PageLayout::getNextPage(LayoutContext& ctx)
     }
     state.page()->mutldata()->setBbox(0.0, 0.0, ctx.conf().loWidth(), ctx.conf().loHeight());
     state.page()->setPageNumber(state.pageIdx());
+    positionPage(ctx, state.page());
+    state.setPageIdx(state.pageIdx() + 1);
+}
+
+void PageLayout::positionPage(LayoutContext& ctx, Page* page)
+{
     double x = 0.0;
     double y = 0.0;
-    if (state.pageIdx()) {
-        const Page* prevPage = dom.pages().at(state.pageIdx() - 1);
+    if (page->pageNumber()) {
+        const Page* prevPage = ctx.dom().pages().at(page->pageNumber() - 1);
         if (MScore::verticalOrientation()) {
-            y = prevPage->pos().y() + state.page()->height() + MScore::verticalPageGap;
+            y = prevPage->pos().y() + prevPage->height() + MScore::verticalPageGap;
         } else {
-            double gap = (state.pageIdx() + ctx.conf().pageNumberOffset())
-                         & 1 ? MScore::horizontalPageGapOdd : MScore::horizontalPageGapEven;
-            x = prevPage->pos().x() + state.page()->width() + gap;
+            const double gap = (page->pageNumber() + ctx.conf().pageNumberOffset())
+                               & 1 ? MScore::horizontalPageGapOdd : MScore::horizontalPageGapEven;
+            x = prevPage->pos().x() + prevPage->width() + gap;
         }
     }
-    state.setPageIdx(state.pageIdx() + 1);
-    state.page()->setPos(x, y);
+    page->setPos(x, y);
+}
+
+// StaffLines owns the printed header and change symbols. Its layout box
+// describes the staff frame for spacing. Measure their overhang separately
+// for the sheet, so the added clearance does not spread adjacent staves.
+static RectF printedStaffBounds(const StaffLines* lines)
+{
+    RectF box = lines->pageBoundingRect();
+    const Measure* measure = lines->measure();
+    const System* system = measure->system();
+    const StaffType* type = lines->staff()->staffType(measure->tick());
+    if (!system || !type->isMelo()) {
+        return box;
+    }
+    const double sp = lines->spatium();
+    const staff_idx_t idx = lines->staffIdx();
+    // Allow for the tonic diamond, scale names and octave subscripts.
+    const double reach = std::max(1.3 * type->lineDistance().val(), 2.0) * sp;
+    const bool first = system->firstMeasure() == measure;
+    if (first) {
+        box.adjust(0.0, 0.0, 0.0, reach);
+    }
+
+    // A courtesy or mid-bar change can project outside the displayed
+    // frame. Use the same anchor and displayed coordinates as TDraw.
+    auto includeChange = [&](const melo::ChangeIndicator& model, const StaffType* displayed) {
+        const auto& view = displayed->meloFrameView(lines->score(), idx, system);
+        const double period = displayed->meloPeriodCents();
+        melo::PeriodicOrigins origins;
+        if (view.empty() || period <= 0.0 || !melo::periodicOrigins(displayed->meloStateJson(), origins)) {
+            return;
+        }
+        const double anchor = melo::changeAnchorPeriodCents(view, model, period, origins.doCentsAboveExtentLower,
+                                                            melo::systemNoteCents(system, idx, displayed));
+        const double top = lines->pagePos().y() + lines->pos().y();
+        auto includeRow = [&](double cents) {
+            const double y = top + displayed->meloYFromCents(cents, view) * sp;
+            box = box.united(RectF(box.left(), y - reach, box.width(), 2.0 * reach));
+        };
+        auto includePoint = [&](const melo::ChangePoint& point) {
+            includeRow(anchor + (point.periodOffset + point.ordinate) * period);
+        };
+        if (std::find(model.kinds.begin(), model.kinds.end(), u"scale") != model.kinds.end()) {
+            // Repeated scale stacks are drawn only within the visible bands.
+            includeRow(view.topCents());
+            includeRow(view.bottomCents());
+        } else {
+            for (const auto& stack : model.dotStacks) {
+                if (!stack.members.empty()) {
+                    includePoint(stack.members.front());
+                }
+            }
+            for (const auto& point : model.tonicIndicators) {
+                includePoint(point);
+            }
+        }
+        for (const auto& arrow : model.arrows) {
+            includePoint(arrow.from);
+            includePoint(arrow.to);
+        }
+    };
+    melo::ChangeIndicator start;
+    const StaffType* displayed = nullptr;
+    if (!first && melo::midSystemChangeIndicator(measure, idx, start, &displayed) && displayed) {
+        includeChange(start, displayed);
+    }
+    for (const auto* carrier : melo::changeCarriers(measure, idx)) {
+        melo::ChangeIndicator mid;
+        if (melo::midBarChangeIndicator(carrier, mid)) {
+            includeChange(mid, type);
+        }
+    }
+    melo::ChangeIndicator end;
+    if (melo::courtesyChangeIndicator(measure, idx, end, &displayed) && displayed) {
+        includeChange(end, displayed);
+    }
+    return box;
+}
+
+// A single system is indivisible. The normal page breaker can move it
+// to an empty sheet but cannot make it fit there. Check the final ink
+// after cross-staff layout, before the page index and print clip are built.
+// Preserve the chosen scale and enlarge only a sheet that needs it.
+static void fitMeloPage(LayoutContext& ctx, Page* page)
+{
+    if (!ctx.conf().isMode(LayoutMode::PAGE)) {
+        return;
+    }
+    bool melo = false;
+    for (staff_idx_t i = 0; i < ctx.dom().nstaves(); ++i) {
+        const Staff* staff = ctx.dom().staff(i);
+        if (staff->staffType(Fraction(0, 1))->isMelo()) {
+            melo = true;
+            break;
+        }
+    }
+    if (!melo) {
+        return;
+    }
+
+    RectF ink;
+    page->scanElements([&](EngravingItem* e) {
+        if (!e->isPrintable() || !e->visible() || !e->collectForDrawing() || e->ldata()->isSkipDraw()
+            || e->explicitParent() == page) {
+            return;
+        }
+        const RectF box = e->isStaffLines() ? printedStaffBounds(static_cast<const StaffLines*>(e)) : e->pageBoundingRect();
+        if (box.isValid()) {
+            ink = ink.united(box);
+        }
+    });
+    if (!ink.isValid()) {
+        return;
+    }
+
+    // Leave room for stroke ends, glyph overhang and PDF rounding.
+    const double pad = 2.0 * DPMM;
+    const double dx = std::max(0.0, pad - ink.left());
+    const double dy = std::max(0.0, pad - ink.top());
+    if (dx > 0.0 || dy > 0.0) {
+        for (System* system : page->systems()) {
+            system->setPos(system->x() + dx, system->y() + dy);
+        }
+    }
+    const double width = std::max(page->width(), ink.right() + dx + pad);
+    const double height = std::max(page->height(), ink.bottom() + dy + pad);
+    if (width > page->width() || height > page->height()) {
+        page->mutldata()->setBbox(0.0, 0.0, width, height);
+        HeaderFooterLayout::layoutHeaderFooter(ctx, page);
+    }
 }
 
 //---------------------------------------------------------
@@ -411,6 +549,7 @@ void PageLayout::collectPage(LayoutContext& ctx)
     MaskLayout::computeMasks(ctx, page);
 
     layoutSystemDividers(ctx, page);
+    fitMeloPage(ctx, page);
 
     page->invalidateBspTree();
 }
@@ -870,7 +1009,7 @@ void PageLayout::updateSystemDivider(LayoutContext& ctx, System* system, System*
     RectF systemBBox = system->ldata()->bbox();
     double xDefault = 0.0;
     if (left) {
-        if (Measure* firstM = system->firstMeasure(); firstM&& ctx.conf().styleB(Sid::dividerLeftAlignToSystemBarline)) {
+        if (Measure* firstM = system->firstMeasure(); firstM && ctx.conf().styleB(Sid::dividerLeftAlignToSystemBarline)) {
             // Align to the outermost left system barline
             double leftMostSystem = firstM->x();
             for (const System* sys : system->page()->systems()) {
@@ -887,7 +1026,7 @@ void PageLayout::updateSystemDivider(LayoutContext& ctx, System* system, System*
             xDefault = 0.0;
         }
     } else {
-        if (Measure* lastM = system->lastMeasure(); lastM&& ctx.conf().styleB(Sid::dividerRightAlignToSystemBarline)) {
+        if (Measure* lastM = system->lastMeasure(); lastM && ctx.conf().styleB(Sid::dividerRightAlignToSystemBarline)) {
             // Align to the outermost right system barline
             double rightMostSystem = lastM->x() + lastM->width();
             for (const System* sys : system->page()->systems()) {

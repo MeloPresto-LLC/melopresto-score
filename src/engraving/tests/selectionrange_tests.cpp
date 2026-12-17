@@ -22,6 +22,11 @@
 
 #include <gtest/gtest.h>
 #include <cstdlib>
+#include <memory>
+
+#ifndef ENGRAVING_NO_ACCESSIBILITY
+#include "engraving/accessibility/accessibleitem.h"
+#endif
 
 #include "engraving/dom/chord.h"
 #include "engraving/dom/masterscore.h"
@@ -76,6 +81,31 @@ static EngravingItem* chordRestAtBeat(Score* score, int beat, int half = 0)
     int tick = beat * division + half * division / 2;
     return score->tick2segment(Fraction::fromTicks(tick), false, SegmentType::ChordRest, false)->element(0);
 }
+
+#ifndef ENGRAVING_NO_ACCESSIBILITY
+TEST_F(Engraving_SelectionRangeTests, accessibleRangeDescription)
+{
+    std::unique_ptr<MasterScore> score(ScoreRW::readScore(u"melostaff_data/native-live-melody-blank.mscx"));
+    ASSERT_TRUE(score);
+    EngravingItem* rest = chordRestAtBeat(score.get(), 0);
+    ASSERT_TRUE(rest);
+    rest->setupAccessible();
+    ASSERT_TRUE(rest->accessible());
+
+    score->select(score->firstMeasure(), SelectType::RANGE);
+    ASSERT_TRUE(score->selection().isRange());
+    ASSERT_NE(score->selection().endSegment(), nullptr);
+    EXPECT_EQ(rest->accessible()->accessibleDescription(),
+              QStringLiteral("Range selection starts Measure 1 Beat 1 ends Measure 1 Beat 4"));
+
+    score->cmdSelectAll();
+    ASSERT_TRUE(score->selection().isRange());
+    ASSERT_NE(score->selection().startSegment(), nullptr);
+    ASSERT_EQ(score->selection().endSegment(), nullptr);
+    EXPECT_EQ(rest->accessible()->accessibleDescription(),
+              QStringLiteral("Range selection starts Measure 1 Beat 1 ends Measure 4 Beat 4"));
+}
+#endif
 
 /**
  * @brief Engraving_SelectionRangeTests_selRangeAndSpanners

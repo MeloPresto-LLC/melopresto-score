@@ -47,7 +47,7 @@ Ret PrintProvider::printNotation(INotationPtr notation)
 
     SizeF pageSizeInch = painting->pageSizeInch();
     QPrinter printerDev(QPrinter::HighResolution);
-    QPageSize ps(QPageSize::id(pageSizeInch.toQSizeF(), QPageSize::Inch));
+    QPageSize ps(pageSizeInch.toQSizeF(), QPageSize::Inch);
     printerDev.setPageSize(ps);
     printerDev.setPageOrientation(pageSizeInch.width() > pageSizeInch.height() ? QPageLayout::Landscape : QPageLayout::Portrait);
 
@@ -80,7 +80,29 @@ Ret PrintProvider::printNotation(INotationPtr notation)
     // See https://doc.qt.io/qt-5/qprinter.html#supportsMultipleCopies
     opt.copyCount = printerDev.supportsMultipleCopies() ? 1 : printerDev.copyCount();
     opt.deviceDpi = printerDev.logicalDpiX();
-    opt.onNewPage = [&printerDev]() { printerDev.newPage(); };
+    // A printer uses the paper chosen in the dialog even when a score
+    // contains mixed sheet sizes. Fit only oversized sheets to that paper.
+    const QSizeF paper = printerDev.paperRect(QPrinter::Inch).size();
+    const auto originalTransform = painter.worldTransform();
+    int page = std::max(0, opt.fromPage);
+    const auto fitSheet = [&]() {
+        INotationPainting::Options sheet;
+        sheet.fromPage = page;
+        const QSizeF size = painting->pageSizeInch(sheet).toQSizeF();
+        painter.setWorldTransform(originalTransform);
+        if (!size.isEmpty() && !paper.isEmpty()) {
+            const double scale = std::min({ 1.0, paper.width() / size.width(), paper.height() / size.height() });
+            painter.scale(scale, scale);
+        }
+    };
+    fitSheet();
+    opt.onNewPage = [&]() {
+        printerDev.newPage();
+        if (++page > opt.toPage) {
+            page = std::max(0, opt.fromPage);
+        }
+        fitSheet();
+    };
 
     painting->paintPrint(&painter, opt);
 

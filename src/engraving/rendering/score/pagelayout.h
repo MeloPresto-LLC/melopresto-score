@@ -36,6 +36,7 @@ class PageLayout
 public:
 
     static void getNextPage(LayoutContext& ctx);
+    static void positionPage(LayoutContext& ctx, Page* page);
     static void collectPage(LayoutContext& ctx);
 
 private:

@@ -686,6 +686,32 @@ bool BeamTremoloLayout::calculateAnchors(const BeamBase* item, BeamBase::LayoutD
     ldata->startAnchor = chordBeamAnchor(ldata, startChord, ChordBeamAnchorType::Start);
     ldata->endAnchor = chordBeamAnchor(ldata, endChord, ChordBeamAnchorType::End);
 
+    const StaffType* staffType = startChord->staffType();
+    if (staffType && staffType->isMelo() && item->minCRMove() == item->maxCRMove()) {
+        // A Melo staff has no fixed middle line for beams to reach. Fit a
+        // shallow beam to the actual stem tips, moving it out just enough
+        // to clear every intervening chord, including multi-level beams.
+        const double x1 = chordBeamAnchorX(ldata, startCr, ChordBeamAnchorType::Start);
+        const double x2 = chordBeamAnchorX(ldata, endCr, ChordBeamAnchorType::End);
+        const double width = x2 - x1;
+        const double limit = std::min(ldata->spatium, std::max(0.0, width) * 0.25);
+        const double rise = noSlope(ldata->beam) ? 0.0
+                            : std::clamp(ldata->endAnchor.y() - ldata->startAnchor.y(), -limit, limit);
+        const double slope = width > 0.0 ? rise / width : 0.0;
+        double y = ldata->startAnchor.y();
+        for (const ChordRest* cr : chordRests) {
+            if (!cr->isChord()) {
+                continue;
+            }
+            const PointF tip = chordBeamAnchor(ldata, cr, ChordBeamAnchorType::Middle);
+            const double required = tip.y() - slope * (tip.x() - x1);
+            y = ldata->up ? std::min(y, required) : std::max(y, required);
+        }
+        ldata->startAnchor = PointF(x1, y);
+        ldata->endAnchor = PointF(x2, y + rise);
+        return true;
+    }
+
     double startLength = startChord->defaultStemLength();
     double endLength = endChord->defaultStemLength();
     double startAnchorBase = ldata->startAnchor.y() + (ldata->up ? startLength : -startLength);

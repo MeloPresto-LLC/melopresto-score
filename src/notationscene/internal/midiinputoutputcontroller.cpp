@@ -244,6 +244,16 @@ void MidiInputOutputController::startNativeLink()
         m_nativeLinkEnabled = false;
         return;
     }
+    muse::String state, error;
+    if (!globalContext()->currentNotation()->midiInput()->nativeStaffState(state, error)) {
+        nativeLinkError(QString::fromUtf8(error.toUtf8().constChar()));
+        m_nativeLinkEnabled = false;
+        return;
+    }
+    // Use the same Kernel metrics as the final native_score_match_staff check.
+    const auto request = muse::String(u"{\"abi\":2,\"op\":\"staff_metrics\",\"state\":%1}").arg(state);
+    const auto metrics = mu::engraving::melo::nativeScoreRequest(request).toUtf8();
+    const auto tuning = QJsonDocument::fromJson(QByteArray(metrics.constChar(), metrics.size())).object().value("result").toObject();
     QHostAddress selected;
     for (const QHostAddress& address : QNetworkInterface::allAddresses()) {
         if (address.protocol() == QAbstractSocket::IPv4Protocol
@@ -258,7 +268,8 @@ void MidiInputOutputController::startNativeLink()
         return;
     }
     const QString bind = QStringLiteral("%1:0").arg(selected.toString());
-    char* raw = melo_score_link_arm(bind.toUtf8().constData());
+    char* raw = melo_score_link_arm(bind.toUtf8().constData(), tuning.value("generator_cents").toDouble(),
+                                    tuning.value("period_cents").toDouble(), tuning.value("reference_frequency_hz").toDouble());
     if (!raw) {
         nativeLinkError(QStringLiteral("MeloPresto™ Score could not start the private Jammer link."));
         m_nativeLinkEnabled = false;
@@ -279,7 +290,9 @@ void MidiInputOutputController::startNativeLink()
         m_nativeLinkEnabled = false;
         return;
     }
-    const QString deviceName = QHostInfo::localHostName();
+    // macOS can return a qualified name. mdns-sd treats dots as label separators.
+    const QString hostLabel = QHostInfo::localHostName().section(QLatin1Char('.'), 0, 0);
+    const QString deviceName = hostLabel.isEmpty() ? QStringLiteral("MeloPresto™ Score") : hostLabel;
     const QString pairingCode = invitation.value("pairing_code").toString();
     {
         char* advertised = melo_score_link_advertise(m_nativeTransportHandle, deviceName.toUtf8().constData());
@@ -356,7 +369,12 @@ void MidiInputOutputController::pollPrivateNativeLink()
             return;
         }
         const QByteArray bytes = umpBytes(reply.value("bytes"));
-        if (bytes.isEmpty() || bytes.size() > 256 || !deliverNativeUmp(bytes)) {
+        if (bytes.isEmpty() || bytes.size() > 256) {
+            resetNativeLink(QStringLiteral("The private Jammer link returned an invalid frame."));
+            return;
+        }
+        // Only an authenticated frame can start a session. Reuse it until resetNativeLink().
+        if (!ensureNativeSession() || !deliverNativeUmp(bytes)) {
             return;
         }
         if (m_nativePairingDialog) {
@@ -368,7 +386,7 @@ void MidiInputOutputController::pollPrivateNativeLink()
 void MidiInputOutputController::nativeLinkError(const QString& message)
 {
     LOGE() << "Native Jammer-to-Score: " << message;
-    auto* box = new QMessageBox(QMessageBox::Warning, QStringLiteral("MeloPresto Jammer input"), message, QMessageBox::Ok);
+    auto* box = new QMessageBox(QMessageBox::Warning, QStringLiteral("MeloPresto™ Jammer input"), message, QMessageBox::Ok);
     box->setAttribute(Qt::WA_DeleteOnClose);
     box->open();
 }
@@ -426,22 +444,21 @@ void MidiInputOutputController::resetNativeLink(const QString& reason, bool noti
     }
 }
 
-void MidiInputOutputController::establishNativeLink()
+bool MidiInputOutputController::ensureNativeSession()
 {
     if (m_nativeHandle) {
-        kernelNativeRequest({ { "abi", 2 }, { "op", "native_score_close" }, { "handle", qint64(m_nativeHandle) } });
+        return true;
     }
-    if (m_nativeNotationInput) {
-        m_nativeNotationInput->resetNativeMidiInput(m_nativeGeneration);
-        m_nativeNotationInput.reset();
-    }
-    ++m_nativeGeneration;
     const quint32 muid = QRandomGenerator::global()->generate() & 0x0ffffefe;
     const QJsonObject result = kernelNativeRequest({ { "abi", 2 }, { "op", "native_score_open" }, { "muid", qint64(muid) } });
-    m_nativeHandle = result.value("ok").toBool() ? quint64(result.value("result").toObject().value("handle").toInteger()) : 0;
-    if (!m_nativeHandle) {
-        resetNativeLink(QStringLiteral("The Kernel could not start a native input session."));
+    const qint64 handle = result.value("result").toObject().value("handle").toInteger();
+    if (!result.value("ok").toBool() || handle <= 0) {
+        resetNativeLink(QStringLiteral("MeloPresto™ Score could not start a native input session for Jammer. Please pair again."));
+        return false;
     }
+    m_nativeHandle = quint64(handle);
+    ++m_nativeGeneration;
+    return true;
 }
 
 bool MidiInputOutputController::deliverNativeUmp(const QByteArray& bytes)

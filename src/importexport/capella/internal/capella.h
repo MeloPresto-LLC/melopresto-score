@@ -275,6 +275,7 @@ public:
     BasicDrawObj(CapellaType t, Capella* c)
         : CapellaObj(c), modeX(0), modeY(0), distY(0), flags(0),
         nRefNote(0), nNotes(0), background(0), pageRange(0), type(t) {}
+    virtual ~BasicDrawObj() = default;
     void read();
     void readCapx(engraving::XmlReader& e);
 };
@@ -507,7 +508,7 @@ class TextObj : public BasicRectObj
 public:
     TextObj(Capella* c)
         : BasicRectObj(CapellaType::TEXT, c) {}
-    ~TextObj() {}
+    ~TextObj() override = default;
     void read();
 
     QString text;

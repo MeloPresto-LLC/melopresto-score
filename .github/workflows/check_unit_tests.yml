@@ -15,6 +15,11 @@ on:
 
 jobs:
   run_tests:
+    permissions:
+      contents: read
+      actions: write  # Cancel previous runs
+    env:
+      MELO_ROOT: ${{ github.workspace }}/melo-kernel
     runs-on: ubuntu-22.04
     steps:
     - name: Cancel Previous Runs
@@ -62,29 +67,32 @@ jobs:
       run: |
         bash ./buildscripts/ci/linux/setup.sh
 
-    - name: Read the public Core revision
+    - name: Read the public Kernel revision
       id: core
+      shell: bash
       run: |
-        ref="$(cat .github/alpha-core.sha)"
-        if [[ ! "$ref" =~ ^[0-9a-f]{40}$ ]]; then
-          echo 'The Core pin must be a full commit ID.'
+        pin=.github/melo-kernel.sha
+        if ! IFS= read -r ref < "$pin" || [[ ! "$ref" =~ ^[0-9a-f]{40}$ || $(wc -c < "$pin") -ne 41 ]]; then
+          echo "::error::Expected one lowercase 40-hex Kernel commit followed by LF"
           exit 1
         fi
         echo "ref=$ref" >> "$GITHUB_OUTPUT"
-    - name: Check out the public MeloPresto Core
+    - name: Check out the pinned public Kernel
       uses: actions/checkout@v6
       with:
-        repository: MeloPresto-LLC/melopresto-alpha
+        repository: MeloPresto-LLC/melopresto
         ref: ${{ steps.core.outputs.ref }}
-        persist-credentials: false
         path: melo-kernel
-    - name: Setup Rust (MeloPresto bridge)
-      uses: dtolnay/rust-toolchain@stable
-    - name: Point the build at the Kernel
+        persist-credentials: false
+    - uses: dtolnay/rust-toolchain@stable
+    - name: Verify Kernel revision, bridge inputs and version
+      shell: bash
       run: |
-        echo "MELO_ROOT=${{ github.workspace }}/melo-kernel" | tee -a $GITHUB_ENV
-        cargo --version
-
+        test "$(git -C melo-kernel rev-parse HEAD)" = "${{ steps.core.outputs.ref }}"
+        test -f melo-kernel/Libraries/melo/crates/melo-musescore-bridge/Cargo.toml
+        test -d melo-kernel/sdk/realtime-export/profiles
+        tools/check-music-system-version --other-repo melo-kernel
+        (cd melo-kernel/Libraries/melo && cargo metadata --locked --format-version 1 > /dev/null)
     - name: Verify MeloPresto Kernel checkout persistence
       run: python3 tools/test_melo_bridge_configure.py
 

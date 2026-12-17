@@ -246,6 +246,10 @@ void ScorePageViewLayout::layoutFinished(Score* score, LayoutContext& ctx)
             delete p;
         }
     } else {
+        // A resized sheet also moves later sheets outside the edited range.
+        for (page_idx_t i = state.pageIdx(); i < score->npages(); ++i) {
+            PageLayout::positionPage(ctx, score->pages()[i]);
+        }
         Page* p = state.curSystem()->page();
         if (p && (p != state.page())) {
             p->invalidateBspTree();

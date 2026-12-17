@@ -7,11 +7,17 @@
 using namespace muse;
 using namespace mu::project;
 
+#ifdef _WIN32
+static const io::path_t SCORES_DIR("C:/scores");
+#else
+static const io::path_t SCORES_DIR("/scores");
+#endif
+
 TEST(MeloScoreRecovery, AutosaveRestoresOriginalPathWithoutCreatingAnUncompressedFolder)
 {
     ProjectAutoSaver autosaver(modularity::globalCtx());
-    for (const auto* name : { "/scores/My score.meloscore", "/scores/Étude.v2.meloscore", "/scores/old.mscz" }) {
-        const io::path_t path(String::fromUtf8(name));
+    for (const auto* name : { "My score.meloscore", "Étude.v2.meloscore", "old.mscz" }) {
+        const io::path_t path = SCORES_DIR.appendingComponent(String::fromUtf8(name));
         const auto recovery = autosaver.projectAutoSavePath(path);
         EXPECT_EQ(recovery, path.appendingSuffix("autosave"));
         EXPECT_EQ(autosaver.projectOriginalPath(recovery), path);
@@ -21,6 +27,6 @@ TEST(MeloScoreRecovery, AutosaveRestoresOriginalPathWithoutCreatingAnUncompresse
 TEST(MeloScoreRecovery, BackupKeepsNativeSuffixAndHasAnIndependentDirectory)
 {
     ProjectConfiguration config(modularity::globalCtx());
-    EXPECT_EQ(config.projectBackupPath("/scores/Étude.v2.meloscore").toStdString(),
-              "/scores/.melopresto-backup/.Étude.v2.meloscore~");
+    EXPECT_EQ(config.projectBackupPath(SCORES_DIR + "/Étude.v2.meloscore").toStdString(),
+              SCORES_DIR.toStdString() + "/.melopresto-backup/.Étude.v2.meloscore~");
 }

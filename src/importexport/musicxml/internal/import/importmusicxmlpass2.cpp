@@ -4140,7 +4140,10 @@ Text* MusicXmlParserDirection::addTextToHeader(const TextStyleType textStyleType
     VBox* vbox
         = firstMeasure->isVBox() ? toVBox(firstMeasure) : MusicXmlParserPass1::createAndAddVBoxForCreditWords(m_score, Fraction(0, 1));
     double spatium = m_score->style().styleD(Sid::spatium);
-    vbox->setBoxHeight(vbox->boxHeight() + Spatium(t->height() / spatium / 2)); // add some height
+    // Quantize the extra space to 1/64 of a staff space so subpixel font
+    // metric differences do not change the saved height on other platforms.
+    const double extra = t->height() / spatium / 2;
+    vbox->setBoxHeight(vbox->boxHeight() + Spatium(std::round(extra * 64.0) / 64.0));
     vbox->add(t);
     return t;
 }
@@ -5191,10 +5194,11 @@ PlayingTechniqueType MusicXmlParserDirection::getPlayingTechnique() const
     }
 
     const String plainWords = MScoreTextToMusicXml::toPlainText(m_wordsText.simplified());
-    static const std::unordered_map<muse::String, PlayingTechniqueType> textToPlayTechniqueType {
+    // Test phrases before substrings: "without mute" contains "mute", and
+    // both "con sord" and "senza sord" contain "ord".
+    static const std::pair<muse::String, PlayingTechniqueType> textToPlayTechniqueType[] {
         { u"natural", PlayingTechniqueType::Natural },
         { u"normal", PlayingTechniqueType::Natural },
-        { u"ord", PlayingTechniqueType::Natural },
         { u"arco", PlayingTechniqueType::Natural },
         { u"pizz", PlayingTechniqueType::Pizzicato },
         { u"open", PlayingTechniqueType::Open },
@@ -5205,6 +5209,7 @@ PlayingTechniqueType MusicXmlParserDirection::getPlayingTechnique() const
         { u"mute", PlayingTechniqueType::Mute },
         { u"con sord", PlayingTechniqueType::Mute },
         { u"sord", PlayingTechniqueType::Mute },
+        { u"ord", PlayingTechniqueType::Natural },
         { u"trem", PlayingTechniqueType::Tremolo },
         { u"detache", PlayingTechniqueType::Detache },
         { u"martele", PlayingTechniqueType::Martele },

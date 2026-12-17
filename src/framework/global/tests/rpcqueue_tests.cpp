@@ -67,7 +67,9 @@ TEST_F(Global_Concurrency_RpcQueueTests, Communication)
             port1->process();
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
 
-            if (successCount == MSG_COUNT) {
+            // Receiving the last reply does not mean our own pending sends
+            // fit in the ring yet. Keep pumping until both directions drain.
+            if (successCount == MSG_COUNT && port1->sendPending()) {
                 break;
             }
         }
@@ -95,7 +97,7 @@ TEST_F(Global_Concurrency_RpcQueueTests, Communication)
             port2->process();
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
 
-            if (successCount == MSG_COUNT) {
+            if (successCount == MSG_COUNT && port2->sendPending()) {
                 break;
             }
         }

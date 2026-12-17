@@ -30,16 +30,20 @@
 
 #include <gtest/gtest.h>
 
+#include "draw/fontmetrics.h"
+
 #include "engraving/dom/barline.h"
 #include "engraving/dom/chord.h"
 #include "engraving/dom/masterscore.h"
 #include "engraving/dom/measure.h"
 #include "engraving/dom/note.h"
 #include "engraving/dom/part.h"
+#include "engraving/dom/page.h"
 #include "engraving/dom/segment.h"
 #include "engraving/dom/staff.h"
 #include "engraving/dom/stafflines.h"
 #include "engraving/dom/stafftype.h"
+#include "engraving/dom/stem.h"
 #include "engraving/dom/system.h"
 #include "engraving/iengravingfont.h"
 #include "engraving/infrastructure/mscwriter.h"
@@ -1506,12 +1510,21 @@ TEST_F(Engraving_MeloStaffM8BandElisionTests, changeIndicatorAnchorsOnTheDoLineT
     bool sawA3La = false;
     bool sawLa = false;
     double pitchY = 0.0, nameY = 0.0;
+    // The buffer records the baseline in layout units, but Painter has
+    // already scaled the recorded font for the output device. Measure the
+    // centers with the original change-terrain font, as StaffLabelColumn does.
+    Font labelFont(u"Edwin", Font::Type::Text);
+    labelFont.setPointSizeF(9.0 * lines->spatium() / lines->defaultSpatium());
+    const FontMetrics metrics(labelFont);
+    const auto rowCenter = [&](const DrawText& text) {
+        return text.rect.top() + metrics.boundingRect(text.text).center().y();
+    };
     std::function<void(const DrawData::Item&)> walk = [&](const DrawData::Item& item) {
         for (const DrawData::Data& d : item.datas) {
             for (const DrawText& t : d.texts) {
                 if (t.text == u"A4") {
                     sawA4La = true;
-                    pitchY = t.rect.top();
+                    pitchY = rowCenter(t);
                     EXPECT_GE(t.rect.top(), topY - lines->spatium()) << "label above the staff";
                     EXPECT_LE(t.rect.top(), bottomY + lines->spatium()) << "label below the staff";
                 }
@@ -1520,7 +1533,7 @@ TEST_F(Engraving_MeloStaffM8BandElisionTests, changeIndicatorAnchorsOnTheDoLineT
                 }
                 if (t.text == u"La") {
                     sawLa = true;
-                    nameY = t.rect.top();
+                    nameY = rowCenter(t);
                 }
             }
         }
@@ -2087,5 +2100,102 @@ TEST_F(Engraving_MeloStaffM8BandElisionTests, emptyHalfStaffHeadersUseTonicSpeci
         labelsSeen += staffLabels;
     }
     EXPECT_EQ(labelsSeen, 14);
+    delete score;
+}
+
+TEST_F(Engraving_MeloStaffM8BandElisionTests, singleHalfNoteStemsDoNotReachAcrossUnusedOctaves)
+{
+    MasterScore* score = ScoreRW::readScore(TWO_HAND);
+    ASSERT_TRUE(score);
+    score->doLayout();
+    int checked = 0;
+    for (Measure* m = score->firstMeasure(); m; m = m->nextMeasure()) {
+        for (Chord* chord : chordsOf(m)) {
+            if (chord->notes().size() != 1 || !chord->stem()) {
+                continue;
+            }
+            EXPECT_NEAR(chord->defaultStemLength() / chord->spatium(),
+                        score->style().styleD(Sid::stemLength), EPS);
+            ++checked;
+        }
+    }
+    EXPECT_GT(checked, 0);
+    delete score;
+}
+
+TEST_F(Engraving_MeloStaffM8BandElisionTests, oversizedSystemKeepsAllPrintedHeadsOnPageAtOriginalScale)
+{
+    MasterScore* score = ScoreRW::readScore(TWO_HAND);
+    ASSERT_TRUE(score);
+    const double sp = score->style().spatium();
+    score->style().set(Sid::pageHeight, 2.0);
+    score->doLayout();
+    int checked = 0;
+    for (Page* page : score->pages()) {
+        page->scanElements([&](EngravingItem* e) {
+            if (e->isNote() && e->visible()) {
+                EXPECT_LE(e->pageBoundingRect().bottom(), page->height());
+                EXPECT_GE(e->pageBoundingRect().top(), 0.0);
+                ++checked;
+            }
+        });
+    }
+    EXPECT_GT(checked, 0);
+    EXPECT_DOUBLE_EQ(sp, score->style().spatium());
+    delete score;
+}
+
+TEST_F(Engraving_MeloStaffM8BandElisionTests, bottomHeaderRowFitsInsidePrintableBounds)
+{
+    MasterScore* score = ScoreRW::readScore(TWO_HAND);
+    ASSERT_TRUE(score);
+    score->style().set(Sid::pageHeight, 2.0);
+    score->doLayout();
+    const auto systems = measureSystems(score);
+    ASSERT_FALSE(systems.empty());
+    for (System* system : systems) {
+        const StaffLines* lines = system->firstMeasure()->staffLines(0);
+        const double dist = st(score)->lineDistance().val() * lines->spatium();
+        // A tonic on the bottom boundary has a diamond and a subscript below that line.
+        const double bottom = viewOn(score, system).heightLd() * dist + 2.0 * lines->spatium();
+        EXPECT_GE(system->page()->height(), lines->pagePos().y() + bottom + 2.0 * DPMM);
+    }
+    delete score;
+}
+
+TEST_F(Engraving_MeloStaffM8BandElisionTests, repeatedBeamedNotesStayNearTheirPrintedPitch)
+{
+    // Replace a half note high in the wide two-hand frame by four eighths
+    // on the same pitch. The beam must not run to the nominal staff centre.
+    io::File input(ScoreRW::rootPath() + u"/" + TWO_HAND);
+    ASSERT_TRUE(input.open(io::IODevice::ReadOnly));
+    String text = String::fromUtf8(input.readAll());
+    const size_t start = text.indexOf(u"<Chord>");
+    const size_t end = text.indexOf(u"</Chord>", start) + String(u"</Chord>").size();
+    String eighth = text.mid(start, end - start);
+    eighth.replace(u"<durationType>half", u"<durationType>eighth");
+    text = text.left(start) + eighth + eighth + eighth + eighth + text.mid(end);
+    const String dir = ScoreRW::rootPath() + u"/../../../build.release/melo-m8-scratch";
+    io::Dir::mkpath(dir);
+    const String path = dir + u"/repeated-eighths.mscx";
+    {
+        io::File output(path);
+        ASSERT_TRUE(output.open(io::IODevice::WriteOnly));
+        output.write(text.toUtf8());
+    }
+    MasterScore* score = ScoreRW::readScore(path, true);
+    ASSERT_TRUE(score);
+    score->doLayout();
+    int checked = 0;
+    for (Chord* chord : chordsOf(score->firstMeasure())) {
+        if (chord->track() != 0 || checked == 4) {
+            continue;
+        }
+        ASSERT_TRUE(chord->beam());
+        ASSERT_TRUE(chord->stem());
+        EXPECT_NEAR(chord->stem()->length() / chord->spatium(), score->style().styleD(Sid::stemLength), 0.5);
+        ++checked;
+    }
+    EXPECT_EQ(checked, 4);
     delete score;
 }

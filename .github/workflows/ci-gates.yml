@@ -1,0 +1,186 @@
+name: Score candidate CI gates
+
+on:
+  pull_request:
+  push:
+    branches:
+      - melo/main
+      - 'codex/**'
+      - 'bobmu/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CMAKE_BUILD_PARALLEL_LEVEL: "3"
+  CARGO_BUILD_JOBS: "3"
+
+jobs:
+  policy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check shared Music System version
+        run: tools/check-music-system-version
+      - name: Test shared Music System version gate
+        run: tools/test-check-music-system-version.sh
+      - name: Check Score licence and notices
+        run: |
+          mkdir -p build/ci-gates
+          python3 tools/check-score-license-notices.py --report build/ci-gates/licence-notices.txt
+      - name: Test policy scripts and failure fixtures
+        run: |
+          python3 -m unittest tools.tests.test_ci_gates
+          tools/test-check-store-profile.sh
+      - name: Hash policy reports
+        run: python3 tools/hash-artifacts.py build/ci-gates --output build/ci-gates/SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: score-policy-reports
+          path: build/ci-gates
+
+  build-unit:
+    env:
+      MELO_ROOT: ${{ github.workspace }}/melo-kernel
+    name: Build and unit tests (${{ matrix.os }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: linux
+            runner: ubuntu-22.04
+          - os: linux-store
+            runner: ubuntu-22.04
+          - os: macos
+            runner: macos-15-intel
+          - os: windows
+            runner: windows-latest
+    steps:
+      - name: Keep reference files byte-identical to the repository on Windows
+        if: matrix.os == 'windows'
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - name: Read the public Kernel revision
+        id: core
+        shell: bash
+        run: |
+          pin=.github/melo-kernel.sha
+          if ! IFS= read -r ref < "$pin" || [[ ! "$ref" =~ ^[0-9a-f]{40}$ || $(wc -c < "$pin") -ne 41 ]]; then
+            echo "::error::Expected one lowercase 40-hex Kernel commit followed by LF"
+            exit 1
+          fi
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+      - name: Check out the pinned public Kernel
+        uses: actions/checkout@v4
+        with:
+          repository: MeloPresto-LLC/melopresto
+          ref: ${{ steps.core.outputs.ref }}
+          path: melo-kernel
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        if: runner.os != 'macOS'
+      - name: Install stable Rust with retries on macOS
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          # Hosted macOS occasionally fails DNS lookup for static.rust-lang.org.
+          # Retry only provisioning. A failed build or test is always fatal.
+          for attempt in 1 2 3; do
+            if rustup toolchain install stable --profile minimal --no-self-update; then
+              rustup default stable
+              break
+            fi
+            if [[ "$attempt" == 3 ]]; then exit 1; fi
+            sleep "$((attempt * 15))"
+          done
+      - name: Verify Kernel revision, bridge inputs and version
+        shell: bash
+        run: |
+          test "$(git -C melo-kernel rev-parse HEAD)" = "${{ steps.core.outputs.ref }}"
+          test -f melo-kernel/Libraries/melo/crates/melo-musescore-bridge/Cargo.toml
+          test -d melo-kernel/sdk/realtime-export/profiles
+          tools/check-music-system-version --other-repo melo-kernel
+          (cd melo-kernel/Libraries/melo && cargo metadata --locked --format-version 1 > /dev/null)
+      - name: Verify bridge configuration
+        if: matrix.os == 'linux'
+        run: python3 tools/test_melo_bridge_configure.py
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: 6.10.2
+          host: ${{ runner.os == 'Linux' && 'linux' || matrix.os == 'macos' && 'mac' || 'windows' }}
+          target: desktop
+          arch: ${{ runner.os == 'Linux' && 'linux_gcc_64' || matrix.os == 'macos' && 'clang_64' || 'win64_msvc2022_64' }}
+          modules: qt5compat qtnetworkauth qtshadertools qtwebsockets
+          cache: true
+      - name: Install Linux build prerequisites
+        if: runner.os == 'Linux'
+        run: bash ./buildscripts/ci/linux/setup.sh
+      - name: Install macOS build dependencies
+        if: matrix.os == 'macos'
+        run: brew list --versions opus >/dev/null || brew install opus
+      - name: Build Score and enforce store policy on the linked application
+        if: matrix.os == 'linux-store'
+        run: |
+          source "$HOME/build_tools/environment.sh"
+          cmake -S . -B build.store -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS_DEBUG=-g0 \
+            -DMUSESCORE_BUILD_CONFIGURATION=app -DMELO_SCORE_STORE_BUILD=ON -DMUE_DOWNLOAD_SOUNDFONT=OFF
+          cmake --build build.store --target MuseScoreStudio
+          tools/check-store-profile.sh build.store build.store/src/app/mscore
+      - name: Build and run unit tests (Linux)
+        if: matrix.os == 'linux'
+        run: |
+          bash ./buildscripts/ci/linux/build_utest.sh -n 42 --enable_code_coverage false
+          bash ./buildscripts/ci/linux/runutests.sh
+      - name: Build and run unit tests (macOS)
+        if: matrix.os == 'macos'
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          opus="$(brew --prefix opus)"
+          cmake -S . -B build.debug -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS_DEBUG=-g0 -DCMAKE_C_FLAGS_DEBUG=-g0 \
+            -DMUE_COMPILE_USE_SYSTEM_OPUS=ON -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR;$opus" -DCMAKE_EXE_LINKER_FLAGS="-L$opus/lib" \
+            -DMUSESCORE_BUILD_CONFIGURATION=utest -DMUSE_ENABLE_UNIT_TESTS=ON -DMUE_DOWNLOAD_SOUNDFONT=OFF \
+            -DMUSE_MODULE_VST=ON -DMUSE_COMPILE_USE_UNITY=ON -DMUSE_MODULE_DIAGNOSTICS_CRASHPAD_CLIENT=OFF
+          cmake --build build.debug
+          ctest --test-dir build.debug --no-tests=error -V
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: matrix.os == 'windows'
+      - name: Install Windows build dependencies
+        if: matrix.os == 'windows'
+        shell: cmd
+        run: buildscripts\ci\windows\setup.bat
+      - name: Build and run unit tests (Windows)
+        if: matrix.os == 'windows'
+        shell: pwsh
+        run: |
+          # Keep Debug assertions and AddressSanitizer but optimize the engraving
+          # suite. MSVC ASan conflicts with /RTC and incremental linking.
+          cmake -S . -B build.debug -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_COMPILER=cl -DCMAKE_C_COMPILER=cl `
+            "-DCMAKE_CXX_FLAGS_DEBUG=/O1 /Zi" "-DCMAKE_C_FLAGS_DEBUG=/O1 /Zi" "-DCMAKE_EXE_LINKER_FLAGS_DEBUG=/DEBUG /INCREMENTAL:NO" `
+            -DMUSESCORE_BUILD_CONFIGURATION=utest -DMUSE_ENABLE_UNIT_TESTS=ON -DMUE_DOWNLOAD_SOUNDFONT=OFF `
+            -DMUSE_MODULE_VST=ON -DMUSE_COMPILE_USE_UNITY=ON -DMUSE_MODULE_DIAGNOSTICS_CRASHPAD_CLIENT=OFF
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build build.debug
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          # ScoreComp invokes GNU diff directly, outside a shell. Keep Git's
+          # Unix tools off the compiler PATH to avoid shadowing MSVC link.exe.
+          $env:PATH += ";$env:ProgramFiles\Git\usr\bin"
+          Get-Command diff.exe -ErrorAction Stop
+          # Run the long engraving and import suites concurrently. Bound each
+          # suite so a stalled test produces a failure and a log before job expiry.
+          ctest --test-dir build.debug --no-tests=error --parallel 2 --timeout 6000 -V
+      - name: Write and hash build evidence
+        shell: bash
+        run: |
+          mkdir -p build/ci-gates
+          git rev-parse HEAD > build/ci-gates/score.sha
+          git -C melo-kernel rev-parse HEAD > build/ci-gates/melo-kernel.sha
+          printf 'Score candidate checks passed on %s\n' '${{ matrix.os }}' > build/ci-gates/${{ matrix.os }}-build.txt
+          python3 tools/hash-artifacts.py build/ci-gates --output build/ci-gates/SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: score-${{ matrix.os }}-build-evidence
+          path: build/ci-gates

@@ -33,7 +33,7 @@ function(setup_melo_bridge target)
         message(FATAL_ERROR "cargo not found; install Rust to build the MeloPresto bridge.")
     endif()
 
-    set(MELO_BRIDGE_LIB "${MELO_WORKSPACE}/target/release/libmelo_musescore_bridge.a")
+    set(MELO_BRIDGE_LIB "${MELO_WORKSPACE}/target/release/${CMAKE_STATIC_LIBRARY_PREFIX}melo_musescore_bridge${CMAKE_STATIC_LIBRARY_SUFFIX}")
     execute_process(
         COMMAND ${CARGO_EXECUTABLE} build --locked --release -p melo-musescore-bridge
         WORKING_DIRECTORY ${MELO_WORKSPACE}
@@ -52,7 +52,7 @@ function(setup_melo_bridge target)
     # own the existing native note/session state below.
     set(MELO_SCORE_LINK_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/melo/score-link")
     set(MELO_SCORE_LINK_TARGET_DIR "${CMAKE_BINARY_DIR}/melo-score-link-rust")
-    set(MELO_SCORE_LINK_LIB "${MELO_SCORE_LINK_TARGET_DIR}/release/libmelo_score_link.a")
+    set(MELO_SCORE_LINK_LIB "${MELO_SCORE_LINK_TARGET_DIR}/release/${CMAKE_STATIC_LIBRARY_PREFIX}melo_score_link${CMAKE_STATIC_LIBRARY_SUFFIX}")
     if (APPLE AND CMAKE_OSX_DEPLOYMENT_TARGET)
         set(MELO_SCORE_LINK_CARGO_COMMAND ${CMAKE_COMMAND} -E env
             "MACOSX_DEPLOYMENT_TARGET=${CMAKE_OSX_DEPLOYMENT_TARGET}" ${CARGO_EXECUTABLE})
@@ -75,6 +75,12 @@ function(setup_melo_bridge target)
 
     add_library(melo_musescore_bridge STATIC IMPORTED GLOBAL)
     add_library(melo_score_link STATIC IMPORTED GLOBAL)
+    if (MSVC)
+        # Cargo staticlibs leave Rust std, ring and network imports to the final linker.
+        foreach(rust_lib IN ITEMS melo_musescore_bridge melo_score_link)
+            target_link_libraries(${rust_lib} INTERFACE advapi32 bcrypt crypt32 iphlpapi ntdll userenv ws2_32)
+        endforeach()
+    endif()
     # Cargo checks its complete dependency graph on every Score build. A
     # configure-only invocation leaves the imported archive stale after Rust
     # source edits, even when MELO_ROOT still selects the correct checkout.
