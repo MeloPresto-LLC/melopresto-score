@@ -25,6 +25,8 @@ SPARKLE_SIGN_UPDATE="${MELO_SPARKLE_SIGN_UPDATE:-/Users/jim/Developer/MeloPresto
 SPARKLE_KEYCHAIN_ACCOUNT="${MELO_SPARKLE_KEYCHAIN_ACCOUNT:-melopresto-score}"
 NOTARY_KEY_ID="${MACOS_NOTARY_KEY_ID:-}"
 NOTARY_ISSUER_ID="${MACOS_NOTARY_ISSUER_ID:-}"
+# Build tools, signing helpers and the app itself do not need these secrets.
+export -n MACOS_NOTARY_KEY_ID MACOS_NOTARY_ISSUER_ID MACOS_NOTARY_API_KEY_P8 MELO_SPARKLE_PRIVATE_KEY
 UNSIGNED_REQUESTED=0
 NOTARIZATION_STATUS="NOT-ATTEMPTED"
 STAPLE_STATUS="NOT-ATTEMPTED"
@@ -159,7 +161,10 @@ UNCOMPRESSED_DMG="$OUTPUT_DIR/.MeloPresto-Score-${VERSION}-uncompressed.dmg"
 SIGNING_STATUS=""
 
 mkdir -p "$OUTPUT_DIR"
-rm -rf "$STAGE_DIR" "$APP_PATH" "$UNCOMPRESSED_DMG"
+if [[ -e "$STAGE_DIR" || -e "$APP_PATH" || -e "$UNCOMPRESSED_DMG" ]]; then
+    echo "Use a fresh output directory" >&2
+    exit 1
+fi
 mkdir -p "$STAGE_DIR"
 
 echo "Configuring MeloPresto Score $VERSION (Release, arm64)"
@@ -242,56 +247,57 @@ is_macho() {
     file -b "$1" 2>/dev/null | grep -q 'Mach-O'
 }
 
-# Submits the already-signed DMG for notarization using an App Store Connect
-# API key supplied only via environment variables (MACOS_NOTARY_KEY_ID,
-# MACOS_NOTARY_ISSUER_ID, and MACOS_NOTARY_API_KEY_P8 or
-# MACOS_NOTARY_API_KEY_PATH), then staples and validates the app and DMG.
-# This function never calls `op`; the caller (or `op run`) is responsible
-# for populating those variables. An inline key is written to a mode-600
-# file under a private mktemp directory removed by a RETURN trap; nothing
-# is ever echoed, logged, or committed.
+# Limit the credential lifetime to the submission. Keep it out of filenames
+# and discard unfiltered diagnostics, which may contain credential values.
+submit_notary() (
+    local dmg_path="$1" secure_dir keyfile response
+    if [[ -z "$NOTARY_KEY_ID" || -z "$NOTARY_ISSUER_ID" ]]; then
+        echo "Missing notarization credentials" >&2
+        return 1
+    fi
+    umask 077
+    secure_dir="$(mktemp -d "${TMPDIR:-/private/tmp}/macos-notary.XXXXXX")" || return 1
+    keyfile="$secure_dir/key.p8"
+    trap 'rm -f "$keyfile"; rmdir "$secure_dir"' EXIT
+    if [[ -n "${MACOS_NOTARY_API_KEY_P8:-}" ]]; then
+        printf '%s\n' "$MACOS_NOTARY_API_KEY_P8" > "$keyfile" || return 1
+    elif [[ -f "${MACOS_NOTARY_API_KEY_PATH:-}" ]]; then
+        cat "$MACOS_NOTARY_API_KEY_PATH" > "$keyfile" || return 1
+    fi
+    [[ -s "$keyfile" ]] || return 1
+
+    local rc=0
+    response="$(xcrun notarytool submit "$dmg_path" --key "$keyfile" \
+        --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID" --wait --output-format json 2>/dev/null)" || rc=$?
+    printf '%s' "$response" | python3 -c '
+import json, sys, uuid
+try:
+    result = json.load(sys.stdin)
+    submission = uuid.UUID(result["id"])
+    status = result["status"]
+    if status not in ("Accepted", "Invalid", "Rejected", "In Progress"):
+        raise ValueError()
+except (TypeError, ValueError, AttributeError, KeyError):
+    sys.exit("No valid notarytool submission result")
+print(f"notarytool submission {submission} status {status}")
+sys.exit(0 if status == "Accepted" else 1)
+' || return 1
+    return "$rc"
+)
+
 notarize_and_staple() {
     local app_path="$1" dmg_path="$2"
-    local secure_dir keyfile
+    echo "Submitting $(basename "$dmg_path") for notarization"
+    submit_notary "$dmg_path" || return 1
 
-    if [[ -z "$NOTARY_KEY_ID" || -z "$NOTARY_ISSUER_ID" ]]; then
-        echo "error: MACOS_NOTARY_KEY_ID and MACOS_NOTARY_ISSUER_ID must be set in the environment" >&2
-        return 1
-    fi
-
-    secure_dir="$(mktemp -d "${TMPDIR:-/private/tmp}/macos-notary.XXXXXX")"
-    chmod 700 "$secure_dir"
-    keyfile="$secure_dir/AuthKey_${NOTARY_KEY_ID}.p8"
-    # shellcheck disable=SC2064
-    trap "rm -f \"$keyfile\"; rmdir \"$secure_dir\" 2>/dev/null" RETURN
-
-    if [[ -n "${MACOS_NOTARY_API_KEY_P8:-}" ]]; then
-        printf '%s\n' "$MACOS_NOTARY_API_KEY_P8" > "$keyfile"
-    elif [[ -n "${MACOS_NOTARY_API_KEY_PATH:-}" && -f "${MACOS_NOTARY_API_KEY_PATH:-}" ]]; then
-        cp "$MACOS_NOTARY_API_KEY_PATH" "$keyfile"
-    else
-        echo "error: set MACOS_NOTARY_API_KEY_P8 (key contents) or MACOS_NOTARY_API_KEY_PATH (path to the .p8 file)" >&2
-        return 1
-    fi
-    chmod 600 "$keyfile"
-    if [[ ! -s "$keyfile" ]]; then
-        echo "error: resolved an empty notarization API key" >&2
-        return 1
-    fi
-
-    echo "Submitting $(basename "$dmg_path") for notarization (contacts Apple; may take several minutes)"
-    if ! xcrun notarytool submit "$dmg_path" --key "$keyfile" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID" --wait; then
-        echo "error: notarytool submit failed; app and DMG are signed but not notarized" >&2
-        return 1
-    fi
-
+    # This function runs in an if condition, which disables Bash errexit.
     echo "Stapling notarization ticket to app and DMG"
-    xcrun stapler staple "$app_path"
-    xcrun stapler staple "$dmg_path"
-    xcrun stapler validate "$app_path"
-    xcrun stapler validate "$dmg_path"
-    spctl --assess --type execute -vv "$app_path"
-    spctl --assess --type open --context context:primary-signature -vv "$dmg_path"
+    xcrun stapler staple "$app_path" || return 1
+    xcrun stapler staple "$dmg_path" || return 1
+    xcrun stapler validate "$app_path" || return 1
+    xcrun stapler validate "$dmg_path" || return 1
+    spctl --assess --type execute -vv "$app_path" || return 1
+    spctl --assess --type open --context context:primary-signature -vv "$dmg_path" || return 1
 }
 
 echo "Signing nested code"
@@ -332,7 +338,7 @@ while IFS= read -r -d '' bundle; do
             ;;
     esac
     sign_code "$bundle"
-done < <(find "$APP_PATH/Contents" -type d \( -name '*.framework' -o -name '*.xpc' -o -name '*.app' \) -print0)
+done < <(find "$APP_PATH/Contents" -depth -type d \( -name '*.framework' -o -name '*.xpc' -o -name '*.app' \) -print0)
 
 if [[ -d "$PREVIEW_PATH" ]]; then
     sign_code "$PREVIEW_PATH" "$ROOT/src/macos_integration/entitlements.plist"
@@ -343,7 +349,7 @@ sign_code "$APP_PATH" "$ROOT/buildscripts/packaging/macOS/entitlements.plist"
 # the containing app's deep verification walks and validates it. Verify the
 # app seal and each executable payload directly; this avoids treating that
 # container-only diagnostic as a false release failure.
-codesign --verify --strict --verbose=2 "$APP_PATH"
+codesign --verify --strict --deep --verbose=2 "$APP_PATH"
 codesign --verify --strict --verbose=2 "$APP_EXECUTABLE"
 if [[ -f "$PREVIEW_PATH/Contents/MacOS/MuseScoreQuickLookPreviewExtension" ]]; then
     # `codesign --verify` on this XPC/Quick Look payload returns the same
@@ -366,11 +372,11 @@ DMG_PATH="$OUTPUT_DIR/MeloPresto-Score-${VERSION}-macos-arm64${DMG_SUFFIX}.dmg"
 VOLUME_NAME="MeloPrestoScore"
 
 echo "Creating headless DMG"
-hdiutil create -ov -size 650m -fs HFS+ -volname "$VOLUME_NAME" "$UNCOMPRESSED_DMG" >/dev/null
-ATTACH_OUTPUT="$(hdiutil attach -nobrowse "$UNCOMPRESSED_DMG")"
+hdiutil create -size 650m -fs HFS+ -volname "$VOLUME_NAME" "$UNCOMPRESSED_DMG" >/dev/null
+VOLUME="$(mktemp -d "$OUTPUT_DIR/mount.XXXXXX")"
+ATTACH_OUTPUT="$(hdiutil attach -nobrowse -mountpoint "$VOLUME" "$UNCOMPRESSED_DMG")"
 DEVICE="$(printf '%s\n' "$ATTACH_OUTPUT" | awk '/Apple_HFS/ {print $1; exit}')"
-VOLUME="/Volumes/$VOLUME_NAME"
-if [[ -z "$DEVICE" || ! -d "$VOLUME" ]]; then
+if [[ -z "$DEVICE" || ! -d "$VOLUME" || "$ATTACH_OUTPUT" != *"$VOLUME"* ]]; then
     echo "could not mount the generated DMG" >&2
     exit 1
 fi
@@ -378,7 +384,7 @@ ditto "$APP_PATH" "$VOLUME/MeloPresto Score.app"
 ln -s /Applications "$VOLUME/Applications"
 sync
 hdiutil detach "$DEVICE" >/dev/null
-hdiutil convert "$UNCOMPRESSED_DMG" -format UDZO -ov -o "$DMG_PATH" >/dev/null
+hdiutil convert "$UNCOMPRESSED_DMG" -format UDZO -o "$DMG_PATH" >/dev/null
 rm -f "$UNCOMPRESSED_DMG"
 
 if [[ -n "$SIGNING_IDENTITY" ]]; then
@@ -391,9 +397,7 @@ if [[ -n "$SIGNING_IDENTITY" ]]; then
         NOTARIZATION_STATUS="ACCEPTED"
         STAPLE_STATUS="STAPLED-VALIDATED"
     else
-        NOTARIZATION_STATUS="FAILED"
-        STAPLE_STATUS="SKIPPED"
-        echo "Notarization or stapling failed; app and DMG are Developer ID signed but not notarized." >&2
+        echo "Notarization, stapling or Gatekeeper assessment failed." >&2
         exit 1
     fi
 else

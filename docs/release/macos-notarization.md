@@ -32,7 +32,7 @@ shell script, or a GitHub secret.
 | `MELO_SPARKLE_KEYCHAIN_ACCOUNT` | Fallback: a local (non-1Password) Sparkle keychain account, if the key above is unset. |
 
 The notarization `.p8` is written to a mode-600 file under a private
-`mktemp` directory that is deleted by a `RETURN` trap as soon as notarization
+`mktemp` directory that is deleted by a subshell `EXIT` trap as soon as notarization
 finishes; it is never echoed, logged, or committed. The Sparkle private key
 is held only in a shell variable and piped directly into `sign_update`.
 
