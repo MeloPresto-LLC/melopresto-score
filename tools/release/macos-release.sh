@@ -111,7 +111,7 @@ if [[ "$(uname -s)" != "Darwin" ]]; then
     exit 2
 fi
 
-for command_name in cmake ninja macdeployqt codesign ditto hdiutil python3 shasum file security xcrun spctl; do
+for command_name in cmake ninja macdeployqt qtpaths sandbox-exec lsof codesign ditto hdiutil python3 shasum file security xcrun spctl; do
     if ! command -v "$command_name" >/dev/null 2>&1; then
         echo "required command not found: $command_name" >&2
         exit 2
@@ -199,7 +199,8 @@ macdeployqt "$STAGE_DIR/mscore.app" \
     -no-codesign \
     -libpath="$qt_libs" \
     -verbose=1 \
-    -qmldir="$ROOT/src/app" \
+    -qmldir="$ROOT/src" \
+    -qmlimport="$(qtpaths --query QT_INSTALL_QML)" \
     -executable="$STAGE_DIR/mscore.app/Contents/PlugIns/MuseScoreQuickLookPreviewExtension.appex/Contents/MacOS/MuseScoreQuickLookPreviewExtension"
 
 # Keep the Qt QML namespace isolated from VST3 plugins, matching the existing
@@ -366,6 +367,10 @@ codesign --verify --strict --verbose=2 "$APP_EXECUTABLE"
 codesign --verify --strict --deep --verbose=2 "$PREVIEW_PATH"
 
 python3 "$ROOT/tools/melo/check_score_identity.py" --app "$APP_PATH" --require-preview
+
+# AppWindow.qml lives in src/appshell. A scan limited to src/app left
+# the signed application unable to load QtQuick.Controls.
+bash "$ROOT/tools/release/check-macos-pairing.sh" "$APP_PATH" "$OUTPUT_DIR/pairing-startup"
 
 echo "Headless launch check"
 env -u QT_QPA_PLATFORM "$APP_EXECUTABLE" --version > "$OUTPUT_DIR/version.txt" 2>&1
