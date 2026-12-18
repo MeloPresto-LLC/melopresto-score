@@ -13,8 +13,8 @@
 # Usage:
 #   tools/capture-network-macos.sh <binary-path> <duration-seconds>
 #
-# Writes everything under /private/tmp/bobmu-row3/capture/: the per-second
-# lsof samples, a de-duplicated endpoint list, and the fake-home tree used.
+# Use CAPTURE_DIR for samples, endpoint lists and the isolated home directory.
+# By default, create a fresh directory under the system temporary directory.
 
 set -uo pipefail
 
@@ -22,9 +22,10 @@ binary_path="${1:?usage: $0 <binary-path> <duration-seconds>}"
 duration="${2:?usage: $0 <binary-path> <duration-seconds>}"
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-workdir="/private/tmp/bobmu-row3/capture"
-fake_home="/private/tmp/bobmu-row3/fake-home"
-testscore="/private/tmp/bobmu-row3/testscore.mscz"
+capture_dir="${CAPTURE_DIR:-$(mktemp -d "${TMPDIR:-/tmp}/score-capture.XXXXXX")}" || exit 1
+workdir="$capture_dir/capture"
+fake_home="$capture_dir/fake-home"
+testscore="$capture_dir/testscore.mscz"
 
 mkdir -p "$workdir" "$fake_home/Library/Application Support" "$fake_home/Library/Preferences" "$fake_home/Library/Caches"
 [[ -f "$testscore" ]] || cp "$root/demos/Amazing_grace.mscz" "$testscore"
@@ -100,7 +101,7 @@ grep -E ' (TCP|UDP) ' "$samples_file" \
 echo "(empty above means no network connection/listener was ever observed for this process)"
 echo
 echo "=== log stream (com.apple.network subsystem, this pid only) line count ==="
-grep -v '^Filtering the log data using ' "$log_file" | grep -v '^$' | wc -l
+grep -Evc '^Filtering the log data using |^$' "$log_file"
 echo "(0 means the unified log never recorded a network event attributed to this pid)"
 echo
 echo "Full lsof samples: $samples_file"

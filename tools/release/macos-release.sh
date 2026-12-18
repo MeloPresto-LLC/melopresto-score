@@ -15,13 +15,12 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-DEFAULT_MELO_ROOT="/Users/jim/Developer/MeloPresto/Core/melopresto-alpha-cdd1611c05fa"
-BUILD_DIR="${MACOS_RELEASE_BUILD_DIR:-/private/tmp/bobmu-macrc/build}"
-OUTPUT_DIR="${MACOS_RELEASE_OUTPUT_DIR:-/private/tmp/bobmu-macrc/out}"
-MELO_ROOT="${MELO_ROOT:-$DEFAULT_MELO_ROOT}"
+BUILD_DIR="${MACOS_RELEASE_BUILD_DIR:-$ROOT/build-macos-release}"
+OUTPUT_DIR="${MACOS_RELEASE_OUTPUT_DIR:-$BUILD_DIR/out}"
+MELO_ROOT="${MELO_ROOT:-$ROOT/melo-kernel}"
 SIGNING_IDENTITY="${MACOS_SIGNING_IDENTITY:-}"
 RELEASE_NOTES_URL="${MACOS_RELEASE_NOTES_URL:-https://melopresto.com/updates/score/1.0.0.html}"
-SPARKLE_SIGN_UPDATE="${MELO_SPARKLE_SIGN_UPDATE:-/Users/jim/Developer/MeloPresto/tools/sparkle/bin/sign_update}"
+SPARKLE_SIGN_UPDATE="${MELO_SPARKLE_SIGN_UPDATE:-$(command -v sign_update || true)}"
 SPARKLE_KEYCHAIN_ACCOUNT="${MELO_SPARKLE_KEYCHAIN_ACCOUNT:-melopresto-score}"
 NOTARY_KEY_ID="${MACOS_NOTARY_KEY_ID:-}"
 NOTARY_ISSUER_ID="${MACOS_NOTARY_ISSUER_ID:-}"
@@ -43,7 +42,7 @@ signed appcast.xml, and writes SHA-256 hashes.
 Options:
   --build-dir DIR          CMake build directory
   --output-dir DIR         Artifact directory
-  --melo-root DIR          Alpha Core checkout (default is the pinned local path)
+  --melo-root DIR          Kernel checkout (default: MELO_ROOT or ./melo-kernel)
   --signing-identity ID    Developer ID Application identity; default is to
                            auto-detect one from the keychain via
                            `security find-identity -v -p codesigning`. Absent
@@ -106,6 +105,13 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
+# A release must never update or replace the selected checkout.
+python3 "$ROOT/tools/kernel/sync-kernel.py" verify --root "$MELO_ROOT"
+if [[ ! -d "$MELO_ROOT/Libraries/melo" ]]; then
+    echo "Missing Kernel workspace at $MELO_ROOT/Libraries/melo" >&2
+    exit 2
+fi
+
 if [[ "$(uname -s)" != "Darwin" ]]; then
     echo "macOS is required" >&2
     exit 2
@@ -129,11 +135,6 @@ if [[ -z "$SIGNING_IDENTITY" ]]; then
     if [[ -n "$SIGNING_IDENTITY" ]]; then
         echo "Auto-detected Developer ID identity from the keychain"
     fi
-fi
-
-if [[ ! -d "$MELO_ROOT" || ! -d "$MELO_ROOT/Libraries/melo" ]]; then
-    echo "MELO_ROOT must be the Alpha checkout containing Libraries/melo: $MELO_ROOT" >&2
-    exit 2
 fi
 
 if [[ ! -x "$SPARKLE_SIGN_UPDATE" ]]; then
@@ -222,7 +223,7 @@ normalize_sparkle_framework() {
     rm -rf "$framework/Versions/Current"
     ln -s B "$framework/Versions/Current"
     for entry in Autoupdate Headers Modules PrivateHeaders Resources Sparkle Updater.app XPCServices; do
-        rm -rf "$framework/$entry"
+        rm -rf "${framework:?}/$entry"
         ln -s "Versions/Current/$entry" "$framework/$entry"
     done
 }

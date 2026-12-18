@@ -16,7 +16,7 @@ git clone --branch melo/main https://github.com/MeloPresto-LLC/melopresto-score.
 cd melopresto-score
 ```
 
-The source depends on the MeloPresto Core library in the public Alpha repository. The [build guide](docs/SCORE-DEVELOPMENT.md) gives the exact Score and Core commits used in the hosted macOS check, and distinguishes that candidate from this branch.
+Score builds against the public MeloPresto Kernel revision in [kernel-pin.json](kernel-pin.json). Follow the [build guide](docs/SCORE-DEVELOPMENT.md) to fetch and verify it.
 
 ## Where things live
 

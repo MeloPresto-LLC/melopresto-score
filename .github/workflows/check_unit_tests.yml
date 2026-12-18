@@ -67,28 +67,13 @@ jobs:
       run: |
         bash ./buildscripts/ci/linux/setup.sh
 
-    - name: Read the public Kernel revision
-      id: core
+    - name: Fetch and verify the pinned Kernel
       shell: bash
-      run: |
-        pin=.github/melo-kernel.sha
-        if ! IFS= read -r ref < "$pin" || [[ ! "$ref" =~ ^[0-9a-f]{40}$ || $(wc -c < "$pin") -ne 41 ]]; then
-          echo "::error::Expected one lowercase 40-hex Kernel commit followed by LF"
-          exit 1
-        fi
-        echo "ref=$ref" >> "$GITHUB_OUTPUT"
-    - name: Check out the pinned public Kernel
-      uses: actions/checkout@v6
-      with:
-        repository: MeloPresto-LLC/melopresto
-        ref: ${{ steps.core.outputs.ref }}
-        path: melo-kernel
-        persist-credentials: false
+      run: python3 tools/kernel/sync-kernel.py sync
     - uses: dtolnay/rust-toolchain@stable
-    - name: Verify Kernel revision, bridge inputs and version
+    - name: Verify Kernel bridge inputs and version
       shell: bash
       run: |
-        test "$(git -C melo-kernel rev-parse HEAD)" = "${{ steps.core.outputs.ref }}"
         test -f melo-kernel/Libraries/melo/crates/melo-musescore-bridge/Cargo.toml
         test -d melo-kernel/sdk/realtime-export/profiles
         tools/check-music-system-version --other-repo melo-kernel

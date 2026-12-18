@@ -61,6 +61,7 @@ build.install610.prev
 /src/engraving/melo/score-link/target/
 
 # Downloaded dependencies
+/melo-kernel/
 **/_deps/*
 
 # Translations

@@ -2,7 +2,7 @@
 # MuseScore-Studio-CLA-applies
 #
 # MeloStaff Milestone 1 — build and link the melo-musescore-bridge Rust
-# staticlib from an explicit JiMS Kernel checkout. Fails clearly when the
+# staticlib from an explicit MeloPresto Kernel checkout. Fails clearly when the
 # checkout, cargo, or the built ABI is missing; never vendors Rust build
 # outputs into this repository.
 
@@ -15,9 +15,24 @@ function(setup_melo_bridge target)
     endif()
     if (NOT MELO_ROOT)
         message(FATAL_ERROR
-                "Set -DMELO_ROOT=<path> or MELO_ROOT to the reviewed MeloPresto Core checkout.")
+                "Set -DMELO_ROOT=<path> or MELO_ROOT to the pinned Kernel checkout. Run tools/kernel/sync-kernel.py sync first.")
     endif()
     set(MELO_ROOT "${MELO_ROOT}" CACHE PATH "MeloPresto Kernel checkout used by this build")
+    # Check before configure-time Cargo builds and again on incremental Release builds.
+    string(TOUPPER "${CMAKE_BUILD_TYPE}" build_type)
+    if (build_type MATCHES "^(RELEASE|RELWITHDEBINFO|MINSIZEREL)$" OR CMAKE_CONFIGURATION_TYPES)
+        find_package(Python3 REQUIRED COMPONENTS Interpreter)
+        set(verify_kernel "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../../../tools/kernel/sync-kernel.py"
+            verify --root "${MELO_ROOT}")
+        if (NOT CMAKE_CONFIGURATION_TYPES)
+            execute_process(COMMAND ${verify_kernel} COMMAND_ERROR_IS_FATAL ANY)
+        endif()
+        add_custom_target(verify_melo_kernel
+            COMMAND "$<$<CONFIG:Release,RelWithDebInfo,MinSizeRel>:${verify_kernel}>"
+            COMMAND_EXPAND_LISTS VERBATIM)
+    endif()
+
     set(MELO_WORKSPACE "${MELO_ROOT}/Libraries/melo")
     set(MELO_BRIDGE_CRATE "${MELO_WORKSPACE}/crates/melo-musescore-bridge")
 
@@ -90,6 +105,9 @@ function(setup_melo_bridge target)
         BYPRODUCTS "${MELO_BRIDGE_LIB}"
         COMMENT "Checking the selected MeloPresto Kernel bridge"
         VERBATIM)
+    if (TARGET verify_melo_kernel)
+        add_dependencies(melo_bridge_build verify_melo_kernel)
+    endif()
     add_dependencies(melo_musescore_bridge melo_bridge_build)
     add_dependencies(${target} melo_bridge_build)
     add_custom_target(melo_score_link_build

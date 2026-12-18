@@ -109,7 +109,7 @@ def workflow_environment(workspace: Path) -> dict[str, str]:
         match = block and re.search(r"^    env:\n(?:      .*\n)*?      MELO_ROOT: (.+)$", block[1], re.MULTILINE)
         if not match or match[1] != "${{ github.workspace }}/melo-kernel":
             fail(f"Missing job-level Kernel path in {filename}")
-        if "repository: MeloPresto-LLC/melopresto\n" not in block[1] or "path: melo-kernel\n" not in block[1]:
+        if "run: python3 tools/kernel/sync-kernel.py sync\n" not in block[1]:
             fail(f"Missing public Kernel checkout in {filename}")
     return {"MELO_ROOT": str(workspace / "melo-kernel")}
 

@@ -1,35 +1,57 @@
 # Build and test MeloPresto Score
 
-Score uses two checkouts: this repository and the shared Core code in [MeloPresto Alpha](https://github.com/MeloPresto-LLC/melopresto-alpha). Clone both from their public GitHub URLs; no private credential is needed for the verified builds. Point CMake’s `MELO_ROOT` at the Alpha checkout (the directory containing `Libraries/melo`), not at a Rust crate or a URL.
+Score uses the public [MeloPresto Kernel](https://github.com/MeloPresto-LLC/melopresto).
+The [Kernel pin](../kernel-pin.json) records the repository, source branch and full commit
+for this Score revision. CI, local Release builds and macOS packaging use that commit.
 
-## Reproduce the hosted Intel Mac Narrow Clef check
+## Get the Kernel
 
-| Input | Revision |
-| --- | --- |
-| Score, public merged revision | [`9797977da2053ee499459fe2ea78ba0d99e2e0ea`](https://github.com/MeloPresto-LLC/melopresto-score/tree/9797977da2053ee499459fe2ea78ba0d99e2e0ea) |
-| Public Alpha Core | [`cdd1611c05fa2feffbf45584bdad97c6ae7397ca`](https://github.com/MeloPresto-LLC/melopresto-alpha/tree/cdd1611c05fa2feffbf45584bdad97c6ae7397ca) |
-| Build and smoke checks | [GitHub Actions job 148252412075](https://github.com/MeloPresto-LLC/melopresto-score/actions/runs/48289351301/job/148252412075) |
+From the Score repository root, run these commands with Git and Python 3 installed.
 
-Check out those two revisions and follow the build steps below. The job built and installed Score, exported a MusicXML score to PDF, imported Melo-MEI and a four-note MIDI example, and passed both Narrow Clef checks, including partial staff closures. GitHub marked the job failed after the runner disconnected during cleanup; the build and all listed checks had already passed. The tested commit was [`d931702`](https://github.com/MeloPresto-LLC/melopresto-score/commit/d931702c41cb155bcc095b6bddc9be4539a78ed2); the merged revision above has the identical Git tree.
+```sh
+export MELO_ROOT="$PWD/melo-kernel"
+python3 tools/kernel/sync-kernel.py sync
+```
 
-Use Xcode command-line tools, Git, CMake, Ninja, stable Rust with Cargo, and Qt **6.10.2** desktop with Qt 5 Compatibility, Network Authorization, Shader Tools, and WebSockets. The earlier [Apple silicon build](https://github.com/MeloPresto-LLC/melopresto-score/actions/runs/48225264999) used an older Score revision and does not verify the Narrow Clef. These checks do not produce a signed installer.
+The [helper](../tools/kernel/sync-kernel.py) fetches the exact commit, checks it out
+with a detached HEAD and verifies it. No GitHub account is needed. The default
+directory is `melo-kernel` under Score. To keep the checkout elsewhere, set
+`MELO_ROOT` to an absolute path before running the helper. Use a dedicated directory.
+Run `sync` again when the pin changes.
 
-## Build from source
+To check an existing checkout offline without switching revisions, run
+`python3 tools/kernel/sync-kernel.py verify`. A different HEAD or changes to
+tracked Kernel files stop a Release build. Save any local work before syncing.
+Use a Debug build to develop against local Kernel edits.
 
-For a Score revision that contains `MELO_PUBLIC_ALPHA`, check out the full Core SHA in [the Alpha pin](../.github/alpha-core.sha). Use the macOS prerequisites above, set `MELO_ROOT` to the absolute path of that public checkout, and build in a new directory:
+## Build on macOS
+
+Install Xcode command-line tools, CMake, Ninja, stable Rust with Cargo, and Qt
+**6.10.2** desktop with Qt 5 Compatibility, Network Authorization, Shader Tools,
+and WebSockets. In the same shell, run the following commands.
 
 ```sh
 cmake -S . -B build-alpha -G Ninja \
   -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$(qtpaths --query QT_INSTALL_PREFIX)" \
   -DCMAKE_INSTALL_PREFIX="$PWD/install-alpha" -DMELO_PUBLIC_ALPHA=ON \
   -DMUSE_MODULE_VST=ON -DMELO_ROOT="$MELO_ROOT"
-cmake --build build-alpha --target mscore translations --parallel 3
+cmake --build build-alpha --target MuseScoreStudio translations --parallel 3
 cmake --install build-alpha
 ```
 
-This mode leaves out two upstream music/text font families. AAC audio and MP4 video export are available; MP4 uses a compatible local FFmpeg installation, which Score does not bundle. A manual installation is not a signed downloadable release. Test the installed build by importing a score and exporting PDF. If you use the current branch rather than the pinned pair above, record the Score and Core revisions you built.
+This mode omits two upstream font families. MP4 export requires a compatible local
+FFmpeg installation. Test the installed build by importing a score and exporting PDF.
+For signed packages, follow the [macOS release guide](release/macos-notarization.md).
+
+## Earlier macOS checks
+
+The [Intel Mac Narrow Clef job](https://github.com/MeloPresto-LLC/melopresto-score/actions/runs/48289351301/job/148252412075)
+built and installed an earlier Score revision, exported MusicXML to PDF, imported
+Melo-MEI and MIDI, and passed both Narrow Clef checks before the runner disconnected
+during cleanup. The [merged Score source](https://github.com/MeloPresto-LLC/melopresto-score/tree/9797977da2053ee499459fe2ea78ba0d99e2e0ea)
+and job log provide historical context. The [earlier Apple silicon build](https://github.com/MeloPresto-LLC/melopresto-score/actions/runs/48225264999)
+predates the Narrow Clef checks.
 
 ## Keep test outputs out of source
 
 Run native test executables through [tools/run-tests.sh](../tools/run-tests.sh). That wrapper gives them a scratch working directory beneath the build folder, so generated screenshots and score comparisons do not appear at the repository root. Test inputs live alongside the responsible test suites. The archival [generated output directory](../test/generated-outputs/) is not an input collection.
-

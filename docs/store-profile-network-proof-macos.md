@@ -14,16 +14,16 @@ talks to.
 
 | | |
 |---|---|
-| Repo / branch | `melopresto-score`, `codex/score-store-network-defaults-20261215` |
-| Commit | `abed9d0030` (proof commit; later result/report commit may follow) |
-| CMake configure | `-DMELO_SCORE_STORE_BUILD=ON -DMUSESCORE_BUILD_CONFIGURATION=app -DMUSE_APP_BUILD_MODE=release -DCMAKE_OSX_ARCHITECTURES=arm64 -DMELO_ROOT=/Users/jim/Developer/MeloPresto/Core/melopresto-alpha-cdd1611c05fa` |
-| Build dir | `/private/tmp/bobmu-row3/build` |
-| Binary used for capture | `/private/tmp/bobmu-row3/install/mscore.app/Contents/MacOS/mscore` |
+| Repository | `melopresto-score` |
+| Commit | `abed9d0030` |
+| CMake configure | `-DMELO_SCORE_STORE_BUILD=ON -DMUSESCORE_BUILD_CONFIGURATION=app -DMUSE_APP_BUILD_MODE=release -DCMAKE_OSX_ARCHITECTURES=arm64 -DMELO_ROOT="$MELO_ROOT"` |
+| Build dir | `$CAPTURE_DIR/build` |
+| Binary used for capture | `$CAPTURE_DIR/install/mscore.app/Contents/MacOS/mscore` |
 | SHA-256 | `90edf60f0518c6c8323d62b5c3c98ceaf58faa6ae9a56ab9e7b9ca91d35d827d` |
 
 ## Isolation: why `CFFIXED_USER_HOME`, not `$HOME`
 
-The task requires testing with a clean profile that never touches Jim's real
+The task requires testing with a clean profile that never touches the user's
 MuseScore/MeloPresto settings. The obvious approach, overriding the `HOME`
 environment variable, **does not work on macOS** for a Qt app: Score's
 settings go through `QSettings` with the platform-native format on macOS
@@ -33,18 +33,18 @@ settings go through `QSettings` with the platform-native format on macOS
 
 ```
 $ /tmp/home_test                                  # built from a 6-line NSHomeDirectory() probe
-NSHomeDirectory: /Users/jim
+NSHomeDirectory: <user-home>
 $ HOME=/tmp/fake /tmp/home_test
-NSHomeDirectory: /Users/jim                       # unchanged - would have written into Jim's real ~/Library
+NSHomeDirectory: <user-home>                       # unchanged - would have written into the user's ~/Library
 $ CFFIXED_USER_HOME=/tmp/fake /tmp/home_test
 NSHomeDirectory: /tmp/fake                        # this is the one that actually redirects it
 ```
 
 So the capture below launches the binary with both `HOME` and
 `CFFIXED_USER_HOME` set to a fresh, empty, repo-external directory
-(`/private/tmp/bobmu-row3/fake-home`), which is the combination that
+(`$CAPTURE_DIR/fake-home`), which is the combination that
 actually redirects `QStandardPaths`/`CFPreferences`/`NSHomeDirectory` away
-from `/Users/jim`. Nothing under `/Users/jim/Library` was created, modified,
+from `<user-home>`. Nothing under `<user-home>/Library` was created, modified,
 or read by this test run (verified by listing it before and after - see
 below).
 
@@ -52,7 +52,7 @@ below).
 
 `tools/capture-network-macos.sh <binary> <duration-seconds>`:
 
-1. Creates `/private/tmp/bobmu-row3/fake-home` (a throwaway `Library/{Application
+1. Creates `$CAPTURE_DIR/fake-home` (a throwaway `Library/{Application
    Support,Preferences,Caches}` tree) and a scratch copy of
    `demos/Amazing_grace.mscz`.
 2. Launches the binary directly (not via `open`, which can reset the
@@ -85,33 +85,39 @@ Run for the full task-specified duration:
 tools/capture-network-macos.sh "<path-to-binary>" 600
 ```
 
-## Commands actually run
+## Capture commands
+
+Paths in this historical record are abbreviated. `CAPTURE_DIR` refers to the
+scratch directory and `MELO_ROOT` to the checkout used for the recorded build.
+For a new build, [fetch the pinned Kernel](SCORE-DEVELOPMENT.md#get-the-kernel)
+before configuring Score.
 
 ```sh
-/opt/homebrew/bin/cmake -S /private/tmp/melo-score-store-network-defaults \
-  -B /private/tmp/bobmu-row3/build -G Ninja \
+export CAPTURE_DIR="$(mktemp -d)"
+cmake -S . \
+  -B "$CAPTURE_DIR/build" -G Ninja \
   -DMELO_SCORE_STORE_BUILD=ON -DMUSESCORE_BUILD_CONFIGURATION=app \
   -DMUSE_APP_BUILD_MODE=release -DCMAKE_OSX_ARCHITECTURES=arm64 \
-  -DMELO_ROOT=/Users/jim/Developer/MeloPresto/Core/melopresto-alpha-cdd1611c05fa
+  -DMELO_ROOT="$MELO_ROOT"
 # exit 0
 
-/opt/homebrew/bin/ninja -C /private/tmp/bobmu-row3/build -j3
+ninja -C "$CAPTURE_DIR/build" -j3
 # exit 0
 
-/opt/homebrew/bin/cmake --install /private/tmp/bobmu-row3/build \
-  --prefix /private/tmp/bobmu-row3/install
+cmake --install "$CAPTURE_DIR/build" \
+  --prefix "$CAPTURE_DIR/install"
 # exit 0
 
 bash tools/capture-network-macos.sh \
-  /private/tmp/bobmu-row3/install/mscore.app/Contents/MacOS/mscore 600
-# exit 0 (recorded in /private/tmp/bobmu-row3/capture-exit.txt)
+  "$CAPTURE_DIR/install/mscore.app/Contents/MacOS/mscore" 600
+# exit 0 (recorded in $CAPTURE_DIR/capture-exit.txt)
 ```
 
 ## Results
 
 ### Distinct remote endpoints observed (lsof)
 
-`/private/tmp/bobmu-row3/capture/endpoints.txt` is empty (0 lines).
+`$CAPTURE_DIR/capture/endpoints.txt` is empty (0 lines).
 The raw samples contained only the app's expected local UDP listener on
 `*:5504`; the parser excludes listeners and loopback/local endpoints from the
 remote-endpoint list.
@@ -120,13 +126,13 @@ remote-endpoint list.
 
 0 events (the only raw line is `log stream`'s filtering banner).
 
-### Jim's real home directory, before/after
+### User's home directory, before/after
 
 ```sh
 $ find ~/Library/Preferences ~/Library/'Application Support' ...
 # before and after snapshots were taken. Existing preferences were not
 # modified (their mtimes remained 03:05/03:04/14:31); the capture process wrote
-# its application log under /private/tmp/bobmu-row3/fake-home instead.
+# its application log under $CAPTURE_DIR/fake-home instead.
 ```
 
 ## Interpretation
@@ -145,13 +151,13 @@ $ find ~/Library/Preferences ~/Library/'Application Support' ...
   built-in CLI batch converter at +60s (PDF) and +120s (MusicXML). It does not
   simulate every menu action a human could take (e.g. manually opening the
   Muse Sounds browser panel - see `tools/store-profile-audit.sh` section 4,
-  which is intentionally still linked and flagged for Jim's decision rather
+  which is intentionally still linked and flagged for review rather
   than exercised/blocked here).
 - `sudo tcpdump` was not needed and not used: `lsof` (own-user process,
   no elevation required) and `log stream` (unified log, readable by the
   invoking user without elevation) were sufficient to see every connection
   attempt. If a future reviewer wants a packet-level capture instead, the one
-  command that would need Jim's one-time approval is:
+  command that would need administrator privileges is:
   `sudo tcpdump -i any -n host not 127.0.0.1 and not ::1`
   (run for the same duration, same binary). Not required here because lsof/
   log stream already give complete endpoint visibility for a single
