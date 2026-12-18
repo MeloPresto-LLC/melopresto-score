@@ -22,7 +22,7 @@
 BUILD_TOOLS=$HOME/build_tools
 source $BUILD_TOOLS/environment.sh
 
-cd build.debug
+cd build.debug || exit 1
 
 export GTEST_OUTPUT=xml:test-results
 export GTEST_COLOR=1
@@ -34,4 +34,8 @@ export QT_QPA_PLATFORM=minimal:enable_fonts
 # if AddressSanitizer was used, disable leak detection
 export ASAN_OPTIONS=detect_leaks=0:new_delete_type_mismatch=0
 
-ctest -V
+if [[ ${1:-} == --check-output ]]; then
+    python3 ../buildscripts/tests/check_output.py
+else
+    ctest -V
+fi

@@ -386,13 +386,12 @@ bool Mnx_Tests::compareWithMscxReference(Score* score, const String& referencePa
                                          bool normalizeChordStemDirection)
 {
 #if MUE_MNX_WRITE_REFS
-    const String referenceAbsPath = ScoreRW::rootPath() + u"/" + referencePath;
-    const io::path_t referenceDir = io::dirpath(referenceAbsPath);
+    const io::path_t referenceDir = io::dirpath(referencePath);
     io::Dir dir(referenceDir);
     if (!dir.exists()) {
         io::Dir::mkpath(referenceDir);
     }
-    return ScoreRW::saveScore(score, referenceAbsPath);
+    return ScoreRW::saveScore(score, referencePath);
 #else
     auto buffer = io::Buffer::opened(io::IODevice::WriteOnly);
 

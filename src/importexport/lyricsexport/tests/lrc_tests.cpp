@@ -56,7 +56,7 @@ void Lrc_Tests::lrcTest(const char* file, bool enhancedLrc)
 
     // Flag to be turned on to generate the test reference lrc files
     if constexpr (s_generateReferenceFile) {
-        bool res = exportFunc(score, ScoreRW::rootPath() + u"/" + LRC_DIR + fileName + u"_ref.lrc", enhancedLrc);
+        bool res = exportFunc(score, fileName + u"_ref.lrc", enhancedLrc);
         EXPECT_TRUE(res);
         return;
     }
