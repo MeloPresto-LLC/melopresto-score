@@ -1,0 +1,40 @@
+name: Developer Certificate of Origin
+
+# Every commit in a pull request must carry a Signed-off-by trailer (see
+# CONTRIBUTING.md). This is a small, self-contained script rather than a
+# third-party action: it needs no network access and no secrets, so it
+# stays fork-safe by construction.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  dco:
+    name: Signed-off-by on every commit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Check every commit for a Signed-off-by trailer
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          git rev-parse --verify "$BASE_SHA" >/dev/null
+          git rev-parse --verify "$HEAD_SHA" >/dev/null
+          missing=0
+          while read -r sha; do
+            [ -z "$sha" ] && continue
+            message="$(git log -1 --format=%B "$sha")"
+            if ! printf '%s\n' "$message" | grep -qE '^Signed-off-by: .+ <[^<> ]+@[^<> ]+>$'; then
+              echo "::error::Commit $sha is missing a Signed-off-by trailer. Run: git rebase --signoff $BASE_SHA then force-push."
+              missing=1
+            fi
+          done < <(git rev-list --no-merges "$BASE_SHA..$HEAD_SHA")
+          exit "$missing"
