@@ -25,8 +25,8 @@
 // pre-EID inline spanner format. read500's reading code has been temporarily
 // reverted (see git commit 3f8a08bbfd) to the pre-EID connector-based reader
 // so that it can still parse these files; the writer is unmodified
-// (current/new EID format), so a plain load+resave upgrades the fixture in
-// place.
+// (current/new EID format), so a plain load+resave writes an upgraded copy in
+// the test output directory.
 //
 // Driven one file at a time (via the MIGRATE_FILE env var, an absolute path)
 // from an external shell loop so that a hard abort() on one problem fixture
@@ -34,6 +34,7 @@
 
 #include <gtest/gtest.h>
 
+#include "global/io/path.h"
 #include "utils/scorerw.h"
 
 #include "log.h"
@@ -54,7 +55,7 @@ TEST(Engraving_SpannerMigration, ConvertOldFormatFixture)
     MasterScore* score = ScoreRW::readScore(absPath, /*isAbsolutePath*/ true);
     ASSERT_TRUE(score) << absPath.toStdString();
 
-    bool saveOk = ScoreRW::saveScore(score, absPath);
+    bool saveOk = ScoreRW::saveScore(score, muse::io::filename(absPath).toString());
     EXPECT_TRUE(saveOk) << absPath.toStdString();
 
     delete score;

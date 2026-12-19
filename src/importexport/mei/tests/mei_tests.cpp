@@ -73,7 +73,7 @@ void Mei_Tests::meiReadTest(const char* file)
 
     // Flag to be turned on to generate the test reference .mscx files from the .mei
     if (s_generateReferenceFile) {
-        bool res = ScoreRW::saveScore(score, ScoreRW::rootPath() + u"/" + MEI_DIR + fileName + u".mscx");
+        bool res = ScoreRW::saveScore(score, fileName + u".mscx");
         EXPECT_TRUE(res);
         return;
     }
