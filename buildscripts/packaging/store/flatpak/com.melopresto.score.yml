@@ -42,6 +42,13 @@
 #     MELO_SCORE_STORE_BUILD profile (tools/check-store-profile.sh) already
 #     verifies the built binary contains no musescore.com or audio.com
 #     endpoint regardless of this grant.
+#   - Unit tests are disabled (-DMUSE_ENABLE_UNIT_TESTS=OFF, which defaults ON
+#     in MuseDeclareOptions.cmake even for MUSESCORE_BUILD_CONFIGURATION=app),
+#     parallelism is capped at 2 jobs for both CMake/Ninja and Cargo inside
+#     the build sandbox, and Release flags append -g0 to override the SDK's
+#     default -g. Together these avoid compiling dozens of statically linked
+#     test binaries and keep peak memory and build-tree disk usage within
+#     hosted CI runner limits.
 app-id: com.melopresto.score
 runtime: org.kde.Platform
 runtime-version: '6.10'
@@ -70,6 +77,9 @@ modules:
     buildsystem: simple
     build-options:
       append-path: /usr/lib/sdk/rust-stable/bin
+      env:
+        CMAKE_BUILD_PARALLEL_LEVEL: "2"
+        CARGO_BUILD_JOBS: "2"
       build-args:
         - --share=network
     sources:
@@ -88,14 +98,17 @@ modules:
         python3 tools/kernel/sync-kernel.py verify --root "$MELO_ROOT"
         cmake -S . -B build -G Ninja \
           -DCMAKE_BUILD_TYPE=Release \
+          -DCMAKE_C_FLAGS_RELEASE="-O2 -DNDEBUG -g0" \
+          -DCMAKE_CXX_FLAGS_RELEASE="-O2 -DNDEBUG -g0" \
           -DCMAKE_INSTALL_PREFIX=/app \
           -DMUSESCORE_BUILD_CONFIGURATION=app \
           -DMELO_SCORE_STORE_BUILD=ON \
           -DMUE_DOWNLOAD_SOUNDFONT=OFF \
+          -DMUSE_ENABLE_UNIT_TESTS=OFF \
           -DMUSE_MODULE_AUDIO_EXPORT=OFF \
           -DMUSE_APP_INSTALL_SUFFIX=flatpak
         bash buildscripts/packaging/store/check-store-linkage.sh build
-        cmake --build build
+        cmake --build build --parallel 2
         bash tools/check-store-profile.sh build build/src/app/mscoreflatpak
         cmake --install build
         bash buildscripts/packaging/store/check-staged-package.sh /app
