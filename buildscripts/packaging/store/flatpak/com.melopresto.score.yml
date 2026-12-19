@@ -1,0 +1,106 @@
+# SPDX-License-Identifier: GPL-3.0-only
+#
+# MeloPresto Score Flatpak packaging candidate. CI builds this on a public
+# GitHub Actions runner to prove the sandboxed, offline-build shape works; it
+# is not submitted or published to Flathub. See ../../../../docs/hosted-store-candidates.md
+# for what this does and does not prove.
+#
+# Design choices (see that doc for the full rationale):
+#   - Runtime pinned to org.kde.Platform//6.8. Score requires Qt >= 6.8 (see
+#     buildscripts/cmake/SetupQt6.cmake) and supports up to 6.10; 6.8 is the
+#     oldest Flathub KDE runtime that satisfies the floor. CI itself builds
+#     against Qt 6.10.2 via aqt (see .github/workflows/ci-gates.yml); bump
+#     this runtime once a Flathub KDE runtime bundling 6.10.x ships, rather
+#     than guessing an unreleased runtime version now.
+#   - The MeloPresto Kernel is supplied as a local "dir" source, fetched by
+#     the workflow with tools/kernel/sync-kernel.py (the same pin and tool CI
+#     already uses) before flatpak-builder runs, so the Kernel checkout
+#     itself requires no network access from inside the build sandbox.
+#   - The melo-musescore-bridge and melo-score-link Rust crates still invoke
+#     `cargo build --locked` at CMake configure time (see
+#     src/engraving/melo/SetupMeloBridge.cmake) against a Cargo.lock that
+#     names crates.io dependencies. Flathub submissions must vendor these
+#     with flatpak-cargo-generator and build fully offline; this candidate
+#     instead allows network for this one module's build (--share=network in
+#     build-options below) and documents the vendoring step as follow-up
+#     work, rather than engineering a full offline Cargo vendor tree here.
+#   - finish-args carry no broad filesystem permission. Score's Qt file
+#     dialogs run under the KDE runtime's xdg-desktop-portal integration, so
+#     opening and saving scores anywhere the user picks works through the
+#     portal without a standing --filesystem grant. If installed-package
+#     testing shows the portal path does not cover a needed case, prefer
+#     narrowing to --filesystem=xdg-documents:rw and
+#     --filesystem=xdg-download:rw over a blanket --filesystem=home.
+#   - --share=network is also needed at runtime (not just at build time) for
+#     local MeloPresto Jammer device pairing over the LAN, matching the
+#     network/network-bind plugs already granted to the Snap candidate
+#     (buildscripts/packaging/store/snap.yaml.in). Flatpak has no "LAN-only"
+#     permission primitive, so this grants general network access; the
+#     MELO_SCORE_STORE_BUILD profile (tools/check-store-profile.sh) already
+#     verifies the built binary contains no musescore.com or audio.com
+#     endpoint regardless of this grant.
+app-id: com.melopresto.score
+runtime: org.kde.Platform
+runtime-version: '6.8'
+sdk: org.kde.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+# flatpak-builder resolves the extension above against the branch matching
+# runtime-version automatically; no separate version pin is needed here.
+command: mscoreflatpak
+
+finish-args:
+  - --share=ipc
+  - --share=network
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --socket=pulseaudio
+  - --device=dri
+
+cleanup:
+  - /include
+  - /lib/pkgconfig
+  - /share/man
+
+modules:
+  - name: melopresto-score
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin
+      build-args:
+        - --share=network
+    sources:
+      - type: dir
+        path: ../../../..
+      - type: dir
+        path: ../../../../melo-kernel
+        dest: melo-kernel
+    build-commands:
+      - |
+        set -euo pipefail
+        export MELO_ROOT="$PWD/melo-kernel"
+        export CARGO_HOME="$PWD/.flatpak-cargo-home"
+        export HOME="$PWD/.flatpak-home"
+        mkdir -p "$HOME"
+        python3 tools/kernel/sync-kernel.py verify --root "$MELO_ROOT"
+        cmake -S . -B build -G Ninja \
+          -DCMAKE_BUILD_TYPE=Release \
+          -DCMAKE_INSTALL_PREFIX=/app \
+          -DMUSESCORE_BUILD_CONFIGURATION=app \
+          -DMELO_SCORE_STORE_BUILD=ON \
+          -DMUE_DOWNLOAD_SOUNDFONT=OFF \
+          -DMUSE_MODULE_AUDIO_EXPORT=OFF \
+          -DMUSE_APP_INSTALL_SUFFIX=flatpak
+        bash buildscripts/packaging/store/check-store-linkage.sh build
+        cmake --build build
+        bash tools/check-store-profile.sh build build/src/app/mscoreflatpak
+        cmake --install build
+        bash buildscripts/packaging/store/check-staged-package.sh /app
+        install -Dm644 buildscripts/packaging/store/flatpak/com.melopresto.score.desktop \
+          /app/share/applications/com.melopresto.score.desktop
+        install -Dm644 buildscripts/packaging/store/flatpak/com.melopresto.score.metainfo.xml \
+          /app/share/metainfo/com.melopresto.score.metainfo.xml
+        install -Dm644 share/icons/melopresto/MeloPrestoScore.png \
+          /app/share/icons/hicolor/1024x1024/apps/com.melopresto.score.png
+        install -Dm644 share/icons/melopresto/MeloPrestoScore.svg \
+          /app/share/icons/hicolor/scalable/apps/com.melopresto.score.svg

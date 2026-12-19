@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=MeloPresto Score
+Comment=MeloPresto music notation editor
+Type=Application
+Exec=mscoreflatpak %F
+Icon=com.melopresto.score
+Terminal=false
+Categories=AudioVideo;Audio;Music;

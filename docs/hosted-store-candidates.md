@@ -32,3 +32,18 @@ editing/save/reopen/export, and local Jammer pairing on the respective OS.
 Run the Windows App Certification Kit on its **installed** approved-identity
 candidate; run the Linux test inside snapd strict confinement. CI never
 installs a production key or uploads a store release.
+
+## Flatpak candidate (Flathub)
+
+The **Score Flatpak candidate** workflow (`.github/workflows/score-flatpak-candidate.yml`) builds a Flatpak of Score on a public `ubuntu-24.04` runner, from the manifest and metadata under `buildscripts/packaging/store/flatpak/`. It runs on `workflow_dispatch` and on pull requests that touch that directory or the workflow file. Like the Snap and MSIX candidates above, this workflow carries no store credentials, signing keys, or publishing step, and nothing here is submitted to or published on Flathub.
+
+The manifest (`com.melopresto.score.yml`) builds Score with `-DMELO_SCORE_STORE_BUILD=ON` and `-DMUSE_MODULE_AUDIO_EXPORT=OFF`, the same store profile the Snap candidate uses, and runs the same `tools/check-store-profile.sh`, `check-store-linkage.sh` and `check-staged-package.sh` checks. It targets the `org.kde.Platform`/`org.kde.Sdk` runtime at version `6.8` — the oldest Flathub KDE runtime that meets Score's Qt >= 6.8 floor (CI itself builds against Qt 6.10.2; bump this runtime once a Flathub KDE runtime bundling 6.10.x ships). The pinned MeloPresto Kernel is fetched with the same `tools/kernel/sync-kernel.py` tool and pin file CI already uses, and supplied to the sandboxed build as a local directory source, so the Kernel checkout itself needs no network access inside the build sandbox.
+
+Two known gaps separate this candidate from a Flathub-ready submission:
+
+- The Rust bridge crates (`melo-musescore-bridge`, `melo-score-link`) still run `cargo build --locked` against crates.io at CMake configure time. This candidate allows network access for that one module's build (`--share=network` in the manifest's `build-options`); an actual submission must vendor those dependencies with `flatpak-cargo-generator` and build fully offline.
+- `finish-args` carry no broad filesystem permission. Score's file open/save dialogs are expected to go through the KDE runtime's `xdg-desktop-portal` integration; installed-package testing should confirm this before relying on it, and should prefer `--filesystem=xdg-documents:rw` / `--filesystem=xdg-download:rw` over `--filesystem=home` if a gap turns up.
+
+`--share=network` is also requested at runtime, matching the Snap candidate's `network`/`network-bind` plugs, for local MeloPresto Jammer device pairing over the LAN; Flatpak has no LAN-only permission primitive, and the store-profile checks above already verify the built binary contains no `musescore.com` or `audio.com` endpoint regardless of this grant.
+
+`buildscripts/packaging/store/flatpak/validate-flatpak-metadata.sh` checks that the manifest parses and that the app ID is consistent across the manifest, the MetaInfo file, and the desktop file; it runs `desktop-file-validate` and `appstreamcli validate` when those tools are installed and skips them with a clear message otherwise. The workflow runs this check, builds and bundles the Flatpak, lints it with `flatpak-builder-lint` (non-fatal for this candidate), installs the bundle and runs an offscreen `--long-version` smoke test, then uploads the bundle with `SHA256SUMS` and `SOURCES.txt` recording the Score and Kernel revisions. None of this proves the app works once actually installed from Flathub, nor exercises the Flathub review process itself; Flathub submission and installed-package testing remain separate, later steps.
