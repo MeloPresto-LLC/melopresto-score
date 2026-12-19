@@ -60,6 +60,7 @@ function download_appimage_release()
   mv "${appimage}" "${binary_name}"
 }
 
+if [[ "${MELO_APPDIR_ONLY:-0}" != 1 ]]; then
 if [[ ! -d $BUILD_TOOLS/appimagetool ]]; then
   mkdir $BUILD_TOOLS/appimagetool
   cd $BUILD_TOOLS/appimagetool
@@ -68,6 +69,7 @@ if [[ ! -d $BUILD_TOOLS/appimagetool ]]; then
 fi
 export PATH="$BUILD_TOOLS/appimagetool:$PATH"
 appimagetool --version
+fi
 
 function download_linuxdeploy_component()
 {
@@ -248,7 +250,7 @@ fi
 # APPIMAGEUPDATETOOL
 # Bundled uncompressed, to avoid creating a double layer of compression
 # (AppImage inside AppImage).
-if [[ "${UPDATE_INFORMATION}" ]]; then
+if [[ "${MELO_APPDIR_ONLY:-0}" != 1 && "${UPDATE_INFORMATION}" ]]; then
   if [[ ! -d $BUILD_TOOLS/appimageupdatetool ]]; then
     mkdir $BUILD_TOOLS/appimageupdatetool
     cd $BUILD_TOOLS/appimageupdatetool
@@ -333,6 +335,12 @@ done
 ##########################################################################
 # TURN APPDIR INTO AN APPIMAGE
 ##########################################################################
+
+# The confined Snap reuses dependencies, not the AppImage or its updater.
+if [[ "${MELO_APPDIR_ONLY:-0}" == 1 ]]; then
+  echo "AppDir ready for Snap assembly"
+  exit 0
+fi
 
 appimage="${APPIMAGE_NAME}" # name to use for AppImage file
 

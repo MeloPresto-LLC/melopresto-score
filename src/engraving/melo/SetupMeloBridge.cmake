@@ -17,6 +17,13 @@ function(setup_melo_bridge target)
         message(FATAL_ERROR
                 "Set -DMELO_ROOT=<path> or MELO_ROOT to the pinned Kernel checkout. Run tools/kernel/sync-kernel.py sync first.")
     endif()
+    # github.workspace (and other Windows-native inputs) arrive with backslashes.
+    # A raw backslash path embedded in generated cmake_install.cmake strings can
+    # misparse as an escape sequence (e.g. "D:\a\..." -> invalid escape '\a'),
+    # so normalize to CMake's forward-slash form before it is used anywhere else.
+    # (file(TO_CMAKE_PATH) is unsuitable: on Unix hosts it treats ':' as a
+    # PATH-list separator and would mangle the Windows drive letter.)
+    string(REPLACE "\\" "/" MELO_ROOT "${MELO_ROOT}")
     set(MELO_ROOT "${MELO_ROOT}" CACHE PATH "MeloPresto Kernel checkout used by this build")
     # Check before configure-time Cargo builds and again on incremental Release builds.
     string(TOUPPER "${CMAKE_BUILD_TYPE}" build_type)

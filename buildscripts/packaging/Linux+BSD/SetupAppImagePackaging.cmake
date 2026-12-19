@@ -45,7 +45,11 @@ if(${MUSE_APP_INSTALL_SUFFIX} MATCHES "portable") # Note: "portableanything" wou
 
     set(PORTABLE_INSTALL_NAME "${PORTABLE_INSTALL_NAME}-${ARCH}") # Append system architecture.
     set(CMAKE_INSTALL_PREFIX ${PORTABLE_INSTALL_PATH}/${PORTABLE_INSTALL_NAME}.AppDir) # E.g. "Muse-X.Y.Z-x86_64.AppDir"
-    execute_process(COMMAND echo ${CMAKE_INSTALL_PREFIX} OUTPUT_FILE PREFIX.txt)
+    # A relative OUTPUT_FILE resolves against the configuring process's own
+    # working directory, not CMAKE_BINARY_DIR, so callers that configure via
+    # `cmake -S <src> -B <build>` from outside <build> would otherwise miss
+    # this file entirely. Write it to an explicit, invocation-independent path.
+    execute_process(COMMAND echo ${CMAKE_INSTALL_PREFIX} OUTPUT_FILE ${CMAKE_BINARY_DIR}/PREFIX.txt)
 
     # Prepare portable scripts:
     configure_file(${CMAKE_CURRENT_LIST_DIR}/portable/AppRun.in AppRun @ONLY)

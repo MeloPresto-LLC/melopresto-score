@@ -70,6 +70,14 @@ TEST_F(Global_Concurrency_RingQueueTests, FixedSizeQueue)
             if (successCount == 10) {
                 break;
             }
+
+            if (!ok) {
+                // Producer and consumer race from the start here (unlike the
+                // Full/FullContinue cases below, which join the producer
+                // first). Yield so a busy/oversubscribed CI host still
+                // schedules the producer within the anti-freeze budget.
+                std::this_thread::yield();
+            }
         }
 
         EXPECT_EQ(successCount, 10);

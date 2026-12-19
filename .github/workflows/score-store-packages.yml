@@ -1,0 +1,91 @@
+name: Score store package candidates
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/score-store-packages.yml'
+      - 'kernel-pin.json'
+      - 'buildscripts/packaging/store/**'
+      - 'buildscripts/ci/linux/tools/make_appimage.sh'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  MELO_ROOT: ${{ github.workspace }}/melo-kernel
+  CMAKE_BUILD_PARALLEL_LEVEL: "3"
+  CARGO_BUILD_JOBS: "3"
+
+jobs:
+  candidate:
+    name: ${{ matrix.target }} candidate
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: msix
+            runner: windows-latest
+            artifact: score-windows-msix-candidate
+          - target: snap
+            runner: ubuntu-22.04
+            artifact: score-linux-snap-candidate
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fetch and verify the pinned Kernel
+        shell: bash
+        run: python3 tools/kernel/sync-kernel.py sync
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Verify Kernel bridge inputs and version
+        shell: bash
+        run: |
+          test -f melo-kernel/Libraries/melo/crates/melo-musescore-bridge/Cargo.toml
+          test -d melo-kernel/sdk/realtime-export/profiles
+          tools/check-music-system-version --other-repo melo-kernel
+          (cd melo-kernel/Libraries/melo && cargo metadata --locked --format-version 1 > /dev/null)
+      - name: Verify bridge configuration
+        if: runner.os == 'Linux'
+        run: python3 tools/test_melo_bridge_configure.py
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: 6.10.2
+          host: ${{ runner.os == 'Linux' && 'linux' || 'windows' }}
+          target: desktop
+          arch: ${{ runner.os == 'Linux' && 'linux_gcc_64' || 'win64_msvc2022_64' }}
+          modules: qt5compat qtnetworkauth qtshadertools qtwebsockets
+          cache: true
+      - name: Install Linux prerequisites
+        if: runner.os == 'Linux'
+        run: |
+          bash buildscripts/ci/linux/setup.sh
+          sudo apt-get install -y squashfs-tools
+          snap version
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: runner.os == 'Windows'
+      - name: Install Windows prerequisites
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: buildscripts\ci\windows\setup.bat
+      - name: Build and package Windows MSIX
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./buildscripts/packaging/store/package-msix.ps1
+      - name: Build and package Linux Snap
+        if: runner.os == 'Linux'
+        run: bash buildscripts/packaging/store/package-snap.sh
+      - name: Write build provenance and checksums
+        shell: bash
+        run: |
+          kernel_sha="$(git -C melo-kernel rev-parse HEAD)"
+          printf 'Score: %s\nKernel: %s\nScore source: https://github.com/MeloPresto-LLC/melopresto-score/tree/%s\nKernel source: https://github.com/MeloPresto-LLC/melopresto/tree/%s\nThese are unsigned CI candidates, not approved store downloads.\n' \
+            "$(git rev-parse HEAD)" "$kernel_sha" "$(git rev-parse HEAD)" "$kernel_sha" > store-artifacts/SOURCES.txt
+          python3 tools/hash-artifacts.py store-artifacts --output store-artifacts/SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: store-artifacts/
+          if-no-files-found: error

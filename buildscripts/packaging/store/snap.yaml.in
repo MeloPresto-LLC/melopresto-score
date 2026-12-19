@@ -1,0 +1,13 @@
+name: melopresto-score
+version: '@VERSION@'
+summary: MeloPresto Score music notation editor
+description: MeloPresto Score notation editor. CI candidate, not a store release.
+base: core22
+grade: devel
+confinement: strict
+architectures: [amd64]
+apps:
+  melopresto-score:
+    command: score-launcher
+    desktop: meta/gui/score.desktop
+    plugs: [desktop, desktop-legacy, x11, wayland, opengl, audio-playback, alsa, home, network, network-bind]

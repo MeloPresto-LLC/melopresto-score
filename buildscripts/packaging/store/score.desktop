@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=MeloPresto Score
+Comment=MeloPresto music notation editor
+Type=Application
+Exec=melopresto-score %F
+Icon=${SNAP}/meta/gui/icon.png
+Terminal=false
+Categories=AudioVideo;Audio;Music;
