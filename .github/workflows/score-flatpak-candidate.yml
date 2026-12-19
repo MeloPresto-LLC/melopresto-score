@@ -7,12 +7,16 @@ name: Score Flatpak candidate
 # and it carries no store credentials or signing keys. See
 # docs/hosted-store-candidates.md for what this does and does not prove.
 #
-# The build job runs inside the flatpak-github-actions project's KDE 6.8
-# container image rather than installing flatpak-builder directly on the
-# bare runner: recent Ubuntu runner images restrict the unprivileged user
-# namespaces that bubblewrap (which flatpak-builder uses to sandbox each
-# module's build) needs, and this image plus `options: --privileged` is the
-# documented, widely used workaround.
+# The build job runs inside the flatpak-github-actions project's generic
+# freedesktop-24.08 container image rather than installing flatpak-builder
+# directly on the bare runner: recent Ubuntu runner images restrict the
+# unprivileged user namespaces that bubblewrap (which flatpak-builder uses to
+# sandbox each module's build) needs, and this image plus
+# `options: --privileged` is the documented, widely used workaround. The
+# image does not bundle the org.kde.Platform//6.8 runtime the manifest
+# targets (its prebuilt KDE tags stop at 6.7); flatpak-builder's own
+# `--install-deps-from=flathub` fetches 6.8 from Flathub directly, which the
+# flatpak-builder action below passes by default.
 on:
   pull_request:
     paths:
@@ -41,7 +45,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     container:
-      image: bilelmoussaoui/flatpak-github-actions:kde-6.8
+      image: bilelmoussaoui/flatpak-github-actions:freedesktop-24.08
       options: --privileged
     steps:
       - uses: actions/checkout@v4
@@ -62,6 +66,9 @@ jobs:
           bundle: com.melopresto.score.flatpak
           manifest-path: buildscripts/packaging/store/flatpak/com.melopresto.score.yml
           cache-key: flatpak-builder-${{ github.sha }}
+          # We upload our own artifact below (bundle plus SHA256SUMS and
+          # SOURCES.txt), so skip the action's separate default upload.
+          upload-artifact: "false"
 
       - name: Lint with flatpak-builder-lint (non-fatal)
         run: |
