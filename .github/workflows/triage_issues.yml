@@ -1,69 +1,21 @@
 name: "Triage: Issues"
+
+# Inherited from upstream MuseScore Studio, where this workflow labelled new
+# issues, added them to upstream project boards, and assigned upstream
+# maintainers using an upstream personal access token. This repository does
+# not use that token or those project boards, so the workflow is kept only
+# for manual runs and no longer reacts to issue activity. Issues here are
+# triaged by maintainers through the issue templates and labels.
+
 on:
-  issues:
-    types: [opened, labeled, unlabeled]
+  workflow_dispatch:
 
 permissions:
   issues: write
 
 jobs:
-  add_label:
-    if: github.event.action == 'opened'
+  triage:
     runs-on: ubuntu-slim
     steps:
-      - name: "Add label to issue"
-        uses: github/issue-labeler@v3.4
-        with:
-          repo-token: ${{ secrets.ADD_TO_PROJECT_PAT }}
-          configuration-path: ".github/issue_add_label_config.yml"
-          not-before: 2023-02-27T00:00:00Z
-          enable-versioned-regex: 0
-
-  add_to_projects:
-    if: github.event.action == 'labeled' && github.event.issue.state == 'open'
-    runs-on: ubuntu-slim
-    steps:
-      - name: "Engraving"
-        uses: actions/add-to-project@main
-        with:
-          project-url: https://github.com/orgs/musescore/projects/23
-          github-token: ${{ secrets.ADD_TO_PROJECT_PAT }}
-          labeled: engraving
-
-      - name: "Cloud saving/loading"
-        uses: actions/add-to-project@main
-        with:
-          project-url: https://github.com/orgs/musescore/projects/22
-          github-token: ${{ secrets.ADD_TO_PROJECT_PAT }}
-          labeled: cloud
-
-      - name: "MuseSounds"
-        uses: actions/add-to-project@main
-        with:
-          project-url: https://github.com/orgs/musescore/projects/21
-          github-token: ${{ secrets.ADD_TO_PROJECT_PAT }}
-          labeled: "MuseSounds"
-
-      - name: "VST"
-        uses: actions/add-to-project@main
-        with:
-          project-url: https://github.com/orgs/musescore/projects/20
-          github-token: ${{ secrets.ADD_TO_PROJECT_PAT }}
-          labeled: VST
-
-      - name: "Design tasks"
-        uses: actions/add-to-project@main
-        with:
-          project-url: https://github.com/orgs/musescore/projects/26
-          github-token: ${{ secrets.ADD_TO_PROJECT_PAT }}
-          labeled: "needs design"
-
-  assign:
-    if: (github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.issue.state == 'open'
-    runs-on: ubuntu-slim
-    steps:
-      - name: "Set assignees on issue"
-        uses: musescore/github_actions/assign-by-label@main
-        with:
-          github-token: ${{ secrets.ADD_TO_PROJECT_PAT }}
-          configuration-path: ".github/issue_assign_by_label_config.yml"
+      - name: "Explain manual triage"
+        run: echo "Issue triage in this repository is handled manually by maintainers."
