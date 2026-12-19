@@ -6,12 +6,15 @@
 # for what this does and does not prove.
 #
 # Design choices (see that doc for the full rationale):
-#   - Runtime pinned to org.kde.Platform//6.8. Score requires Qt >= 6.8 (see
-#     buildscripts/cmake/SetupQt6.cmake) and supports up to 6.10; 6.8 is the
-#     oldest Flathub KDE runtime that satisfies the floor. CI itself builds
-#     against Qt 6.10.2 via aqt (see .github/workflows/ci-gates.yml); bump
-#     this runtime once a Flathub KDE runtime bundling 6.10.x ships, rather
-#     than guessing an unreleased runtime version now.
+#   - Runtime pinned to org.kde.Platform//6.10. Score requires Qt >= 6.8 (see
+#     buildscripts/cmake/SetupQt6.cmake) and supports up to 6.10, so 6.10 is
+#     the newest and closest match to the Qt 6.10.2 CI itself builds against
+#     via aqt (see .github/workflows/ci-gates.yml). An earlier draft of this
+#     manifest pinned 6.8; Flathub already flags that branch end-of-life, and
+#     its Qt6 package does not ship the Qt6GuiPrivate CMake config that
+#     src/framework/dockwindow/thirdparty/KDDockWidgets needs when built with
+#     KDDockWidgets_QTQUICK=ON (src/framework/dockwindow/CMakeLists.txt
+#     forces that on). Bump this again once a newer runtime is current.
 #   - The MeloPresto Kernel is supplied as a local "dir" source, fetched by
 #     the workflow with tools/kernel/sync-kernel.py (the same pin and tool CI
 #     already uses) before flatpak-builder runs, so the Kernel checkout
@@ -41,7 +44,7 @@
 #     endpoint regardless of this grant.
 app-id: com.melopresto.score
 runtime: org.kde.Platform
-runtime-version: '6.8'
+runtime-version: '6.10'
 sdk: org.kde.Sdk
 sdk-extensions:
   - org.freedesktop.Sdk.Extension.rust-stable

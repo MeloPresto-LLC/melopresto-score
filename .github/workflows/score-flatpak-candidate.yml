@@ -13,9 +13,9 @@ name: Score Flatpak candidate
 # unprivileged user namespaces that bubblewrap (which flatpak-builder uses to
 # sandbox each module's build) needs, and this image plus
 # `options: --privileged` is the documented, widely used workaround. The
-# image does not bundle the org.kde.Platform//6.8 runtime the manifest
+# image does not bundle the org.kde.Platform//6.10 runtime the manifest
 # targets (its prebuilt KDE tags stop at 6.7); flatpak-builder's own
-# `--install-deps-from=flathub` fetches 6.8 from Flathub directly, which the
+# `--install-deps-from=flathub` fetches 6.10 from Flathub directly, which the
 # flatpak-builder action below passes by default.
 on:
   pull_request:
