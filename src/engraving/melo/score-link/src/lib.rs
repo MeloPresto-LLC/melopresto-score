@@ -30,6 +30,10 @@ const ALPN: &[u8] = b"melopresto-score/2";
 const TLS_NAME: &str = "score-pairing.invalid";
 const SECRET_BYTES: usize = 32;
 const MAX_FRAME: usize = 16 * 1024;
+// Match the UMP command limit enforced by the controller and Jammer.
+const MAX_COMMAND: usize = 256;
+const MAX_QUEUED_FRAMES: usize = 64;
+const MAX_QUEUED_BYTES: usize = 64 * 1024;
 const PAIRING_WINDOW: Duration = Duration::from_secs(5 * 60);
 const APP_IDLE: Duration = Duration::from_secs(30 * 60);
 const HEARTBEAT: Duration = Duration::from_secs(2);
@@ -90,10 +94,51 @@ impl std::fmt::Display for LinkError {
     }
 }
 
+// Leave subsequent commands in rustls until the caller consumes this one.
+struct CommandReader {
+    bytes: [u8; 2 + MAX_COMMAND],
+    used: usize,
+}
+
+impl CommandReader {
+    fn new() -> Self {
+        Self {
+            bytes: [0; 2 + MAX_COMMAND],
+            used: 0,
+        }
+    }
+
+    // None means a heartbeat. WouldBlock preserves a partial header or body.
+    fn read(&mut self, plain: &mut impl Read) -> Result<Option<Vec<u8>>, LinkError> {
+        loop {
+            let end = if self.used < 2 {
+                2
+            } else {
+                let length = usize::from(u16::from_be_bytes([self.bytes[0], self.bytes[1]]));
+                if length > MAX_COMMAND {
+                    return Err(LinkError::Protocol(
+                        "Jammer sent an oversized Score command",
+                    ));
+                }
+                if self.used == length + 2 {
+                    self.used = 0;
+                    return Ok((length != 0).then(|| self.bytes[2..2 + length].to_vec()));
+                }
+                length + 2
+            };
+            let count = plain.read(&mut self.bytes[self.used..end])?;
+            if count == 0 {
+                return Err(LinkError::Io(io::ErrorKind::UnexpectedEof.into()));
+            }
+            self.used += count;
+        }
+    }
+}
+
 struct Session {
     socket: TcpStream,
     tls: ServerConnection,
-    receive: Vec<u8>,
+    receive: CommandReader,
     send: VecDeque<Vec<u8>>,
     last_activity: Instant,
     last_peer: Instant,
@@ -105,6 +150,11 @@ impl Session {
     fn queue(&mut self, frame: &[u8]) -> Result<(), LinkError> {
         if frame.is_empty() || frame.len() > MAX_FRAME {
             return Err(LinkError::Protocol("invalid private Score frame size"));
+        }
+        if self.send.len() >= MAX_QUEUED_FRAMES
+            || self.send.iter().map(Vec::len).sum::<usize>() + frame.len() + 2 > MAX_QUEUED_BYTES
+        {
+            return Err(LinkError::Protocol("Score reply queue full"));
         }
         let mut encoded = Vec::with_capacity(frame.len() + 2);
         encoded.extend_from_slice(&(frame.len() as u16).to_be_bytes());
@@ -145,53 +195,6 @@ impl Session {
         Ok(())
     }
 
-    fn read_tls(&mut self) -> Result<(), LinkError> {
-        match self.tls.read_tls(&mut self.socket) {
-            Ok(0) => Err(LinkError::Io(io::ErrorKind::UnexpectedEof.into())),
-            Ok(_) => {
-                self.tls
-                    .process_new_packets()
-                    .map_err(|_| LinkError::Protocol("Jammer sent invalid encrypted data"))?;
-                let mut plain = [0u8; 4096];
-                loop {
-                    match self.tls.reader().read(&mut plain) {
-                        Ok(0) => break,
-                        Ok(count) => self.receive.extend_from_slice(&plain[..count]),
-                        Err(error) if would_block(&error) => break,
-                        Err(error) => return Err(error.into()),
-                    }
-                }
-                self.last_peer = Instant::now();
-                Ok(())
-            }
-            Err(error) if would_block(&error) => Ok(()),
-            Err(error) => Err(error.into()),
-        }
-    }
-
-    fn next_frame(&mut self) -> Result<Option<Vec<u8>>, LinkError> {
-        if self.receive.len() < 2 {
-            return Ok(None);
-        }
-        let length = usize::from(u16::from_be_bytes([self.receive[0], self.receive[1]]));
-        if length == 0 {
-            self.receive.drain(..2);
-            return Ok(None);
-        }
-        if length > MAX_FRAME {
-            return Err(LinkError::Protocol(
-                "Jammer sent an oversized private Score frame",
-            ));
-        }
-        if self.receive.len() < length + 2 {
-            return Ok(None);
-        }
-        let frame = self.receive[2..length + 2].to_vec();
-        self.receive.drain(..length + 2);
-        self.last_activity = Instant::now();
-        Ok(Some(frame))
-    }
-
     fn poll(&mut self) -> Result<Option<Vec<u8>>, LinkError> {
         let now = Instant::now();
         if now.saturating_duration_since(self.last_activity) >= APP_IDLE {
@@ -206,9 +209,26 @@ impl Session {
         }
         self.flush(now)?;
         for _ in 0..4 {
-            self.read_tls()?;
-            if let Some(frame) = self.next_frame()? {
-                return Ok(Some(frame));
+            match self.receive.read(&mut self.tls.reader()) {
+                Ok(frame) => {
+                    self.last_peer = now;
+                    if frame.is_some() {
+                        self.last_activity = now;
+                    }
+                    return Ok(frame);
+                }
+                Err(LinkError::Io(error)) if would_block(&error) => {}
+                Err(error) => return Err(error),
+            }
+            match self.tls.read_tls(&mut self.socket) {
+                Ok(0) => return Err(LinkError::Io(io::ErrorKind::UnexpectedEof.into())),
+                Ok(_) => {
+                    self.tls
+                        .process_new_packets()
+                        .map_err(|_| LinkError::Protocol("Jammer sent invalid encrypted data"))?;
+                }
+                Err(error) if would_block(&error) => break,
+                Err(error) => return Err(error.into()),
             }
         }
         Ok(None)
@@ -348,6 +368,51 @@ fn unadvertise(host: &mut Host) {
     }
 }
 
+// A single deadline covers all TLS and secret I/O, including partial reads.
+struct PairingIo<'a> {
+    socket: &'a mut TcpStream,
+    deadline: Instant,
+}
+
+impl PairingIo<'_> {
+    fn remaining(&self) -> io::Result<Duration> {
+        let remaining = self.deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        Ok(remaining)
+    }
+}
+
+impl Read for PairingIo<'_> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        self.socket.set_read_timeout(Some(self.remaining()?))?;
+        self.socket.read(buffer)
+    }
+}
+
+impl Write for PairingIo<'_> {
+    fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
+        self.socket.set_write_timeout(Some(self.remaining()?))?;
+        self.socket.write(buffer)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.socket.flush()
+    }
+}
+
+fn check_secret(reader: &mut impl Read, secret: &[u8; SECRET_BYTES]) -> Result<(), String> {
+    let mut offered = Zeroizing::new([0u8; SECRET_BYTES]);
+    reader
+        .read_exact(&mut *offered)
+        .map_err(|error| format!("pairing secret read: {error}"))?;
+    if !bool::from(offered.ct_eq(secret)) {
+        return Err("The Jammer pairing invitation was refused".into());
+    }
+    Ok(())
+}
+
 fn accept_session(
     mut socket: TcpStream,
     config: Arc<ServerConfig>,
@@ -357,31 +422,27 @@ fn accept_session(
     socket
         .set_nodelay(true)
         .map_err(|error| format!("socket nodelay: {error}"))?;
-    socket
-        .set_read_timeout(Some(Duration::from_secs(3)))
-        .map_err(|error| format!("socket read timeout: {error}"))?;
-    socket
-        .set_write_timeout(Some(Duration::from_secs(3)))
-        .map_err(|error| format!("socket write timeout: {error}"))?;
+    let deadline = expires.min(Instant::now() + Duration::from_secs(3));
+    let mut io = PairingIo {
+        socket: &mut socket,
+        deadline,
+    };
     let mut tls = ServerConnection::new(config).map_err(|error| format!("TLS setup: {error}"))?;
     while tls.is_handshaking() {
-        if Instant::now() >= expires {
+        if Instant::now() >= deadline {
             return Err("The Score pairing window expired".into());
         }
-        tls.complete_io(&mut socket)
+        tls.complete_io(&mut io)
             .map_err(tls_handshake_message)?;
     }
     if tls.alpn_protocol() != Some(ALPN) {
         return Err(TOO_OLD_PROTOCOL.into());
     }
-    let mut offered = [0u8; SECRET_BYTES];
     {
-        let mut stream = rustls::Stream::new(&mut tls, &mut socket);
-        stream
-            .read_exact(&mut offered)
-            .map_err(|error| format!("pairing secret read: {error}"))?;
-        if !bool::from(offered.ct_eq(&secret)) {
-            return Err("The Jammer pairing invitation was refused".into());
+        let mut stream = rustls::Stream::new(&mut tls, &mut io);
+        check_secret(&mut stream, &secret)?;
+        if Instant::now() >= deadline {
+            return Err("The Score pairing window expired".into());
         }
         stream
             .write_all(&[1])
@@ -397,7 +458,7 @@ fn accept_session(
     Ok(Session {
         socket,
         tls,
-        receive: Vec::with_capacity(4096),
+        receive: CommandReader::new(),
         send: VecDeque::new(),
         last_activity: now,
         last_peer: now,
@@ -516,8 +577,40 @@ fn input_text(value: *const c_char) -> Result<String, String> {
         .map_err(|_| "Score link address is not UTF-8".into())
 }
 
+#[cfg(not(panic = "unwind"))]
+compile_error!("Score link requires unwinding to contain panics at the C boundary");
+
+// Qt handles null strings and zero send results as failures. Cleanup is best
+// effort. A custom panic payload can itself panic on drop, so guard that too.
+fn ffi<T: Default>(call: impl FnOnce() -> T + std::panic::UnwindSafe) -> T {
+    std::panic::catch_unwind(call).unwrap_or_else(|payload| {
+        if let Err(nested) =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(payload)))
+        {
+            std::mem::forget(nested);
+        }
+        T::default()
+    })
+}
+
 #[no_mangle]
 pub extern "C" fn melo_score_link_arm(
+    address: *const c_char,
+    generator_cents: f64,
+    period_cents: f64,
+    reference_frequency_hz: f64,
+) -> *mut c_char {
+    ffi(|| {
+        arm(
+            address,
+            generator_cents,
+            period_cents,
+            reference_frequency_hz,
+        )
+    })
+}
+
+fn arm(
     address: *const c_char,
     generator_cents: f64,
     period_cents: f64,
@@ -561,6 +654,10 @@ pub extern "C" fn melo_score_link_arm(
 
 #[no_mangle]
 pub extern "C" fn melo_score_link_advertise(handle: u64, device_name: *const c_char) -> *mut c_char {
+    ffi(|| advertise_by_handle(handle, device_name))
+}
+
+fn advertise_by_handle(handle: u64, device_name: *const c_char) -> *mut c_char {
     let result: Result<Value, String> = (|| {
         let name = input_text(device_name)?;
         let mut guard = hosts().lock().map_err(|_| "Score link lock failed".to_owned())?;
@@ -578,6 +675,10 @@ pub extern "C" fn melo_score_link_advertise(handle: u64, device_name: *const c_c
 
 #[no_mangle]
 pub extern "C" fn melo_score_link_poll(handle: u64) -> *mut c_char {
+    ffi(|| poll(handle))
+}
+
+fn poll(handle: u64) -> *mut c_char {
     let result = hosts().lock().map(|mut guard| {
         guard
             .get_mut(&handle)
@@ -592,6 +693,10 @@ pub extern "C" fn melo_score_link_poll(handle: u64) -> *mut c_char {
 
 #[no_mangle]
 pub extern "C" fn melo_score_link_send(handle: u64, bytes: *const u8, length: usize) -> i32 {
+    ffi(|| send(handle, bytes, length))
+}
+
+fn send(handle: u64, bytes: *const u8, length: usize) -> i32 {
     if bytes.is_null() || length == 0 || length > MAX_FRAME {
         return 0;
     }
@@ -605,6 +710,10 @@ pub extern "C" fn melo_score_link_send(handle: u64, bytes: *const u8, length: us
 
 #[no_mangle]
 pub extern "C" fn melo_score_link_close(handle: u64) {
+    ffi(|| close(handle))
+}
+
+fn close(handle: u64) {
     if let Ok(mut guard) = hosts().lock() {
         if let Some(mut host) = guard.remove(&handle) {
             unadvertise(&mut host);
@@ -617,9 +726,11 @@ pub extern "C" fn melo_score_link_close(handle: u64) {
 
 #[no_mangle]
 pub unsafe extern "C" fn melo_score_link_free(value: *mut c_char) {
-    if !value.is_null() {
-        drop(CString::from_raw(value));
-    }
+    ffi(|| {
+        if !value.is_null() {
+            drop(unsafe { CString::from_raw(value) });
+        }
+    })
 }
 
 #[cfg(test)]
@@ -726,6 +837,8 @@ mod tests {
         assert!(make_host("0.0.0.0:0".parse().unwrap()).is_err());
         assert!(make_host("127.0.0.1:5504".parse().unwrap()).is_err());
     }
+
+    mod bounds;
 
     type Jammer = rustls::StreamOwned<ClientConnection, TcpStream>;
 
@@ -857,7 +970,7 @@ mod tests {
             jammer.read_exact(&mut heartbeat).unwrap();
             assert_eq!(heartbeat, [0, 0]);
             let session = host.session.as_ref().unwrap();
-            assert!(session.receive.is_empty());
+            assert_eq!(session.receive.used, 0);
             assert_eq!(session.last_activity, idle_since);
             assert_idle_expiry(&mut host);
         }
