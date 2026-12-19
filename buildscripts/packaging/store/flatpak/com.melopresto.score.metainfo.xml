@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: CC0-1.0 -->
+<!--
+    Write XML tags in the order specified in
+    https://www.freedesktop.org/software/appstream/docs/chap-Metadata.html#spec-component-filespec
+
+    After editing, run either of these commands to check for errors:
+        $ appstreamcli validate com.melopresto.score.metainfo.xml
+        $ appstream-util validate com.melopresto.score.metainfo.xml
+    or buildscripts/packaging/store/flatpak/validate-flatpak-metadata.sh, which
+    runs that check when appstreamcli is available and skips it otherwise.
+-->
+<component type="desktop-application">
+    <id>com.melopresto.score</id>
+    <metadata_license>CC0-1.0</metadata_license><!-- License of this file -->
+    <project_license>GPL-3.0-only</project_license>
+    <name>MeloPresto Score</name>
+    <summary>Desktop music notation editor for the MeloPresto Music System</summary>
+    <description>
+        <p>MeloPresto Score is a desktop notation editor for the MeloPresto Music System, developed by MeloPresto LLC as a fork of MuseScore Studio. It creates and edits native .meloscore scores, reads and writes common notation interchange formats, and exports PDF.</p>
+        <p>MeloPresto Score can pair with a MeloPresto Jammer device over the local network for note entry.</p>
+        <p>This is a developer preview. This Flatpak build is a packaging candidate used to test the build and packaging shape; it has not been submitted to or published on Flathub.</p>
+    </description>
+    <!-- <categories> in the .desktop file -->
+    <url type="homepage">https://github.com/MeloPresto-LLC/melopresto-score</url>
+    <url type="bugtracker">https://github.com/MeloPresto-LLC/melopresto-score/issues</url>
+    <url type="vcs-browser">https://github.com/MeloPresto-LLC/melopresto-score</url>
+    <launchable type="desktop-id">com.melopresto.score.desktop</launchable>
+    <provides>
+        <id>com.melopresto.score.desktop</id>
+    </provides>
+    <developer id="com.melopresto">
+        <name>MeloPresto LLC</name>
+    </developer>
+    <content_rating type="oars-1.1" />
+    <releases>
+        <release date="2026-12-15" version="1.0.0" type="development">
+            <description>
+                <p>Developer-preview release of MeloPresto Score.</p>
+            </description>
+        </release>
+    </releases>
+</component>

@@ -1,0 +1,102 @@
+name: Score Flatpak candidate
+
+# Builds the Flathub Flatpak packaging candidate under
+# buildscripts/packaging/store/flatpak/ on a public hosted Linux runner. This
+# is a CI candidate: it proves the sandboxed build shape works and uploads an
+# unsigned bundle for inspection. It does not submit or publish to Flathub,
+# and it carries no store credentials or signing keys. See
+# docs/hosted-store-candidates.md for what this does and does not prove.
+#
+# The build job runs inside the flatpak-github-actions project's generic
+# freedesktop-24.08 container image rather than installing flatpak-builder
+# directly on the bare runner: recent Ubuntu runner images restrict the
+# unprivileged user namespaces that bubblewrap (which flatpak-builder uses to
+# sandbox each module's build) needs, and this image plus
+# `options: --privileged` is the documented, widely used workaround. The
+# image does not bundle the org.kde.Platform//6.10 runtime the manifest
+# targets (its prebuilt KDE tags stop at 6.7); flatpak-builder's own
+# `--install-deps-from=flathub` fetches 6.10 from Flathub directly, which the
+# flatpak-builder action below passes by default.
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/score-flatpak-candidate.yml'
+      - 'buildscripts/packaging/store/flatpak/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Validate Flatpak metadata
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate manifest, MetaInfo and desktop file
+        run: bash buildscripts/packaging/store/flatpak/validate-flatpak-metadata.sh
+
+  build:
+    name: Build and export the Flatpak
+    needs: validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    container:
+      image: bilelmoussaoui/flatpak-github-actions:freedesktop-24.08
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Ensure python3 and git are available in the build container
+        run: |
+          command -v python3 >/dev/null || dnf install -y python3 python3-pip
+          command -v git >/dev/null || dnf install -y git
+
+      - name: Fetch and verify the pinned Kernel
+        run: python3 tools/kernel/sync-kernel.py sync
+
+      - name: Build and bundle the Flatpak
+        uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+        with:
+          bundle: com.melopresto.score.flatpak
+          manifest-path: buildscripts/packaging/store/flatpak/com.melopresto.score.yml
+          cache-key: flatpak-builder-${{ github.sha }}
+          # We upload our own artifact below (bundle plus SHA256SUMS and
+          # SOURCES.txt), so skip the action's separate default upload.
+          upload-artifact: "false"
+
+      - name: Lint with flatpak-builder-lint (non-fatal)
+        run: |
+          # Advisory only for this candidate: a real Flathub submission must
+          # resolve findings here, but this run only has to prove the build
+          # and metadata are internally consistent, not Flathub-ready.
+          python3 -m pip install --user flatpak-builder-lint || echo "flatpak-builder-lint unavailable; skipping"
+          python3 -m flatpak_builder_lint manifest \
+            buildscripts/packaging/store/flatpak/com.melopresto.score.yml \
+            || echo "flatpak-builder-lint reported findings or is unavailable (non-fatal for this candidate)"
+
+      - name: Install the bundle and run a version smoke test (offscreen)
+        run: |
+          flatpak install --user --bundle --noninteractive com.melopresto.score.flatpak
+          timeout 120 flatpak run --user --env=QT_QPA_PLATFORM=offscreen \
+            com.melopresto.score --long-version
+
+      - name: Write build provenance and checksums
+        run: |
+          mkdir -p flatpak-artifacts
+          mv com.melopresto.score.flatpak flatpak-artifacts/
+          kernel_sha="$(git -C melo-kernel rev-parse HEAD)"
+          printf 'Score: %s\nKernel: %s\nScore source: https://github.com/MeloPresto-LLC/melopresto-score/tree/%s\nKernel source: https://github.com/MeloPresto-LLC/melopresto/tree/%s\nThis is an unsigned CI candidate, not an approved Flathub download.\n' \
+            "$(git rev-parse HEAD)" "$kernel_sha" "$(git rev-parse HEAD)" "$kernel_sha" > flatpak-artifacts/SOURCES.txt
+          python3 tools/hash-artifacts.py flatpak-artifacts --output flatpak-artifacts/SHA256SUMS
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: score-linux-flatpak-candidate
+          path: flatpak-artifacts/
+          if-no-files-found: error
