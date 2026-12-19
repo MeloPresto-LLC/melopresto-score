@@ -7,6 +7,8 @@ This is a release QA procedure, not a claim that a store package has passed. Use
 3. On Jammer, hold and release Re₀, Ri₀, then Me₀ separately. Require three successive visible onsets, with no extra onset after the final release; ties are allowed. Confirm playback ends cleanly with no stuck note. Save a new native `.meloscore` document, quit Score, and reopen that document using the installed app. Confirm it displays and plays the recorded notes.
 4. Verify the two enharmonic spellings have distinct native coordinates after a second reopen/save by running the check below. A single MIDI key value is not enough to distinguish Ri₀ from Me₀. Save the receipt outside the Snap sandbox if needed; the checker writes only disposable data adjacent to the capture.
 
+The checker runs on Python 3.9 or later, including the Python 3.9 that ships with macOS.
+
 Windows (PowerShell; use the installed executable or the package's registered executable alias, not a build directory):
 
 ```powershell

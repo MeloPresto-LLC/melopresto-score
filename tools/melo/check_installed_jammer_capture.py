@@ -15,8 +15,13 @@ EXPECTED = [(62, 0, 0), (63, -4, 7), (63, 3, -5)]
 
 
 def sha256(path):
+    # Stream the file so the checker also runs on Python versions before 3.11,
+    # which do not provide hashlib.file_digest.
+    digest = hashlib.sha256()
     with path.open('rb') as stream:
-        return hashlib.file_digest(stream, 'sha256').hexdigest()
+        for chunk in iter(lambda: stream.read(1024 * 1024), b''):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def mscx(path):
@@ -33,16 +38,50 @@ def mscx(path):
         return ET.fromstring(archive.read(candidates[0]))
 
 
+def chord_segments(container):
+    """Yield the Chord elements directly inside a voice, tuplet, or similar container, in time order."""
+    for child in container:
+        if child.tag == 'Chord':
+            yield child
+        elif child.tag in ('Tuplet', 'Tremolo', 'voice'):
+            yield from chord_segments(child)
+
+
+def has_notes(voice):
+    return voice.find('.//Chord') is not None or voice.find('.//Note') is not None
+
+
 def native_events(path):
+    """Return ordered ((pitch, meloNPer, meloNGen), tie_continuation) events of the monophonic fixture.
+
+    The fixture is a single staff with one active voice, walked measure by measure and,
+    within each measure, chord by chord in time order. Each chord must hold exactly one
+    note, so notes stacked in one chord or split across overlapping voices are rejected
+    instead of being flattened into a sequence of onsets.
+    """
     staves = mscx(path).findall('./Score/Staff')
     if len(staves) != 1:
         raise ValueError('Expected the one-staff Jammer regression fixture')
     events = []
-    for event in staves[0].findall('./Measure/voice/Chord/Note'):
-        values = tuple(event.findtext(key) for key in ('pitch', 'meloNPer', 'meloNGen'))
-        if any(value is None for value in values):
-            raise ValueError(f'Note lacks native coordinates: {values}')
-        events.append((tuple(map(int, values)), event.find('./Spanner[@type="Tie"]/prev') is not None))
+    for index, measure in enumerate(staves[0].findall('./Measure'), start=1):
+        voices = measure.findall('./voice')
+        active = [voice for voice in voices if has_notes(voice)]
+        if len(active) > 1:
+            raise ValueError(f'Measure {index} uses {len(active)} voices; expected one monophonic voice')
+        # Notes outside a voice's chords (for example stray Note elements) are not accepted.
+        if measure.findall('./Note') or any(len(voice.findall('.//Note')) != len(list(chord_notes(voice))) for voice in voices):
+            raise ValueError(f'Measure {index} contains notes outside its chords')
+        for voice in active:
+            for chord in chord_segments(voice):
+                notes = chord.findall('./Note')
+                if len(notes) != 1:
+                    raise ValueError(
+                        f'Measure {index} has a chord with {len(notes)} notes; expected one note per chord')
+                note = notes[0]
+                values = tuple(note.findtext(key) for key in ('pitch', 'meloNPer', 'meloNGen'))
+                if any(value is None for value in values):
+                    raise ValueError(f'Note lacks native coordinates: {values}')
+                events.append((tuple(map(int, values)), note.find('./Spanner[@type="Tie"]/prev') is not None))
     onsets = [coordinates for coordinates, continued in events if not continued]
     if onsets != EXPECTED:
         raise ValueError(f'Expected Re₀, Ri₀, Me₀ onsets {EXPECTED}; got {onsets}')
@@ -53,6 +92,11 @@ def native_events(path):
         if not continued:
             current = coordinates
     return events
+
+
+def chord_notes(voice):
+    for chord in chord_segments(voice):
+        yield from chord.findall('./Note')
 
 
 def roundtrip(capture, command):
