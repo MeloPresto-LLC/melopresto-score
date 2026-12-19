@@ -116,7 +116,7 @@ modules:
           /app/share/applications/com.melopresto.score.desktop
         install -Dm644 buildscripts/packaging/store/flatpak/com.melopresto.score.metainfo.xml \
           /app/share/metainfo/com.melopresto.score.metainfo.xml
-        install -Dm644 share/icons/melopresto/MeloPrestoScore.png \
-          /app/share/icons/hicolor/1024x1024/apps/com.melopresto.score.png
+        install -Dm644 share/icons/melopresto/MeloPrestoScore_512x512.png \
+          /app/share/icons/hicolor/512x512/apps/com.melopresto.score.png
         install -Dm644 share/icons/melopresto/MeloPrestoScore.svg \
           /app/share/icons/hicolor/scalable/apps/com.melopresto.score.svg
