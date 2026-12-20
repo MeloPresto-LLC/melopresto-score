@@ -206,9 +206,16 @@ fi
 echo "Deploying Qt into the app bundle"
 qt_libs="$(sed -n 's/^QT_INSTALL_LIBS:PATH=//p' "$BUILD_DIR/CMakeCache.txt")"
 [[ -d "$qt_libs" ]] || { echo "Cannot locate Qt libraries" >&2; exit 1; }
+# Qt 6.10's macdeployqt does not know -no-codesign (added later); without the
+# flag it ad-hoc signs by default. The inside-out signing below replaces
+# either signature, so pass the flag only when this macdeployqt supports it.
+macdeployqt_sign_args=()
+if macdeployqt -help 2>&1 | grep -q -- '-no-codesign'; then
+    macdeployqt_sign_args=(-no-codesign)
+fi
 macdeployqt "$STAGE_DIR/mscore.app" \
     -always-overwrite \
-    -no-codesign \
+    ${macdeployqt_sign_args[@]+"${macdeployqt_sign_args[@]}"} \
     -libpath="$qt_libs" \
     -verbose=1 \
     -qmldir="$ROOT/src" \
