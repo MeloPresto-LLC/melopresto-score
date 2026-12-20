@@ -117,6 +117,11 @@ if [[ "$(uname -s)" != "Darwin" ]]; then
     exit 2
 fi
 
+if [[ -n "${QT_ROOT_DIR:-}" && -d "$QT_ROOT_DIR/bin" ]]; then
+    PATH="$QT_ROOT_DIR/bin:$PATH"
+    export PATH
+fi
+
 for command_name in cmake ninja macdeployqt qtpaths sandbox-exec lsof codesign ditto hdiutil python3 shasum file security xcrun spctl; do
     if ! command -v "$command_name" >/dev/null 2>&1; then
         echo "required command not found: $command_name" >&2
@@ -125,9 +130,9 @@ for command_name in cmake ninja macdeployqt qtpaths sandbox-exec lsof codesign d
 done
 
 detect_developer_id_identity() {
-    security find-identity -v -p codesigning 2>/dev/null \
+    (security find-identity -v -p codesigning 2>/dev/null || true) \
         | sed -nE 's/^[[:space:]]*[0-9]+\) [0-9A-Fa-f]+ "(Developer ID Application:[^"]*)".*/\1/p' \
-        | head -n1
+        | awk 'NR == 1 { print }'
 }
 
 if [[ -z "$SIGNING_IDENTITY" ]]; then
@@ -169,6 +174,11 @@ fi
 mkdir -p "$STAGE_DIR"
 
 echo "Configuring MeloPresto Score $VERSION (Release, arm64)"
+cmake_extra_args=()
+cmake_prefix_path="${CMAKE_PREFIX_PATH:-${QT_ROOT_DIR:-}}"
+if [[ -n "$cmake_prefix_path" ]]; then
+    cmake_extra_args+=("-DCMAKE_PREFIX_PATH=${cmake_prefix_path//:/;}")
+fi
 cmake -S "$ROOT" -B "$BUILD_DIR" -G Ninja \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_INSTALL_PREFIX="$STAGE_DIR" \
@@ -179,7 +189,8 @@ cmake -S "$ROOT" -B "$BUILD_DIR" -G Ninja \
     -DMELO_SCORE_STORE_PROFILE=OFF \
     -DMELO_SCORE_STORE_BUILD=OFF \
     -DMELO_DIRECT_DOWNLOAD_UPDATER=ON \
-    -DMELO_ROOT="$MELO_ROOT"
+    -DMELO_ROOT="$MELO_ROOT" \
+    "${cmake_extra_args[@]+"${cmake_extra_args[@]}"}"
 
 echo "Building with at most three parallel jobs"
 cmake --build "$BUILD_DIR" \
@@ -195,9 +206,16 @@ fi
 echo "Deploying Qt into the app bundle"
 qt_libs="$(sed -n 's/^QT_INSTALL_LIBS:PATH=//p' "$BUILD_DIR/CMakeCache.txt")"
 [[ -d "$qt_libs" ]] || { echo "Cannot locate Qt libraries" >&2; exit 1; }
+# Qt 6.10's macdeployqt does not know -no-codesign (added later); without the
+# flag it ad-hoc signs by default. The inside-out signing below replaces
+# either signature, so pass the flag only when this macdeployqt supports it.
+macdeployqt_sign_args=()
+if macdeployqt -help 2>&1 | grep -q -- '-no-codesign'; then
+    macdeployqt_sign_args=(-no-codesign)
+fi
 macdeployqt "$STAGE_DIR/mscore.app" \
     -always-overwrite \
-    -no-codesign \
+    ${macdeployqt_sign_args[@]+"${macdeployqt_sign_args[@]}"} \
     -libpath="$qt_libs" \
     -verbose=1 \
     -qmldir="$ROOT/src" \
@@ -385,18 +403,29 @@ DMG_PATH="$OUTPUT_DIR/MeloPresto-Score-${VERSION}-macos-arm64${DMG_SUFFIX}.dmg"
 VOLUME_NAME="MeloPrestoScore"
 
 echo "Creating headless DMG"
-hdiutil create -size 650m -fs HFS+ -volname "$VOLUME_NAME" "$UNCOMPRESSED_DMG" >/dev/null
+app_mb="$(du -sm "$APP_PATH" | awk '{print $1}')"
+dmg_size_mb=$(( app_mb + 128 ))
+if (( dmg_size_mb < 650 )); then
+    dmg_size_mb=650
+fi
+hdiutil create -size "${dmg_size_mb}m" -fs HFS+ -volname "$VOLUME_NAME" "$UNCOMPRESSED_DMG" >/dev/null
 VOLUME="$(mktemp -d "$OUTPUT_DIR/mount.XXXXXX")"
 ATTACH_OUTPUT="$(hdiutil attach -nobrowse -mountpoint "$VOLUME" "$UNCOMPRESSED_DMG")"
-DEVICE="$(printf '%s\n' "$ATTACH_OUTPUT" | awk '/Apple_HFS/ {print $1; exit}')"
+DEVICE="$(printf '%s\n' "$ATTACH_OUTPUT" | awk '$1 ~ /^\/dev\// && $2 == "Apple_HFS" {print $1; exit}')"
+if [[ -z "$DEVICE" ]]; then
+    DEVICE="$(printf '%s\n' "$ATTACH_OUTPUT" | awk '$1 ~ /^\/dev\// {print $1; exit}')"
+fi
 if [[ -z "$DEVICE" || ! -d "$VOLUME" || "$ATTACH_OUTPUT" != *"$VOLUME"* ]]; then
     echo "could not mount the generated DMG" >&2
+    hdiutil detach "$VOLUME" >/dev/null 2>&1 || hdiutil detach -force "$VOLUME" >/dev/null 2>&1 || true
+    rmdir "$VOLUME" 2>/dev/null || true
     exit 1
 fi
 ditto "$APP_PATH" "$VOLUME/MeloPresto Score.app"
 ln -s /Applications "$VOLUME/Applications"
 sync
-hdiutil detach "$DEVICE" >/dev/null
+hdiutil detach "$DEVICE" >/dev/null || hdiutil detach "$VOLUME" >/dev/null
+rmdir "$VOLUME"
 hdiutil convert "$UNCOMPRESSED_DMG" -format UDZO -o "$DMG_PATH" >/dev/null
 rm -f "$UNCOMPRESSED_DMG"
 
