@@ -1,0 +1,269 @@
+name: Score macOS package candidate
+
+# Builds and verifies the direct-download arm64 macOS app bundle and DMG on a
+# public hosted Apple Silicon runner with no signing identity or secrets. This
+# is an unsigned CI candidate: it proves Qt Quick Controls QML deployment,
+# ad-hoc codesign integrity, network-denied startup, and DMG packaging work,
+# and uploads the unsigned artifacts for inspection. It is not notarized and
+# not publishable. See docs/hosted-store-candidates.md.
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/score-macos-package-candidate.yml'
+      - 'tools/release/**'
+      - 'tools/melo/check_score_identity.py'
+      - 'tools/kernel/**'
+      - 'kernel-pin.json'
+      - 'buildscripts/packaging/macOS/**'
+      - 'buildscripts/cmake/SetupDirectDownloadUpdater.cmake'
+      - 'buildscripts/cmake/SetupQt6.cmake'
+      - 'buildscripts/cmake/QtInstallPaths.cmake'
+      - 'src/macos_integration/**'
+      - 'src/app/CMakeLists.txt'
+      - 'src/appshell/qml/**'
+      - 'CMakeLists.txt'
+      - 'MELOPRESTO_VERSION'
+      - 'keys/melopresto-sparkle-ed25519.public'
+  push:
+    branches:
+      - melo/main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  MELO_ROOT: ${{ github.workspace }}/melo-kernel
+  CMAKE_BUILD_PARALLEL_LEVEL: "3"
+  CARGO_BUILD_JOBS: "3"
+
+jobs:
+  candidate:
+    name: macOS arm64 package candidate
+    runs-on: macos-15
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Fetch and verify the pinned Kernel
+        shell: bash
+        run: python3 tools/kernel/sync-kernel.py sync
+
+      - name: Install stable Rust with retries on macOS
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Hosted macOS occasionally fails DNS lookup for static.rust-lang.org.
+          # Retry only provisioning. A failed build or test is always fatal.
+          for attempt in 1 2 3; do
+            if rustup toolchain install stable --profile minimal --no-self-update; then
+              rustup default stable
+              break
+            fi
+            if [[ "$attempt" == 3 ]]; then exit 1; fi
+            sleep "$((attempt * 15))"
+          done
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          cargo --version
+
+      - name: Verify Kernel bridge inputs and version
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f melo-kernel/Libraries/melo/crates/melo-musescore-bridge/Cargo.toml
+          test -d melo-kernel/sdk/realtime-export/profiles
+          tools/check-music-system-version --other-repo melo-kernel
+          (cd melo-kernel/Libraries/melo && cargo metadata --locked --format-version 1 > /dev/null)
+
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: 6.10.2
+          host: mac
+          target: desktop
+          arch: clang_64
+          modules: qt5compat qtnetworkauth qtshadertools qtwebsockets
+          cache: true
+
+      - name: Ensure macOS build tools and Qt binaries on PATH
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v cmake >/dev/null || brew install cmake
+          command -v ninja >/dev/null || brew install ninja
+          test -d "$QT_ROOT_DIR/bin"
+          echo "$QT_ROOT_DIR/bin" >> "$GITHUB_PATH"
+          export PATH="$QT_ROOT_DIR/bin:$PATH"
+          command -v cmake ninja macdeployqt qtpaths
+          echo "QT_ROOT_DIR=$QT_ROOT_DIR"
+          echo "QT_INSTALL_LIBS=$(qtpaths --query QT_INSTALL_LIBS)"
+          echo "QT_INSTALL_QML=$(qtpaths --query QT_INSTALL_QML)"
+
+      - name: Build and package unsigned macOS release candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Unset external Qt runtime paths exported by install-qt-action so
+          # startup checks can only load plugins and QML from inside the bundle.
+          unset QT_PLUGIN_PATH QML_IMPORT_PATH QML2_IMPORT_PATH
+          build_dir="$RUNNER_TEMP/macos-release-build"
+          output_dir="$RUNNER_TEMP/macos-release-out"
+          log_dir="$RUNNER_TEMP/macos-release-logs"
+          rm -rf "$build_dir" "$output_dir" "$log_dir"
+          mkdir -p "$log_dir"
+          bash tools/release/macos-release.sh \
+            --unsigned \
+            --build-dir "$build_dir" \
+            --output-dir "$output_dir" \
+            --melo-root "$MELO_ROOT" \
+            2>&1 | tee "$log_dir/macos-release.log"
+
+      - name: Verify Qt Quick Controls deployment and app bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          unset QT_PLUGIN_PATH QML_IMPORT_PATH QML2_IMPORT_PATH QT_QPA_PLATFORM
+          output_dir="$RUNNER_TEMP/macos-release-out"
+          log_dir="$RUNNER_TEMP/macos-release-logs"
+          app_path="$output_dir/MeloPresto Score.app"
+          contents="$app_path/Contents"
+
+          {
+            echo "Verifying staged app bundle: $app_path"
+            test -d "$app_path"
+
+            # 1. Qt Quick Controls QML module and plugin must be deployed and non-empty.
+            for rel in \
+              "Resources/qml_mu/QtQuick/Controls/qmldir" \
+              "Resources/qml_mu/QtQuick/Controls/libqtquickcontrols2plugin.dylib"; do
+              if [[ ! -s "$contents/$rel" ]]; then
+                echo "ERROR: Missing or empty QML deployment file: $rel" >&2
+                exit 1
+              fi
+              echo "OK: $rel ($(wc -c < "$contents/$rel" | tr -d ' ') bytes)"
+            done
+
+            # 2. Core Qt and Qt Quick frameworks must be present in Contents/Frameworks.
+            for fw in QtCore QtGui QtWidgets QtQml QtQuick QtQuickControls2 QtQuickTemplates2; do
+              fw_dir="$contents/Frameworks/${fw}.framework"
+              if [[ ! -d "$fw_dir" || ! -s "$fw_dir/$fw" ]]; then
+                echo "ERROR: Missing or empty framework: ${fw}.framework" >&2
+                exit 1
+              fi
+              echo "OK: Frameworks/${fw}.framework"
+            done
+
+            # 3. qt.conf must isolate QML imports under Resources/qml_mu.
+            qt_conf="$contents/Resources/qt.conf"
+            if [[ ! -s "$qt_conf" ]]; then
+              echo "ERROR: Missing or empty Contents/Resources/qt.conf" >&2
+              exit 1
+            fi
+            echo "--- Contents/Resources/qt.conf ---"
+            cat "$qt_conf"
+            echo "----------------------------------"
+            if ! grep -Eq '^(Qml2?Imports|Imports)[[:space:]]*=[[:space:]]*Resources/qml_mu([[:space:]]|$)' "$qt_conf"; then
+              echo "ERROR: qt.conf does not point QML imports at Resources/qml_mu" >&2
+              exit 1
+            fi
+            if grep -Eq 'Resources/qml([^_]|$)' "$qt_conf"; then
+              echo "ERROR: qt.conf still references un-isolated Resources/qml" >&2
+              exit 1
+            fi
+
+            # 4. Strict deep code-signature verification must pass on the ad-hoc bundle.
+            codesign --verify --deep --strict --verbose=2 "$app_path"
+
+            # 5. Confirm candidate signing metadata reports unsigned / non-publishable.
+            grep -Fx 'app-signing=ADHOC-UNSIGNED' "$output_dir/signing-status.txt"
+            grep -Fx 'publishable=no' "$output_dir/signing-status.txt"
+
+            # 6. Re-run the isolated network-denied startup smoke test.
+            bash tools/release/check-macos-pairing.sh "$app_path" "$log_dir/pairing-verify"
+          } 2>&1 | tee "$log_dir/post-package-verify.log"
+
+      - name: Verify Qt Quick Controls inside the packaged DMG
+        shell: bash
+        run: |
+          set -euo pipefail
+          output_dir="$RUNNER_TEMP/macos-release-out"
+          version="$(sed -n '1p' MELOPRESTO_VERSION)"
+          dmg_path="$output_dir/MeloPresto-Score-${version}-macos-arm64-unsigned.dmg"
+          test -s "$dmg_path"
+
+          mount_dir="$(mktemp -d "$RUNNER_TEMP/dmg-verify.XXXXXX")"
+          device=""
+          cleanup() {
+            if [[ -n "$device" ]]; then
+              hdiutil detach "$device" >/dev/null 2>&1 || hdiutil detach -force "$device" >/dev/null 2>&1 || true
+            fi
+            rmdir "$mount_dir" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+
+          attach_out="$(hdiutil attach -readonly -nobrowse -mountpoint "$mount_dir" "$dmg_path")"
+          device="$(printf '%s\n' "$attach_out" | awk '/Apple_HFS/ {print $1; exit}')"
+          if [[ -z "$device" ]]; then
+            device="$(printf '%s\n' "$attach_out" | awk 'NR == 1 {print $1}')"
+          fi
+          test -n "$device"
+
+          dmg_app="$mount_dir/MeloPresto Score.app"
+          test -d "$dmg_app"
+          test -s "$dmg_app/Contents/Resources/qml_mu/QtQuick/Controls/qmldir"
+          test -s "$dmg_app/Contents/Resources/qml_mu/QtQuick/Controls/libqtquickcontrols2plugin.dylib"
+          test -s "$dmg_app/Contents/Resources/qt.conf"
+          grep -Eq '^(Qml2?Imports|Imports)[[:space:]]*=[[:space:]]*Resources/qml_mu([[:space:]]|$)' \
+            "$dmg_app/Contents/Resources/qt.conf"
+          codesign --verify --deep --strict --verbose=2 "$dmg_app"
+
+          hdiutil detach "$device" >/dev/null
+          device=""
+          rmdir "$mount_dir"
+          echo "Verified Qt Quick Controls and codesign inside $dmg_path"
+
+      - name: Print pairing startup logs on failure
+        if: failure()
+        shell: bash
+        run: |
+          for log in \
+            "$RUNNER_TEMP/macos-release-out/pairing-startup/startup.log" \
+            "$RUNNER_TEMP/macos-release-logs/pairing-verify/startup.log"; do
+            if [[ -f "$log" ]]; then
+              echo "=== $log ==="
+              tail -n 100 "$log"
+            fi
+          done
+
+      - name: Stage artifacts, provenance, and checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          output_dir="$RUNNER_TEMP/macos-release-out"
+          log_dir="$RUNNER_TEMP/macos-release-logs"
+          version="$(sed -n '1p' MELOPRESTO_VERSION)"
+          dmg_name="MeloPresto-Score-${version}-macos-arm64-unsigned.dmg"
+          app_zip_name="MeloPresto-Score-${version}-macos-arm64-unsigned.app.zip"
+
+          rm -rf macos-artifacts
+          mkdir -p macos-artifacts/logs
+
+          cp "$output_dir/$dmg_name" "macos-artifacts/$dmg_name"
+          ditto -c -k --keepParent "$output_dir/MeloPresto Score.app" "macos-artifacts/$app_zip_name"
+          cp "$output_dir/appcast.xml" "$output_dir/signing-status.txt" "$output_dir/version.txt" macos-artifacts/
+          cp "$log_dir/macos-release.log" "$log_dir/post-package-verify.log" macos-artifacts/logs/
+          cp -R "$output_dir/pairing-startup" macos-artifacts/logs/pairing-startup
+          cp -R "$log_dir/pairing-verify" macos-artifacts/logs/pairing-verify
+
+          score_sha="$(git rev-parse HEAD)"
+          kernel_sha="$(git -C melo-kernel rev-parse HEAD)"
+          printf 'Score: %s\nKernel: %s\nScore source: https://github.com/MeloPresto-LLC/melopresto-score/tree/%s\nKernel source: https://github.com/MeloPresto-LLC/melopresto/tree/%s\nThis is an unsigned CI candidate, not notarized and not publishable.\n' \
+            "$score_sha" "$kernel_sha" "$score_sha" "$kernel_sha" > macos-artifacts/SOURCES.txt
+          python3 tools/hash-artifacts.py macos-artifacts --output macos-artifacts/SHA256SUMS
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: score-macos-package-candidate
+          path: macos-artifacts/
+          if-no-files-found: error
