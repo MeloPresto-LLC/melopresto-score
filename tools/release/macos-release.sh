@@ -434,13 +434,20 @@ if [[ -n "$SIGNING_IDENTITY" ]]; then
     sign_code "$DMG_PATH"
     codesign --verify --strict --verbose=2 "$DMG_PATH"
 
-    echo "Developer ID identity present; proceeding to notarization"
-    if notarize_and_staple "$APP_PATH" "$DMG_PATH"; then
-        NOTARIZATION_STATUS="ACCEPTED"
-        STAPLE_STATUS="STAPLED-VALIDATED"
+    if [[ -z "$NOTARY_KEY_ID" || -z "$NOTARY_ISSUER_ID" ]]; then
+        echo "No notarization credentials (MACOS_NOTARY_KEY_ID/MACOS_NOTARY_ISSUER_ID) supplied."
+        echo "Stopping cleanly after Developer ID signing. App and DMG are signed but not notarized/stapled."
+        NOTARIZATION_STATUS="SKIPPED-NO-CREDENTIALS"
+        STAPLE_STATUS="SKIPPED"
     else
-        echo "Notarization, stapling or Gatekeeper assessment failed." >&2
-        exit 1
+        echo "Developer ID identity present; proceeding to notarization"
+        if notarize_and_staple "$APP_PATH" "$DMG_PATH"; then
+            NOTARIZATION_STATUS="ACCEPTED"
+            STAPLE_STATUS="STAPLED-VALIDATED"
+        else
+            echo "Notarization, stapling or Gatekeeper assessment failed." >&2
+            exit 1
+        fi
     fi
 else
     echo "No Developer ID Application identity found (security find-identity -v -p codesigning returned none, and none was passed with --signing-identity)."
