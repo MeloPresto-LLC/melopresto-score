@@ -194,18 +194,30 @@ jobs:
 
           mount_dir="$(mktemp -d "$RUNNER_TEMP/dmg-verify.XXXXXX")"
           device=""
+          mounted=0
           cleanup() {
-            if [[ -n "$device" ]]; then
-              hdiutil detach "$device" >/dev/null 2>&1 || hdiutil detach -force "$device" >/dev/null 2>&1 || true
+            if [[ "$mounted" -eq 1 ]]; then
+              if [[ -n "$device" ]]; then
+                hdiutil detach "$device" >/dev/null 2>&1 \
+                  || hdiutil detach "$mount_dir" >/dev/null 2>&1 \
+                  || hdiutil detach -force "$device" >/dev/null 2>&1 \
+                  || hdiutil detach -force "$mount_dir" >/dev/null 2>&1 \
+                  || true
+              else
+                hdiutil detach "$mount_dir" >/dev/null 2>&1 \
+                  || hdiutil detach -force "$mount_dir" >/dev/null 2>&1 \
+                  || true
+              fi
             fi
             rmdir "$mount_dir" 2>/dev/null || true
           }
           trap cleanup EXIT
 
           attach_out="$(hdiutil attach -readonly -nobrowse -mountpoint "$mount_dir" "$dmg_path")"
-          device="$(printf '%s\n' "$attach_out" | awk '/Apple_HFS/ {print $1; exit}')"
+          mounted=1
+          device="$(printf '%s\n' "$attach_out" | awk '$1 ~ /^\/dev\// && $2 == "Apple_HFS" {print $1; exit}')"
           if [[ -z "$device" ]]; then
-            device="$(printf '%s\n' "$attach_out" | awk 'NR == 1 {print $1}')"
+            device="$(printf '%s\n' "$attach_out" | awk '$1 ~ /^\/dev\// {print $1; exit}')"
           fi
           test -n "$device"
 
@@ -218,7 +230,8 @@ jobs:
             "$dmg_app/Contents/Resources/qt.conf"
           codesign --verify --deep --strict --verbose=2 "$dmg_app"
 
-          hdiutil detach "$device" >/dev/null
+          hdiutil detach "$device" >/dev/null || hdiutil detach "$mount_dir" >/dev/null
+          mounted=0
           device=""
           rmdir "$mount_dir"
           echo "Verified Qt Quick Controls and codesign inside $dmg_path"

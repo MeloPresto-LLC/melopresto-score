@@ -411,15 +411,20 @@ fi
 hdiutil create -size "${dmg_size_mb}m" -fs HFS+ -volname "$VOLUME_NAME" "$UNCOMPRESSED_DMG" >/dev/null
 VOLUME="$(mktemp -d "$OUTPUT_DIR/mount.XXXXXX")"
 ATTACH_OUTPUT="$(hdiutil attach -nobrowse -mountpoint "$VOLUME" "$UNCOMPRESSED_DMG")"
-DEVICE="$(printf '%s\n' "$ATTACH_OUTPUT" | awk '/Apple_HFS/ {print $1; exit}')"
+DEVICE="$(printf '%s\n' "$ATTACH_OUTPUT" | awk '$1 ~ /^\/dev\// && $2 == "Apple_HFS" {print $1; exit}')"
+if [[ -z "$DEVICE" ]]; then
+    DEVICE="$(printf '%s\n' "$ATTACH_OUTPUT" | awk '$1 ~ /^\/dev\// {print $1; exit}')"
+fi
 if [[ -z "$DEVICE" || ! -d "$VOLUME" || "$ATTACH_OUTPUT" != *"$VOLUME"* ]]; then
     echo "could not mount the generated DMG" >&2
+    hdiutil detach "$VOLUME" >/dev/null 2>&1 || hdiutil detach -force "$VOLUME" >/dev/null 2>&1 || true
+    rmdir "$VOLUME" 2>/dev/null || true
     exit 1
 fi
 ditto "$APP_PATH" "$VOLUME/MeloPresto Score.app"
 ln -s /Applications "$VOLUME/Applications"
 sync
-hdiutil detach "$DEVICE" >/dev/null
+hdiutil detach "$DEVICE" >/dev/null || hdiutil detach "$VOLUME" >/dev/null
 rmdir "$VOLUME"
 hdiutil convert "$UNCOMPRESSED_DMG" -format UDZO -o "$DMG_PATH" >/dev/null
 rm -f "$UNCOMPRESSED_DMG"
