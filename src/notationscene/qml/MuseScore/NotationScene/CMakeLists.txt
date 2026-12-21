@@ -46,6 +46,8 @@ qt_add_qml_module(notationscene_qml
         melokeychangemodel.h
         editpercussionshortcutmodel.cpp
         editpercussionshortcutmodel.h
+        jammerlinkmodel.cpp
+        jammerlinkmodel.h
         elementpopups/caposettingsmodel.cpp
         elementpopups/caposettingsmodel.h
         elementpopups/dynamicpopupmodel.cpp
@@ -181,6 +183,11 @@ qt_add_qml_module(notationscene_qml
         elementpopups/StringTuningsPopup.qml
         internal/CustomiseControlPanel.qml
         internal/CustomiseView.qml
+        internal/jammerlink/JammerLinkTokens.qml
+        internal/jammerlink/JammerStateGlyph.qml
+        internal/jammerlink/JammerTransportIcon.qml
+        internal/jammerlink/JammerUsbWifiSegmentedControl.qml
+        internal/jammerlink/JammerLinkPopoverContent.qml
         internal/NotationSwitchButton.qml
         internal/NotationSwitchPanel.qml
         internal/NotationSwitchScrollArrowButton.qml
@@ -192,6 +199,7 @@ qt_add_qml_module(notationscene_qml
         internal/SearchPopup.qml
         internal/SelectionFilterSection.qml
         internal/VoicesPopup.qml
+        JammerLinkPill.qml
         NotationToolBar.qml
         NotationView.qml
         NoteInputBar.qml

@@ -30,6 +30,8 @@
 #include "engraving/dom/mscore.h"
 #include "modularity/ioc.h"
 #include "notation/tests/mocks/notationconfigurationmock.h"
+#include "notationscene/imidiinputoutputcontroller.h"
+#include "notationscene/jammertransportcontroller.h"
 #include "shortcuts/ishortcutsregister.h"
 #include "stubs/shortcuts/shortcutsregisterstub.h"
 #include "ui/internal/navigationcontroller.h"
@@ -87,12 +89,37 @@ public:
         globalIoc()->registerExport<muse::ui::IUiConfiguration>(moduleName(), new DialogConfigurationStub());
     }
 };
+
+/// Test double for `IMidiInputOutputController`: owns a real
+/// `JammerTransportController` so `JammerLinkModel`/QML rendering tests can
+/// drive the exact same 5-state machine `jammertransportcontroller_tests.cpp`
+/// exercises, without constructing the full MIDI/usbmuxd backend.
+class JammerLinkTestController : public mu::notation::IMidiInputOutputController
+{
+public:
+    mu::notation::JammerTransportController* jammerTransportController() const override { return &m_controller; }
+    muse::async::Notification jammerLinkPopoverRequested() const override { return m_popoverRequested; }
+
+    mutable mu::notation::JammerTransportController m_controller;
+    muse::async::Notification m_popoverRequested;
+};
+
+class JammerLinkTestModule : public muse::modularity::IModuleSetup
+{
+public:
+    std::string moduleName() const override { return "melo_jammerlink_test"; }
+    void registerExports() override
+    {
+        ioc()->registerExport<mu::notation::IMidiInputOutputController>(moduleName(), new JammerLinkTestController());
+    }
+};
 }
 
 static muse::testing::SuiteEnvironment notation_se
     = muse::testing::SuiteEnvironment()
       .setDependencyModules({ new muse::draw::DrawModule(), new mu::engraving::EngravingModule(), new ShortcutRegisterTestModule(),
-                              new NavigationTestModule(), new NotationConfigurationTestModule(), new DialogConfigurationTestModule() })
+                              new NavigationTestModule(), new NotationConfigurationTestModule(), new DialogConfigurationTestModule(),
+                              new JammerLinkTestModule() })
       .setPostInit([]() {
     LOGI() << "notationscene_qml tests suite post init";
 

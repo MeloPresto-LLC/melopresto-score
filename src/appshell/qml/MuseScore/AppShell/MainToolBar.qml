@@ -71,6 +71,9 @@ Item {
         id: radioButtonList
         spacing: 0
 
+        anchors.left: parent.left
+        anchors.verticalCenter: parent.verticalCenter
+
         model: toolBarModel
 
         width: Math.max(1, contentItem.childrenRect.width)

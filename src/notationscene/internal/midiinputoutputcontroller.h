@@ -33,6 +33,7 @@
 #include "modularity/ioc.h"
 #include "notation/inotationconfiguration.h"
 #include "notation/inotationmidiinput.h"
+#include "imidiinputoutputcontroller.h"
 #include "jammertransportcontroller.h"
 #include <QDialog>
 #include <QHostAddress>
@@ -42,7 +43,8 @@
 #include <vector>
 
 namespace mu::notation {
-class MidiInputOutputController : public muse::async::Asyncable, public muse::Contextable, public muse::actions::Actionable
+class MidiInputOutputController : public IMidiInputOutputController, public muse::async::Asyncable, public muse::Contextable,
+    public muse::actions::Actionable
 {
     muse::GlobalInject<INotationConfiguration> configuration;
     muse::GlobalInject<muse::midi::IMidiConfiguration> midiConfiguration;
@@ -70,6 +72,10 @@ public:
     /// Controller / ViewModel exposing the 5-state transport machine, active
     /// transport, structured diagnostics, and explicit USB | Wi-Fi actions.
     JammerTransportController* transportController() const { return m_transportController.get(); }
+
+    // IMidiInputOutputController
+    JammerTransportController* jammerTransportController() const override { return m_transportController.get(); }
+    muse::async::Notification jammerLinkPopoverRequested() const override { return m_jammerLinkPopoverRequested; }
 
     /// Starts the usbmuxd tunnel path for an iPhone listening on `jammerPort`
     /// while USB is selected. Never opens a Wi-Fi socket.
@@ -114,6 +120,7 @@ private:
     bool readCurrentStaffTuning(double& generatorCents, double& periodCents, double& referenceFrequencyHz, QString& errorMessage);
 
     std::unique_ptr<JammerTransportController> m_transportController;
+    muse::async::Notification m_jammerLinkPopoverRequested;
     QTimer m_nativeTimer;
     quint64 m_nativeGeneration = 0;
     quint64 m_nativeHandle = 0;
