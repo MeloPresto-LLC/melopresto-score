@@ -25,8 +25,11 @@
 #include <CoreServices/CoreServices.h>
 #include <CoreMIDI/CoreMIDI.h>
 
+#include <mutex>
+
 #include "translation.h"
 #include "midierrors.h"
+#include "internal/sysexaccumulator.h"
 #include "defer.h"
 #include "log.h"
 
@@ -47,6 +50,8 @@ struct muse::midi::CoreMidiInPort::Core {
     MIDIPortRef inputPort = 0;
     MIDIEndpointRef sourceId = 0;
     int deviceID = -1;
+    std::mutex sysExMutex;
+    SysExAccumulator sysEx;
 };
 
 CoreMidiInPort::CoreMidiInPort()
@@ -203,6 +208,20 @@ void CoreMidiInPort::initCore()
                 while (pos < packet->wordCount) {
                     uint32_t messageType = packet->words[pos] >> 28;
                     size_t messageWordCount = Event::wordCountForMessageType(static_cast<Event::MessageType>(messageType));
+                    if (messageWordCount == 0 || pos + messageWordCount > packet->wordCount) {
+                        break;
+                    }
+
+                    if (static_cast<Event::MessageType>(messageType) == Event::MessageType::SystemExclusiveData) {
+                        std::vector<std::vector<uint8_t> > completed;
+                        {
+                            std::lock_guard lock(m_core->sysExMutex);
+                            completed = m_core->sysEx.pushUmpSysEx7(&packet->words[pos], messageWordCount);
+                        }
+                        for (auto& msg : completed) {
+                            m_sysExReceived.send((tick_t)packet->timeStamp, msg);
+                        }
+                    }
 
                     LOG_MIDI_D() << "Receiving midi message with " << messageWordCount << " words";
                     Event e = Event::fromMidi20Words(&packet->words[pos], messageWordCount);
@@ -232,8 +251,31 @@ void CoreMidiInPort::initCore()
                 auto len = packet->length;
                 int pos = 0;
                 const Byte* pointer = static_cast<const Byte*>(&(packet->data[0]));
+                if (len > 0 && (pointer[0] == 0xF0 || pointer[0] < 0x80)) {
+                    std::vector<std::vector<uint8_t> > completed;
+                    {
+                        std::lock_guard lock(m_core->sysExMutex);
+                        completed = m_core->sysEx.pushMidi10Bytes(pointer, static_cast<size_t>(len));
+                    }
+                    for (auto& msg : completed) {
+                        m_sysExReceived.send((tick_t)packet->timeStamp, msg);
+                    }
+                    packet = MIDIPacketNext(packet);
+                    continue;
+                }
                 while (pos < len) {
                     Byte status = pointer[pos] >> 4;
+                    if (pointer[pos] == 0xF0) {
+                        std::vector<std::vector<uint8_t> > completed;
+                        {
+                            std::lock_guard lock(m_core->sysExMutex);
+                            completed = m_core->sysEx.pushMidi10Bytes(pointer + pos, static_cast<size_t>(len - pos));
+                        }
+                        for (auto& msg : completed) {
+                            m_sysExReceived.send((tick_t)packet->timeStamp, msg);
+                        }
+                        break;
+                    }
                     if (status < 8 || status >= 15) {
                         LOG_MIDI_W() << "Unhandled status byte: " << status;
                         return;
@@ -318,6 +360,11 @@ void CoreMidiInPort::disconnect()
 
     stop();
 
+    {
+        std::lock_guard lock(m_core->sysExMutex);
+        m_core->sysEx.reset();
+    }
+
     LOGD() << "Disconnected from " << m_deviceID;
 
     m_core->sourceId = 0;
@@ -342,6 +389,11 @@ async::Notification CoreMidiInPort::deviceChanged() const
 async::Channel<tick_t, Event> CoreMidiInPort::eventReceived() const
 {
     return m_eventReceived;
+}
+
+async::Channel<tick_t, std::vector<uint8_t> > CoreMidiInPort::sysExReceived() const
+{
+    return m_sysExReceived;
 }
 
 Ret CoreMidiInPort::run()

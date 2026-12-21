@@ -39,10 +39,12 @@ public:
     MidiDeviceID deviceID() const override;
 
     async::Channel<tick_t, Event> eventReceived() const override;
+    async::Channel<tick_t, std::vector<uint8_t> > sysExReceived() const override;
 
 private:
     MidiDeviceID m_deviceID;
     async::Channel<tick_t, Event> m_eventReceived;
+    async::Channel<tick_t, std::vector<uint8_t> > m_sysExReceived;
 };
 }
 

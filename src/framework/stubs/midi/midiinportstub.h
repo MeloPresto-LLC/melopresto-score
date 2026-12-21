@@ -40,5 +40,6 @@ public:
     async::Notification deviceChanged() const override;
 
     async::Channel<tick_t, Event> eventReceived() const override;
+    async::Channel<tick_t, std::vector<uint8_t> > sysExReceived() const override;
 };
 }

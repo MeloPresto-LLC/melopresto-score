@@ -61,3 +61,8 @@ async::Channel<tick_t, Event> DummyMidiInPort::eventReceived() const
 {
     return m_eventReceived;
 }
+
+async::Channel<tick_t, std::vector<uint8_t> > DummyMidiInPort::sysExReceived() const
+{
+    return m_sysExReceived;
+}
