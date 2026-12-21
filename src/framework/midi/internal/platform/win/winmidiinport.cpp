@@ -30,6 +30,7 @@
 #endif
 
 #include "midierrors.h"
+#include "internal/sysexaccumulator.h"
 #include "translation.h"
 #include "defer.h"
 #include "log.h"
@@ -39,6 +40,8 @@ struct muse::midi::WinMidiInPort::Win {
     int deviceID = -1;
     MIDIHDR header;
     std::vector<uint8_t> buffer;
+    std::mutex sysExMutex;
+    SysExAccumulator sysEx;
 };
 
 using namespace muse;
@@ -159,6 +162,15 @@ void WinMidiInPort::doProcess(uint32_t message, tick_t tick)
 
 void WinMidiInPort::doProcessLongData(uint8_t* data, size_t size, tick_t tick)
 {
+    std::vector<std::vector<uint8_t> > completed;
+    {
+        std::lock_guard lock(m_win->sysExMutex);
+        completed = m_win->sysEx.pushMidi10Bytes(data, size);
+    }
+    for (const auto& msg : completed) {
+        m_sysExReceived.send(tick, msg);
+    }
+
     std::vector<Event> events = Event::fromMidi10SysExBytes(data, size);
     for (const Event& e : events) {
         m_eventReceived.send(tick, e);
@@ -219,6 +231,11 @@ void WinMidiInPort::disconnect()
 
     midiInClose(m_win->midiIn);
 
+    {
+        std::lock_guard lock(m_win->sysExMutex);
+        m_win->sysEx.reset();
+    }
+
     LOGI() << "Disconnected from " << m_deviceID;
 
     m_win->midiIn = nullptr;
@@ -245,6 +262,11 @@ async::Notification WinMidiInPort::deviceChanged() const
 async::Channel<tick_t, Event> WinMidiInPort::eventReceived() const
 {
     return m_eventReceived;
+}
+
+async::Channel<tick_t, std::vector<uint8_t> > WinMidiInPort::sysExReceived() const
+{
+    return m_sysExReceived;
 }
 
 Ret WinMidiInPort::run()

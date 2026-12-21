@@ -26,6 +26,7 @@
 #include <alsa/seq_midi_event.h>
 
 #include "midierrors.h"
+#include "internal/sysexaccumulator.h"
 #include "global/translation.h"
 #include "global/defer.h"
 #include "log.h"
@@ -34,6 +35,8 @@ struct muse::midi::AlsaMidiInPort::Alsa {
     snd_seq_t* midiIn = nullptr;
     int client = -1;
     int port = -1;
+    std::mutex sysExMutex;
+    SysExAccumulator sysEx;
 };
 
 using namespace muse;
@@ -203,6 +206,11 @@ void AlsaMidiInPort::disconnect()
 
     stop();
 
+    {
+        std::lock_guard lock(m_alsa->sysExMutex);
+        m_alsa->sysEx.reset();
+    }
+
     LOGD() << "Disconnected from " << m_deviceID;
 
     m_alsa->client = -1;
@@ -229,6 +237,11 @@ async::Notification AlsaMidiInPort::deviceChanged() const
 async::Channel<tick_t, Event> AlsaMidiInPort::eventReceived() const
 {
     return m_eventReceived;
+}
+
+async::Channel<tick_t, std::vector<uint8_t> > AlsaMidiInPort::sysExReceived() const
+{
+    return m_sysExReceived;
 }
 
 Ret AlsaMidiInPort::run()
@@ -286,7 +299,18 @@ void AlsaMidiInPort::doProcess()
         switch (ev->type) {
         case SND_SEQ_EVENT_SYSEX:
         {
-            NOT_SUPPORTED << "event type: SND_SEQ_EVENT_SYSEX";
+            const auto* bytes = static_cast<const uint8_t*>(ev->data.ext.ptr);
+            const size_t length = static_cast<size_t>(ev->data.ext.len);
+            if (bytes && length > 0) {
+                std::vector<std::vector<uint8_t> > completed;
+                {
+                    std::lock_guard lock(m_alsa->sysExMutex);
+                    completed = m_alsa->sysEx.pushMidi10Bytes(bytes, length);
+                }
+                for (const auto& msg : completed) {
+                    m_sysExReceived.send(static_cast<tick_t>(ev->time.tick), msg);
+                }
+            }
             continue;
         }
         case SND_SEQ_EVENT_NOTEOFF:

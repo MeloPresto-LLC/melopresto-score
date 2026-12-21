@@ -23,6 +23,7 @@
 #include <gtest/gtest.h>
 
 #include "midi/midievent.h"
+#include "midi/internal/sysexaccumulator.h"
 
 using namespace muse::midi;
 
@@ -288,4 +289,57 @@ TEST_F(EventTests, Midi10ByteCountForOpcode)
 {
     EXPECT_EQ(Event::midi10ByteCountForOpcode(Event::Opcode::NoteOn), 3u);
     EXPECT_EQ(Event::midi10ByteCountForOpcode(Event::Opcode::ProgramChange), 2u);
+}
+
+// ------------------------------------------------------------
+// SYSEX ACCUMULATOR (USB-MIDI RECEIVER)
+// ------------------------------------------------------------
+
+TEST_F(EventTests, SysExAccumulator_Midi10_ChunkedAndInterleavedRealtime)
+{
+    SysExAccumulator acc;
+    const uint8_t part1[] = { 0x90, 0x3C, 0x40, 0xF0, 0x7D, 0x4D, 0xF8, 0x50 };
+    const uint8_t part2[] = { 0x01, 0x02, 0xFE, 0xF7 };
+
+    auto first = acc.pushMidi10Bytes(part1, sizeof(part1));
+    EXPECT_TRUE(first.empty());
+
+    auto second = acc.pushMidi10Bytes(part2, sizeof(part2));
+    ASSERT_EQ(second.size(), 1u);
+    const std::vector<uint8_t> expected = { 0xF0, 0x7D, 0x4D, 0x50, 0x01, 0x02, 0xF7 };
+    EXPECT_EQ(second[0], expected);
+}
+
+TEST_F(EventTests, SysExAccumulator_UmpSysEx7_RoundTripFromEventHelper)
+{
+    std::vector<uint8_t> original = { 0xF0, 0x7D, 0x4D, 0x50, 0x01 };
+    for (uint8_t i = 0; i < 20; ++i) {
+        original.push_back(i);
+    }
+    original.push_back(0xF7);
+
+    std::vector<Event> packets = Event::fromMidi10SysExBytes(original.data(), original.size());
+    ASSERT_GT(packets.size(), 1u);
+
+    SysExAccumulator acc;
+    std::vector<std::vector<uint8_t> > reassembled;
+    for (const Event& packet : packets) {
+        auto done = acc.pushUmpSysEx7(packet.midi20Words(), packet.midi20WordCount());
+        reassembled.insert(reassembled.end(), done.begin(), done.end());
+    }
+
+    ASSERT_EQ(reassembled.size(), 1u);
+    EXPECT_EQ(reassembled[0], original);
+}
+
+TEST_F(EventTests, SysExAccumulator_AbortsOnStatusOrOverflow)
+{
+    SysExAccumulator acc;
+    const uint8_t aborted[] = { 0xF0, 0x7D, 0x4D, 0x90, 0x3C, 0x40, 0xF7 };
+    EXPECT_TRUE(acc.pushMidi10Bytes(aborted, sizeof(aborted)).empty());
+
+    std::vector<uint8_t> runaway(SysExAccumulator::MAX_SYSEX_BYTES + 16, 0x11);
+    runaway.front() = 0xF0;
+    runaway.back() = 0xF7;
+    EXPECT_TRUE(acc.pushMidi10Bytes(runaway.data(), runaway.size()).empty());
 }

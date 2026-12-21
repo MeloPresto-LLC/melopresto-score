@@ -7,6 +7,7 @@ on:
       - 'kernel-pin.json'
       - 'buildscripts/packaging/store/**'
       - 'buildscripts/ci/linux/tools/make_appimage.sh'
+      - 'src/engraving/melo/score-usb/**'
   workflow_dispatch:
 
 permissions:
@@ -18,6 +19,25 @@ env:
   CARGO_BUILD_JOBS: "3"
 
 jobs:
+  msix-loopback:
+    name: Windows MSIX loopback verification (windows-2025)
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify 127.0.0.1:27015 loopback from packaged runFullTrust MSIX
+        shell: pwsh
+        run: ./buildscripts/packaging/store/verify-msix-loopback.ps1
+      - name: Upload MSIX loopback verification report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: score-windows-msix-loopback-report
+          path: store-artifacts/msix-loopback/
+          if-no-files-found: error
+
   candidate:
     name: ${{ matrix.target }} candidate
     strategy:

@@ -22,6 +22,9 @@
 #ifndef MUSE_MIDI_IMIDIINPORT_H
 #define MUSE_MIDI_IMIDIINPORT_H
 
+#include <cstdint>
+#include <vector>
+
 #include "modularity/imoduleinterface.h"
 
 #include "types/ret.h"
@@ -47,6 +50,7 @@ public:
     virtual async::Notification deviceChanged() const = 0;
 
     virtual async::Channel<tick_t, Event> eventReceived() const = 0;
+    virtual async::Channel<tick_t, std::vector<uint8_t> > sysExReceived() const = 0;
 };
 }
 

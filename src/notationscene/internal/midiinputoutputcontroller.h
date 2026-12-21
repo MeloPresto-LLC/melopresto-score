@@ -33,10 +33,13 @@
 #include "modularity/ioc.h"
 #include "notation/inotationconfiguration.h"
 #include "notation/inotationmidiinput.h"
+#include "jammertransportcontroller.h"
 #include <QDialog>
 #include <QHostAddress>
 #include <QPointer>
 #include <QTimer>
+#include <memory>
+#include <vector>
 
 namespace mu::notation {
 class MidiInputOutputController : public muse::async::Asyncable, public muse::Contextable, public muse::actions::Actionable
@@ -64,7 +67,21 @@ public:
     void setNativeLinkEnabled(bool enabled);
     bool nativeLinkEnabled() const { return m_nativeLinkEnabled; }
 
+    /// Controller / ViewModel exposing the 5-state transport machine, active
+    /// transport, structured diagnostics, and explicit USB | Wi-Fi actions.
+    JammerTransportController* transportController() const { return m_transportController.get(); }
+
+    /// Starts the usbmuxd tunnel path for an iPhone listening on `jammerPort`
+    /// while USB is selected. Never opens a Wi-Fi socket.
+    bool startNativeUsbmuxLink(quint16 jammerPort);
+
 private:
+    enum class ActiveUsbKind {
+        None,
+        Usbmux,
+        UsbMidi
+    };
+
     void checkInputConnection();
     void checkOutputConnection();
 
@@ -80,24 +97,31 @@ private:
                          connectCallback);
 
     void onMidiEventReceived(const muse::midi::tick_t tick, const muse::midi::Event& event);
+    void onMidiSysExReceived(const muse::midi::tick_t tick, const std::vector<uint8_t>& sysex);
 
     muse::midi::MidiDeviceID firstAvailableDeviceId(const muse::midi::MidiDeviceList& devices) const;
 
     void startNativeLink();
+    void startNativeUsbLink();
     void pollPrivateNativeLink();
     void nativeLinkTick();
     void resetNativeLink(const QString& reason, bool notify = true);
     bool ensureNativeSession();
     bool deliverNativeUmp(const QByteArray& bytes);
+    bool deliverNativeSnapshot(const QByteArray& snapshotJson);
     void sendNativeUmp(const QByteArray& bytes);
     void nativeLinkError(const QString& message);
+    bool readCurrentStaffTuning(double& generatorCents, double& periodCents, double& referenceFrequencyHz, QString& errorMessage);
 
+    std::unique_ptr<JammerTransportController> m_transportController;
     QTimer m_nativeTimer;
     quint64 m_nativeGeneration = 0;
     quint64 m_nativeHandle = 0;
     quint64 m_nativeTransportHandle = 0;
     INotationMidiInputPtr m_nativeNotationInput;
     QPointer<QDialog> m_nativePairingDialog;
+    ActiveUsbKind m_activeUsbKind = ActiveUsbKind::None;
+    quint16 m_usbmuxJammerPort = 0;
     bool m_nativeLinkEnabled = false;
     bool m_nativePaired = false;
     bool m_nativeSignalsConnected = false;

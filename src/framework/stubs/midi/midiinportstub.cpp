@@ -62,3 +62,8 @@ async::Channel<tick_t, Event> MidiInPortStub::eventReceived() const
 {
     return {};
 }
+
+async::Channel<tick_t, std::vector<uint8_t> > MidiInPortStub::sysExReceived() const
+{
+    return {};
+}

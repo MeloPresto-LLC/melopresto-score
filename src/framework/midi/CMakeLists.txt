@@ -38,6 +38,7 @@ target_sources(muse_midi PRIVATE
     internal/dummymidiinport.h
     internal/midideviceslistener.cpp
     internal/midideviceslistener.h
+    internal/sysexaccumulator.h
 )
 
 include(GetPlatformInfo)

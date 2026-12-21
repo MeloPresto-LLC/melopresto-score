@@ -16,6 +16,8 @@ use std::collections::{HashMap, VecDeque};
 use std::ffi::{c_char, CStr, CString};
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
+#[cfg(unix)]
+use std::os::unix::net::UnixStream;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -135,8 +137,149 @@ impl CommandReader {
     }
 }
 
+/// Either kind of connected socket: a LAN/loopback TCP stream or a Unix
+/// domain stream from `/var/run/usbmuxd`. Both carry the exact same TLS 1.3
+/// session; only TCP sockets accept `TCP_NODELAY`.
+enum LinkStream {
+    Tcp(TcpStream),
+    #[cfg(unix)]
+    Unix(UnixStream),
+}
+
+impl LinkStream {
+    fn set_nodelay_if_tcp(&self) -> io::Result<()> {
+        match self {
+            Self::Tcp(stream) => stream.set_nodelay(true),
+            #[cfg(unix)]
+            Self::Unix(_) => Ok(()),
+        }
+    }
+
+    fn set_nonblocking(&self, nonblocking: bool) -> io::Result<()> {
+        match self {
+            Self::Tcp(stream) => stream.set_nonblocking(nonblocking),
+            #[cfg(unix)]
+            Self::Unix(stream) => stream.set_nonblocking(nonblocking),
+        }
+    }
+
+    fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
+        match self {
+            Self::Tcp(stream) => stream.set_read_timeout(timeout),
+            #[cfg(unix)]
+            Self::Unix(stream) => stream.set_read_timeout(timeout),
+        }
+    }
+
+    fn set_write_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
+        match self {
+            Self::Tcp(stream) => stream.set_write_timeout(timeout),
+            #[cfg(unix)]
+            Self::Unix(stream) => stream.set_write_timeout(timeout),
+        }
+    }
+
+    fn local_addr_or_loopback(&self) -> SocketAddr {
+        match self {
+            Self::Tcp(stream) => stream
+                .local_addr()
+                .unwrap_or_else(|_| SocketAddr::from(([127, 0, 0, 1], 0))),
+            #[cfg(unix)]
+            Self::Unix(_) => SocketAddr::from(([127, 0, 0, 1], 0)),
+        }
+    }
+
+    /// Adopts an already-connected raw socket handle returned by `usbmux_probe`.
+    /// Ownership transfers to the returned `LinkStream`.
+    unsafe fn from_raw_handle(handle: i64, is_unix: bool) -> Result<Self, String> {
+        if handle < 0 {
+            return Err("invalid Score USB socket handle".into());
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::io::FromRawFd;
+            let fd = i32::try_from(handle)
+                .map_err(|_| "Score USB socket descriptor is out of range".to_owned())?;
+            if is_unix {
+                Ok(Self::Unix(unsafe { UnixStream::from_raw_fd(fd) }))
+            } else {
+                Ok(Self::Tcp(unsafe { TcpStream::from_raw_fd(fd) }))
+            }
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::io::FromRawSocket;
+            if is_unix {
+                return Err("Unix domain sockets are not supported on Windows".into());
+            }
+            Ok(Self::Tcp(unsafe {
+                TcpStream::from_raw_socket(handle as u64)
+            }))
+        }
+    }
+}
+
+impl Read for LinkStream {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        match self {
+            Self::Tcp(stream) => stream.read(buffer),
+            #[cfg(unix)]
+            Self::Unix(stream) => stream.read(buffer),
+        }
+    }
+}
+
+impl Write for LinkStream {
+    fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
+        match self {
+            Self::Tcp(stream) => stream.write(buffer),
+            #[cfg(unix)]
+            Self::Unix(stream) => stream.write(buffer),
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        match self {
+            Self::Tcp(stream) => stream.flush(),
+            #[cfg(unix)]
+            Self::Unix(stream) => stream.flush(),
+        }
+    }
+}
+
+trait TimeoutStream: Read + Write {
+    fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()>;
+    fn set_write_timeout(&self, timeout: Option<Duration>) -> io::Result<()>;
+}
+
+impl TimeoutStream for TcpStream {
+    fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
+        TcpStream::set_read_timeout(self, timeout)
+    }
+
+    fn set_write_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
+        TcpStream::set_write_timeout(self, timeout)
+    }
+}
+
+impl TimeoutStream for LinkStream {
+    fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
+        LinkStream::set_read_timeout(self, timeout)
+    }
+
+    fn set_write_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
+        LinkStream::set_write_timeout(self, timeout)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LinkTransport {
+    Wifi,
+    Usb,
+}
+
 struct Session {
-    socket: TcpStream,
+    socket: LinkStream,
     tls: ServerConnection,
     receive: CommandReader,
     send: VecDeque<Vec<u8>>,
@@ -240,7 +383,14 @@ struct Attempt {
 }
 
 struct Host {
+    transport: LinkTransport,
     listener: Option<TcpListener>,
+    /// A socket that is already connected, handed over by the USB transport
+    /// instead of accepted from a listener. The TLS roles are unchanged:
+    /// Score is still the TLS server and still owns the pinned certificate
+    /// and the pairing secret, even though over USB it is Score that dialled
+    /// the phone rather than the other way round.
+    pending_socket: Option<LinkStream>,
     config: Arc<ServerConfig>,
     secret: Zeroizing<[u8; SECRET_BYTES]>,
     expires: Instant,
@@ -259,10 +409,11 @@ fn crypto_provider() -> Arc<rustls::crypto::CryptoProvider> {
     Arc::new(rustls::crypto::ring::default_provider())
 }
 
-fn make_host(address: SocketAddr) -> Result<(Host, Value), String> {
-    if address.ip().is_unspecified() || address.ip().is_multicast() || address.port() != 0 {
-        return Err("Score must bind to one selected interface with an ephemeral port".into());
-    }
+/// One pairing identity: the self-signed certificate Jammer pins and the
+/// shared secret it must prove. Both transports mint this the same way, so
+/// the USB tunnel is the shipping pairing protocol with a different socket
+/// underneath it and nothing else changed.
+fn make_identity() -> Result<(ServerConfig, Zeroizing<[u8; SECRET_BYTES]>, Vec<u8>), String> {
     let identity = generate_simple_self_signed(vec![TLS_NAME.to_owned()])
         .map_err(|error| error.to_string())?;
     let mut secret = Zeroizing::new([0u8; SECRET_BYTES]);
@@ -282,6 +433,14 @@ fn make_host(address: SocketAddr) -> Result<(Host, Value), String> {
         .map_err(|error| error.to_string())?;
     config.alpn_protocols = vec![ALPN.to_vec()];
     config.send_tls13_tickets = 0;
+    Ok((config, secret, certificate))
+}
+
+fn make_host(address: SocketAddr) -> Result<(Host, Value), String> {
+    if address.ip().is_unspecified() || address.ip().is_multicast() || address.port() != 0 {
+        return Err("Score must bind to one selected interface with an ephemeral port".into());
+    }
+    let (config, secret, certificate) = make_identity()?;
     let listener = TcpListener::bind(address).map_err(|error| error.to_string())?;
     listener
         .set_nonblocking(true)
@@ -291,6 +450,7 @@ fn make_host(address: SocketAddr) -> Result<(Host, Value), String> {
     let code = pairing_code(&certificate);
     let invitation = json!({
         "version": LINK_PROTOCOL_VERSION,
+        "transport": "wifi",
         "host": bound.to_string(),
         "certificate_der": certificate,
         "pairing_secret": secret.as_ref().to_vec(),
@@ -298,7 +458,61 @@ fn make_host(address: SocketAddr) -> Result<(Host, Value), String> {
     });
     Ok((
         Host {
+            transport: LinkTransport::Wifi,
             listener: Some(listener),
+            pending_socket: None,
+            config: Arc::new(config),
+            secret,
+            expires,
+            attempt: None,
+            session: None,
+            error: None,
+            closed: false,
+            bound_address: bound,
+            pairing_code: code,
+            mdns: None,
+            mdns_fullname: None,
+        },
+        invitation,
+    ))
+}
+
+/// Builds a pairing host around a socket the USB transport has already
+/// connected, for the usbmuxd tunnel to an iPhone.
+///
+/// Over USB the TCP roles invert — Score dials the phone's loopback port
+/// through usbmuxd instead of being dialled — but the TLS roles do not:
+/// Score remains the TLS server, mints the same per-window self-signed
+/// certificate, and still requires the 32-byte pairing secret before a
+/// single application byte is accepted. There is no Bonjour advertisement,
+/// because usbmuxd's own device enumeration is the discovery, and no
+/// listener, because nothing may dial Score over USB.
+fn make_usb_host(socket: LinkStream, jammer_port: u16) -> Result<(Host, Value), String> {
+    if jammer_port == 0 {
+        return Err("Score needs the Jammer loopback port for the USB tunnel".into());
+    }
+    let (config, secret, certificate) = make_identity()?;
+    socket
+        .set_nodelay_if_tcp()
+        .map_err(|error| format!("socket nodelay: {error}"))?;
+    let bound = socket.local_addr_or_loopback();
+    let expires = Instant::now() + PAIRING_WINDOW;
+    let code = pairing_code(&certificate);
+    let invitation = json!({
+        "version": LINK_PROTOCOL_VERSION,
+        "transport": "usb",
+        // The address Jammer listens on inside the phone, which is where
+        // usbmuxd tunnelled this socket to.
+        "host": format!("127.0.0.1:{jammer_port}"),
+        "certificate_der": certificate,
+        "pairing_secret": secret.as_ref().to_vec(),
+        "pairing_code": code,
+    });
+    Ok((
+        Host {
+            transport: LinkTransport::Usb,
+            listener: None,
+            pending_socket: Some(socket),
             config: Arc::new(config),
             secret,
             expires,
@@ -322,6 +536,9 @@ fn make_host(address: SocketAddr) -> Result<(Host, Value), String> {
 /// pairing-code fingerprint); the certificate and pairing secret that
 /// actually authenticate the connection never leave the invitation.
 fn advertise(host: &mut Host, device_name: &str) -> Result<(), String> {
+    if host.transport == LinkTransport::Usb {
+        return Err("USB Jammer links do not advertise over Bonjour".into());
+    }
     unadvertise(host);
     let daemon = ServiceDaemon::new().map_err(|error| error.to_string())?;
     // Jammer already browses for this 16-byte label. mdns-sd otherwise
@@ -369,12 +586,12 @@ fn unadvertise(host: &mut Host) {
 }
 
 // A single deadline covers all TLS and secret I/O, including partial reads.
-struct PairingIo<'a> {
-    socket: &'a mut TcpStream,
+struct PairingIo<'a, S: TimeoutStream> {
+    socket: &'a mut S,
     deadline: Instant,
 }
 
-impl PairingIo<'_> {
+impl<S: TimeoutStream> PairingIo<'_, S> {
     fn remaining(&self) -> io::Result<Duration> {
         let remaining = self.deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
@@ -384,14 +601,14 @@ impl PairingIo<'_> {
     }
 }
 
-impl Read for PairingIo<'_> {
+impl<S: TimeoutStream> Read for PairingIo<'_, S> {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         self.socket.set_read_timeout(Some(self.remaining()?))?;
         self.socket.read(buffer)
     }
 }
 
-impl Write for PairingIo<'_> {
+impl<S: TimeoutStream> Write for PairingIo<'_, S> {
     fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
         self.socket.set_write_timeout(Some(self.remaining()?))?;
         self.socket.write(buffer)
@@ -414,13 +631,13 @@ fn check_secret(reader: &mut impl Read, secret: &[u8; SECRET_BYTES]) -> Result<(
 }
 
 fn accept_session(
-    mut socket: TcpStream,
+    mut socket: LinkStream,
     config: Arc<ServerConfig>,
     secret: [u8; SECRET_BYTES],
     expires: Instant,
 ) -> Result<Session, String> {
     socket
-        .set_nodelay(true)
+        .set_nodelay_if_tcp()
         .map_err(|error| format!("socket nodelay: {error}"))?;
     let deadline = expires.min(Instant::now() + Duration::from_secs(3));
     let mut io = PairingIo {
@@ -508,6 +725,10 @@ impl Host {
             self.listener = None;
             return json!({"state":"closed"});
         }
+        if let Some(socket) = self.pending_socket.take() {
+            self.start_handshake(socket);
+            return json!({"state":"waiting"});
+        }
         let Some(listener) = &self.listener else {
             return json!({"state":"waiting"});
         };
@@ -519,22 +740,32 @@ impl Host {
                     ));
                     return json!({"state":"error","message":self.error.clone().unwrap()});
                 }
-                let config = Arc::clone(&self.config);
-                let secret = *self.secret;
-                let expires = self.expires;
-                let worker = thread::Builder::new()
-                    .name("melo-score-link-handshake".into())
-                    .spawn(move || accept_session(socket, config, secret, expires))
-                    .map_err(|error| error.to_string());
-                match worker {
-                    Ok(worker) => self.attempt = Some(Attempt { worker }),
-                    Err(error) => self.error = Some(error),
-                }
+                self.start_handshake(LinkStream::Tcp(socket));
             }
             Err(error) if would_block(&error) => {}
             Err(error) => self.error = Some(error.to_string()),
         }
         json!({"state":"waiting"})
+    }
+
+    fn start_handshake(&mut self, socket: LinkStream) {
+        if let Err(error) = socket.set_nonblocking(false) {
+            self.error = Some(format!(
+                "Score could not prepare the pairing socket: {error}"
+            ));
+            return;
+        }
+        let config = Arc::clone(&self.config);
+        let secret = *self.secret;
+        let expires = self.expires;
+        let worker = thread::Builder::new()
+            .name("melo-score-link-handshake".into())
+            .spawn(move || accept_session(socket, config, secret, expires))
+            .map_err(|error| error.to_string());
+        match worker {
+            Ok(worker) => self.attempt = Some(Attempt { worker }),
+            Err(error) => self.error = Some(error),
+        }
     }
 
     fn send(&mut self, bytes: &[u8]) -> Result<(), String> {
@@ -652,6 +883,72 @@ fn arm(
     }
 }
 
+/// Arms the shipping TLS 1.3 + pairing-secret Score endpoint on a connected
+/// socket returned by `melo-score-usb`'s `usbmux_probe`.
+///
+/// Takes ownership of `socket_handle` whenever `socket_handle >= 0`, so it
+/// is closed cleanly even if validation fails. `is_unix_socket` must be
+/// non-zero when the handle came from `/var/run/usbmuxd` (Unix domain socket)
+/// and zero when it came from a TCP endpoint (`127.0.0.1:27015` on Windows).
+#[no_mangle]
+pub unsafe extern "C" fn melo_score_link_usb_arm(
+    socket_handle: i64,
+    is_unix_socket: u8,
+    jammer_port: u16,
+    generator_cents: f64,
+    period_cents: f64,
+    reference_frequency_hz: f64,
+) -> *mut c_char {
+    ffi(|| {
+        usb_arm(
+            socket_handle,
+            is_unix_socket != 0,
+            jammer_port,
+            generator_cents,
+            period_cents,
+            reference_frequency_hz,
+        )
+    })
+}
+
+fn usb_arm(
+    socket_handle: i64,
+    is_unix_socket: bool,
+    jammer_port: u16,
+    generator_cents: f64,
+    period_cents: f64,
+    reference_frequency_hz: f64,
+) -> *mut c_char {
+    let result: Result<Value, String> = (|| {
+        // Adopt the raw handle first so any validation error closes it via RAII.
+        let socket = unsafe { LinkStream::from_raw_handle(socket_handle, is_unix_socket) }?;
+        if [generator_cents, period_cents, reference_frequency_hz]
+            .iter()
+            .any(|n| !n.is_finite() || *n <= 0.0)
+        {
+            return Err("Score could not read the selected staff’s tuning.".into());
+        }
+        let (host, mut invitation) = make_usb_host(socket, jammer_port)?;
+        invitation["staff_tuning"] = json!({
+            "generator_cents": generator_cents,
+            "period_cents": period_cents,
+            "reference_frequency_hz": reference_frequency_hz,
+        });
+        let handle = next_handle();
+        hosts()
+            .lock()
+            .map_err(|_| "Score link lock failed".to_owned())?
+            .insert(handle, host);
+        Ok(
+            json!({"ok":true,"handle":handle,"invitation":invitation,"protocol_version":LINK_PROTOCOL_VERSION}),
+        )
+    })();
+    match result {
+        Ok(value) => output(value),
+        Err(error) => output(json!({"ok":false,"state":"error","message":error})),
+    }
+}
+
 #[no_mangle]
 pub extern "C" fn melo_score_link_advertise(handle: u64, device_name: *const c_char) -> *mut c_char {
     ffi(|| advertise_by_handle(handle, device_name))
@@ -719,6 +1016,7 @@ fn close(handle: u64) {
             unadvertise(&mut host);
             host.closed = true;
             host.listener = None;
+            host.pending_socket = None;
             host.session = None;
         }
     }
@@ -919,6 +1217,205 @@ mod tests {
     fn jammer_private_frame_reaches_score_after_tls_pairing() {
         let (mut host, mut jammer) = paired_link();
         receive_from_jammer(&mut host, &mut jammer, b"ping");
+    }
+
+    fn pair_usb_client_over_stream<S: Read + Write>(
+        mut stream: S,
+        invitation: &Value,
+    ) -> rustls::StreamOwned<ClientConnection, S> {
+        let certificate: Vec<u8> = invitation["certificate_der"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|value| value.as_u64().unwrap() as u8)
+            .collect();
+        let secret: Vec<u8> = invitation["pairing_secret"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|value| value.as_u64().unwrap() as u8)
+            .collect();
+        let mut roots = RootCertStore::empty();
+        roots.add(CertificateDer::from(certificate)).unwrap();
+        let mut config = ClientConfig::builder_with_provider(crypto_provider())
+            .with_protocol_versions(&[&rustls::version::TLS13])
+            .unwrap()
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        config.alpn_protocols = vec![ALPN.to_vec()];
+        let server_name = ServerName::try_from(TLS_NAME).unwrap();
+        let mut tls = ClientConnection::new(Arc::new(config), server_name).unwrap();
+        while tls.is_handshaking() {
+            tls.complete_io(&mut stream).unwrap();
+        }
+        {
+            let mut plain = rustls::Stream::new(&mut tls, &mut stream);
+            plain.write_all(&secret).unwrap();
+            plain.flush().unwrap();
+            let mut ack = [0u8; 1];
+            plain.read_exact(&mut ack).unwrap();
+            assert_eq!(ack, [1]);
+        }
+        rustls::StreamOwned::new(tls, stream)
+    }
+
+    #[test]
+    fn usb_arm_completes_tls_pairing_and_frame_exchange_over_tcp_socket() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let score_side = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let (phone_side, _) = listener.accept().unwrap();
+        phone_side
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+
+        #[cfg(unix)]
+        let raw_handle = {
+            use std::os::unix::io::IntoRawFd;
+            i64::from(score_side.into_raw_fd())
+        };
+        #[cfg(windows)]
+        let raw_handle = {
+            use std::os::windows::io::IntoRawSocket;
+            score_side.into_raw_socket() as i64
+        };
+
+        let raw = unsafe {
+            melo_score_link_usb_arm(raw_handle, 0, 41234, 700.0, 1200.0, 440.0)
+        };
+        let response: Value = serde_json::from_str(&input_text(raw).unwrap()).unwrap();
+        unsafe { melo_score_link_free(raw) };
+        assert_eq!(response["ok"], json!(true), "{response}");
+        assert_eq!(response["invitation"]["transport"], json!("usb"));
+        assert_eq!(response["invitation"]["host"], json!("127.0.0.1:41234"));
+        assert_eq!(
+            response["invitation"]["staff_tuning"],
+            json!({"generator_cents":700.0,"period_cents":1200.0,"reference_frequency_hz":440.0})
+        );
+        let handle = response["handle"].as_u64().unwrap();
+        let invitation = response["invitation"].clone();
+
+        // USB links must never advertise over Bonjour.
+        let name = CString::new("Score Host").unwrap();
+        let adv_raw = melo_score_link_advertise(handle, name.as_ptr());
+        let adv: Value = serde_json::from_str(&input_text(adv_raw).unwrap()).unwrap();
+        unsafe { melo_score_link_free(adv_raw) };
+        assert_eq!(adv["ok"], json!(false));
+
+        let client = thread::spawn(move || {
+            let mut jammer = pair_usb_client_over_stream(phone_side, &invitation);
+            let payload = b"usb-tcp-frame";
+            jammer
+                .write_all(&(payload.len() as u16).to_be_bytes())
+                .unwrap();
+            jammer.write_all(payload).unwrap();
+            jammer.flush().unwrap();
+            let mut reply_len = [0u8; 2];
+            jammer.read_exact(&mut reply_len).unwrap();
+            let mut reply = vec![0u8; usize::from(u16::from_be_bytes(reply_len))];
+            jammer.read_exact(&mut reply).unwrap();
+            reply
+        });
+
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let received = loop {
+            assert!(Instant::now() < deadline, "USB TCP link did not receive frame");
+            let poll_raw = melo_score_link_poll(handle);
+            let poll_reply: Value = serde_json::from_str(&input_text(poll_raw).unwrap()).unwrap();
+            unsafe { melo_score_link_free(poll_raw) };
+            match poll_reply["state"].as_str().unwrap() {
+                "frame" => break poll_reply["bytes"].clone(),
+                "error" => panic!("USB TCP link failed: {poll_reply}"),
+                _ => thread::yield_now(),
+            }
+        };
+        assert_eq!(received, json!(b"usb-tcp-frame".as_slice()));
+
+        let outgoing = b"score-usb-ack";
+        assert_eq!(
+            melo_score_link_send(handle, outgoing.as_ptr(), outgoing.len()),
+            1
+        );
+        assert_eq!(client.join().unwrap(), outgoing);
+        melo_score_link_close(handle);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn usb_arm_completes_tls_pairing_over_unix_domain_socket() {
+        use std::os::unix::io::IntoRawFd;
+        let (score_side, phone_side) = UnixStream::pair().unwrap();
+        phone_side
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        let raw_handle = i64::from(score_side.into_raw_fd());
+
+        let raw = unsafe {
+            melo_score_link_usb_arm(raw_handle, 1, 41235, 694.736842, 1200.0, 301.25)
+        };
+        let response: Value = serde_json::from_str(&input_text(raw).unwrap()).unwrap();
+        unsafe { melo_score_link_free(raw) };
+        assert_eq!(response["ok"], json!(true), "{response}");
+        let handle = response["handle"].as_u64().unwrap();
+        let invitation = response["invitation"].clone();
+
+        let client = thread::spawn(move || {
+            let mut jammer = pair_usb_client_over_stream(phone_side, &invitation);
+            let payload = b"usb-unix-frame";
+            jammer
+                .write_all(&(payload.len() as u16).to_be_bytes())
+                .unwrap();
+            jammer.write_all(payload).unwrap();
+            jammer.flush().unwrap();
+        });
+
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let received = loop {
+            assert!(Instant::now() < deadline, "USB Unix link did not receive frame");
+            let poll_raw = melo_score_link_poll(handle);
+            let poll_reply: Value = serde_json::from_str(&input_text(poll_raw).unwrap()).unwrap();
+            unsafe { melo_score_link_free(poll_raw) };
+            match poll_reply["state"].as_str().unwrap() {
+                "frame" => break poll_reply["bytes"].clone(),
+                "error" => panic!("USB Unix link failed: {poll_reply}"),
+                _ => thread::yield_now(),
+            }
+        };
+        assert_eq!(received, json!(b"usb-unix-frame".as_slice()));
+        client.join().unwrap();
+        melo_score_link_close(handle);
+    }
+
+    #[test]
+    fn usb_arm_rejects_invalid_handle_port_and_tuning() {
+        let raw = unsafe { melo_score_link_usb_arm(-1, 0, 41234, 700.0, 1200.0, 440.0) };
+        let response: Value = serde_json::from_str(&input_text(raw).unwrap()).unwrap();
+        unsafe { melo_score_link_free(raw) };
+        assert_eq!(response["ok"], json!(false));
+
+        // Valid socket with zero port or non-positive tuning closes the adopted socket cleanly.
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        for (jammer_port, generator) in [(0u16, 700.0), (41234u16, -1.0)] {
+            let score_side = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            let _peer = listener.accept().unwrap();
+            #[cfg(unix)]
+            let raw_handle = {
+                use std::os::unix::io::IntoRawFd;
+                i64::from(score_side.into_raw_fd())
+            };
+            #[cfg(windows)]
+            let raw_handle = {
+                use std::os::windows::io::IntoRawSocket;
+                score_side.into_raw_socket() as i64
+            };
+            let raw = unsafe {
+                melo_score_link_usb_arm(raw_handle, 0, jammer_port, generator, 1200.0, 440.0)
+            };
+            let response: Value = serde_json::from_str(&input_text(raw).unwrap()).unwrap();
+            unsafe { melo_score_link_free(raw) };
+            assert_eq!(response["ok"], json!(false), "{response}");
+        }
     }
 
     mod pairing_timer {

@@ -42,6 +42,14 @@
 #     MELO_SCORE_STORE_BUILD profile (tools/check-store-profile.sh) already
 #     verifies the built binary contains no musescore.com or audio.com
 #     endpoint regardless of this grant.
+#   - --device=all (which supersedes --device=dri) grants both DRI GPU access
+#     and /dev/snd/* ALSA rawmidi/sequencer access so an Android phone in
+#     class-compliant USB-MIDI peripheral mode is reachable inside the Flatpak
+#     sandbox. --filesystem=/var/run/usbmuxd:ro bind-mounts the host usbmuxd
+#     Unix domain socket when present so an iPhone USB tunnel can connect when
+#     the host distribution runs usbmuxd. If the host socket is absent or
+#     blocked, Score surfaces the named Linux usbmuxd diagnostic instead of
+#     falling back to Wi-Fi.
 #   - Unit tests are disabled (-DMUSE_ENABLE_UNIT_TESTS=OFF, which defaults ON
 #     in MuseDeclareOptions.cmake even for MUSESCORE_BUILD_CONFIGURATION=app),
 #     parallelism is capped at 2 jobs for both CMake/Ninja and Cargo inside
@@ -65,7 +73,8 @@ finish-args:
   - --socket=wayland
   - --socket=fallback-x11
   - --socket=pulseaudio
-  - --device=dri
+  - --device=all
+  - --filesystem=/var/run/usbmuxd:ro
 
 cleanup:
   - /include
