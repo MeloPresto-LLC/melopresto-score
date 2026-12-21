@@ -51,9 +51,12 @@ def write_fake_cargo(directory: Path) -> None:
         "if [ \"${1:-}\" = --version ]; then echo fixture-cargo; exit 0; fi\n"
         'if [ "${4:-}" = --manifest-path ]; then\n'
         '  test -f "$5" && test "$6" = --target-dir || exit 1\n'
-        '  case "$5" in */melo/score-link/Cargo.toml) ;; *) exit 1 ;; esac\n'
         '  mkdir -p "$7/release"\n'
-        '  : > "$7/release/libmelo_score_link.a"\n'
+        '  case "$5" in\n'
+        '    */melo/score-link/Cargo.toml) : > "$7/release/libmelo_score_link.a" ;;\n'
+        '    */melo/score-usb/Cargo.toml) : > "$7/release/libmelo_score_usb.a" ;;\n'
+        '    *) exit 1 ;;\n'
+        '  esac\n'
         '  exit 0\n'
         'fi\n'
         "test -f .melo-configure-fixture || { echo 'refusing non-fixture workspace' >&2; exit 1; }\n"
@@ -68,6 +71,9 @@ def write_fixture_project(directory: Path, bridge_cmake: Path) -> None:
     link = directory / "melo/score-link"
     link.mkdir(parents=True)
     (link / "Cargo.toml").touch()
+    usb = directory / "melo/score-usb"
+    usb.mkdir(parents=True)
+    (usb / "Cargo.toml").touch()
     cmake_path = bridge_cmake.resolve().as_posix()
     (directory / "CMakeLists.txt").write_text(
         "cmake_minimum_required(VERSION 3.18)\n"

@@ -95,11 +95,33 @@ function(setup_melo_bridge target)
         message(FATAL_ERROR "expected Score link staticlib missing after build: ${MELO_SCORE_LINK_LIB}")
     endif()
 
+    # Score USB transports (usbmuxd client, Android USB-MIDI SysEx envelope,
+    # 5-state transport machine and 6-OS-pair diagnostics). Built alongside
+    # melo-score-link into the Score build tree so the pinned Core checkout
+    # stays read-only.
+    set(MELO_SCORE_USB_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/melo/score-usb")
+    set(MELO_SCORE_USB_TARGET_DIR "${CMAKE_BINARY_DIR}/melo-score-usb-rust")
+    set(MELO_SCORE_USB_LIB "${MELO_SCORE_USB_TARGET_DIR}/release/${CMAKE_STATIC_LIBRARY_PREFIX}melo_score_usb${CMAKE_STATIC_LIBRARY_SUFFIX}")
+    execute_process(
+        COMMAND ${MELO_SCORE_LINK_CARGO_COMMAND} build --locked --release
+                --manifest-path "${MELO_SCORE_USB_ROOT}/Cargo.toml"
+                --target-dir "${MELO_SCORE_USB_TARGET_DIR}"
+        RESULT_VARIABLE MELO_SCORE_USB_CARGO_RESULT
+        OUTPUT_VARIABLE MELO_SCORE_USB_CARGO_OUT
+        ERROR_VARIABLE MELO_SCORE_USB_CARGO_ERR)
+    if (NOT MELO_SCORE_USB_CARGO_RESULT EQUAL 0)
+        message(FATAL_ERROR "cargo build of melo-score-usb failed:\n${MELO_SCORE_USB_CARGO_ERR}")
+    endif()
+    if (NOT EXISTS "${MELO_SCORE_USB_LIB}")
+        message(FATAL_ERROR "expected Score USB staticlib missing after build: ${MELO_SCORE_USB_LIB}")
+    endif()
+
     add_library(melo_musescore_bridge STATIC IMPORTED GLOBAL)
     add_library(melo_score_link STATIC IMPORTED GLOBAL)
+    add_library(melo_score_usb STATIC IMPORTED GLOBAL)
     if (MSVC)
         # Cargo staticlibs leave Rust std, ring and network imports to the final linker.
-        foreach(rust_lib IN ITEMS melo_musescore_bridge melo_score_link)
+        foreach(rust_lib IN ITEMS melo_musescore_bridge melo_score_link melo_score_usb)
             target_link_libraries(${rust_lib} INTERFACE advapi32 bcrypt crypt32 iphlpapi ntdll userenv ws2_32)
         endforeach()
     endif()
@@ -126,11 +148,23 @@ function(setup_melo_bridge target)
         VERBATIM)
     add_dependencies(melo_score_link melo_score_link_build)
     add_dependencies(${target} melo_score_link_build)
+    add_custom_target(melo_score_usb_build
+        COMMAND ${MELO_SCORE_LINK_CARGO_COMMAND} build --locked --release
+                --manifest-path "${MELO_SCORE_USB_ROOT}/Cargo.toml"
+                --target-dir "${MELO_SCORE_USB_TARGET_DIR}"
+        BYPRODUCTS "${MELO_SCORE_USB_LIB}"
+        COMMENT "Checking the Jammer-to-Score USB transport crate"
+        VERBATIM)
+    add_dependencies(melo_score_usb melo_score_usb_build)
+    add_dependencies(${target} melo_score_usb_build)
     set_target_properties(melo_musescore_bridge PROPERTIES
                           IMPORTED_LOCATION "${MELO_BRIDGE_LIB}"
                           INTERFACE_INCLUDE_DIRECTORIES "${MELO_BRIDGE_CRATE}/include")
     set_target_properties(melo_score_link PROPERTIES
                           IMPORTED_LOCATION "${MELO_SCORE_LINK_LIB}"
+                          INTERFACE_INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/melo")
+    set_target_properties(melo_score_usb PROPERTIES
+                          IMPORTED_LOCATION "${MELO_SCORE_USB_LIB}"
                           INTERFACE_INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/melo")
     # The receiver profiles are data the application loads: installed beside
     # its other data, read when a synthesizer plug-in is opened.
@@ -138,6 +172,6 @@ function(setup_melo_bridge target)
             DESTINATION "${Mscore_SHARE_NAME}${Mscore_INSTALL_NAME}melo_profiles"
             FILES_MATCHING PATTERN "*.json" PATTERN "schema.json" EXCLUDE)
     target_include_directories(${target} PRIVATE "${MELO_BRIDGE_CRATE}/include")
-    target_link_libraries(${target} PRIVATE melo_musescore_bridge PUBLIC melo_score_link)
+    target_link_libraries(${target} PRIVATE melo_musescore_bridge PUBLIC melo_score_link melo_score_usb)
     message(STATUS "MeloPresto bridge linked from ${MELO_BRIDGE_LIB}")
 endfunction()
