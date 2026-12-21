@@ -22,7 +22,7 @@ jobs:
   msix-loopback:
     name: Windows MSIX loopback verification (windows-2025)
     runs-on: windows-2025
-    timeout-minutes: 20
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:

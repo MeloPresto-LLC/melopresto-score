@@ -176,9 +176,9 @@ internal static class Program
                 uint totalLen = (uint)(16 + body.Length);
                 byte[] frame = new byte[totalLen];
                 Buffer.BlockCopy(BitConverter.GetBytes(totalLen), 0, frame, 0, 4);
-                Buffer.BlockCopy(BitConverter.GetBytes(1u), 0, frame, 4, 4); // version 1 (plist)
-                Buffer.BlockCopy(BitConverter.GetBytes(8u), 0, frame, 8, 4); // type 8 (plist)
-                Buffer.BlockCopy(BitConverter.GetBytes(1u), 0, frame, 12, 4); // tag 1
+                Buffer.BlockCopy(BitConverter.GetBytes(1u), 0, frame, 4, 4);
+                Buffer.BlockCopy(BitConverter.GetBytes(8u), 0, frame, 8, 4);
+                Buffer.BlockCopy(BitConverter.GetBytes(1u), 0, frame, 12, 4);
                 Buffer.BlockCopy(body, 0, frame, 16, body.Length);
 
                 NetworkStream stream = client.GetStream();
@@ -240,6 +240,48 @@ if ($LASTEXITCODE -ne 0 -or -not (Test-Path $probeExe)) {
 }
 Write-Log "Compiled probe executable: $probeExe"
 
+# Compile a small COM IApplicationActivationManager helper for launching an
+# installed MSIX app by AppUserModelId with arguments.
+$activatorCs = Join-Path $workDir 'MsixActivator.cs'
+@'
+using System;
+using System.Runtime.InteropServices;
+
+internal enum ActivateOptions : uint { None = 0 }
+
+[ComImport, Guid("2e941141-7f97-4756-ba1d-9decde894a3d"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+internal interface IApplicationActivationManager
+{
+    int ActivateApplication(
+        [In, MarshalAs(UnmanagedType.LPWStr)] string appUserModelId,
+        [In, MarshalAs(UnmanagedType.LPWStr)] string arguments,
+        [In] ActivateOptions options,
+        [Out] out uint processId);
+}
+
+[ComImport, Guid("45BA127D-10A8-46EA-8AB7-56EA9078943C")]
+internal class ApplicationActivationManager { }
+
+internal static class Program
+{
+    [STAThread]
+    private static int Main(string[] args)
+    {
+        if (args.Length < 1) return 2;
+        string aumid = args[0];
+        string arguments = args.Length >= 2 ? args[1] : "";
+        var mgr = (IApplicationActivationManager)new ApplicationActivationManager();
+        uint pid;
+        int hr = mgr.ActivateApplication(aumid, arguments, ActivateOptions.None, out pid);
+        Console.WriteLine("hr=0x" + hr.ToString("X8") + " pid=" + pid);
+        return hr == 0 ? 0 : 1;
+    }
+}
+'@ | Set-Content -Path $activatorCs -Encoding utf8NoBOM
+$activatorExe = Join-Path $workDir 'MsixActivator.exe'
+& $csc.FullName /nologo /target:exe /platform:x64 "/out:$activatorExe" $activatorCs
+if ($LASTEXITCODE -ne 0) { throw "Failed to compile MsixActivator.exe ($LASTEXITCODE)" }
+
 # 2. Populate visual assets and AppxManifest.xml from the repository template.
 Add-Type -AssemblyName System.Drawing
 $image = [System.Drawing.Image]::FromFile((Resolve-Path 'share/icons/melopresto/MeloPrestoScore.png').Path)
@@ -273,12 +315,13 @@ if ($LASTEXITCODE -ne 0) { throw "MakeAppx pack failed ($LASTEXITCODE)" }
 #    trust it locally for the duration of this CI check, sign and install MSIX.
 $cert = $null
 $installedPkgFullName = $null
+$installedPfn = $null
+$installedExe = $null
 $packagedInstallOk = $false
 $packagedLaunchMethod = 'none'
 $installError = ''
 
 try {
-    # Ensure sideloading is permitted on the ephemeral CI runner.
     $unlockKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock'
     if (-not (Test-Path $unlockKey)) { New-Item -Path $unlockKey -Force | Out-Null }
     Set-ItemProperty -Path $unlockKey -Name AllowAllTrustedApps -Value 1 -Type DWord -ErrorAction SilentlyContinue
@@ -302,41 +345,62 @@ try {
         if ($pkg) {
             $installedPkgFullName = $pkg.PackageFullName
             $installedPfn = $pkg.PackageFamilyName
+            $installedExe = Join-Path $pkg.InstallLocation 'bin\MsixLoopbackProbe.exe'
             $packagedInstallOk = $true
-            Write-Log "Installed MSIX package: $installedPkgFullName (PFN: $installedPfn)"
+            Write-Log "Installed MSIX package: $installedPkgFullName (PFN: $installedPfn, InstallLocation: $($pkg.InstallLocation))"
         }
     } catch {
         $installError = $_.Exception.Message
         Write-Log "Add-AppxPackage did not succeed on this runner: $installError"
     }
 
-    # Check whether CheckNetIsolation lists any loopback exemption for this package.
     $loopbackExemptOutput = (& CheckNetIsolation.exe LoopbackExempt -s 2>&1 | Out-String).Trim()
     $hasManualExemption = ($installedPfn -and $loopbackExemptOutput.Contains($installedPfn))
     Write-Log "CheckNetIsolation manual loopback exemption present for package: $hasManualExemption"
 
-    # Helper to run the probe either inside the installed MSIX package context
-    # or (if runner session blocks packaged launch) directly, recording exactly
-    # which execution mode was used.
     function Invoke-Probe([string]$probeOutPath) {
         if ($packagedInstallOk) {
-            try {
-                Invoke-CommandInDesktopPackage -PackageFamilyName $installedPfn -AppId 'Score' `
-                    -Command 'MsixLoopbackProbe.exe' -Args "$Port `"$probeOutPath`"" -PreventBreakaway
-                $deadline = (Get-Date).AddSeconds(25)
-                while (-not (Test-Path $probeOutPath) -and (Get-Date) -lt $deadline) {
-                    Start-Sleep -Milliseconds 150
-                }
-                if (Test-Path $probeOutPath) {
-                    $script:packagedLaunchMethod = 'Invoke-CommandInDesktopPackage'
-                    return (Get-Content $probeOutPath -Raw | ConvertFrom-Json)
-                }
-                Write-Log "Invoke-CommandInDesktopPackage did not produce $probeOutPath within timeout"
-            } catch {
-                Write-Log "Invoke-CommandInDesktopPackage failed: $($_.Exception.Message)"
+            # Method 1: Bounded Windows PowerShell 5.1 Invoke-CommandInDesktopPackage
+            # using the full installed executable path inside the MSIX package root.
+            $psStdout = "$probeOutPath.icdp.out.txt"
+            $psStderr = "$probeOutPath.icdp.err.txt"
+            $icdpCmd = "Invoke-CommandInDesktopPackage -PackageFamilyName '$installedPfn' -AppId 'Score' -Command '$installedExe' -Args '$Port `"$probeOutPath`"'"
+            Write-Log "Launching packaged probe via Invoke-CommandInDesktopPackage..."
+            $proc = Start-Process -FilePath 'powershell.exe' `
+                -ArgumentList @('-NoProfile', '-NonInteractive', '-Command', $icdpCmd) `
+                -PassThru -NoNewWindow -RedirectStandardOutput $psStdout -RedirectStandardError $psStderr
+            $deadline = (Get-Date).AddSeconds(20)
+            while (-not (Test-Path $probeOutPath) -and (Get-Date) -lt $deadline) {
+                Start-Sleep -Milliseconds 150
             }
+            if (-not $proc.HasExited) {
+                Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+            }
+            if (Test-Path $probeOutPath) {
+                $script:packagedLaunchMethod = 'Invoke-CommandInDesktopPackage'
+                return (Get-Content $probeOutPath -Raw | ConvertFrom-Json)
+            }
+            $icdpErr = if (Test-Path $psStderr) { (Get-Content $psStderr -Raw).Trim() } else { '' }
+            $icdpOut = if (Test-Path $psStdout) { (Get-Content $psStdout -Raw).Trim() } else { '' }
+            Write-Log "Invoke-CommandInDesktopPackage did not produce output within 20s (out='$icdpOut', err='$icdpErr')"
+
+            # Method 2: COM IApplicationActivationManager::ActivateApplication
+            Write-Log "Trying packaged probe via IApplicationActivationManager..."
+            $actOut = (& $activatorExe "$installedPfn!Score" "$Port `"$probeOutPath`"" 2>&1 | Out-String).Trim()
+            Write-Log "IApplicationActivationManager: $actOut"
+            $deadline = (Get-Date).AddSeconds(20)
+            while (-not (Test-Path $probeOutPath) -and (Get-Date) -lt $deadline) {
+                Start-Sleep -Milliseconds 150
+            }
+            if (Test-Path $probeOutPath) {
+                $script:packagedLaunchMethod = 'IApplicationActivationManager'
+                return (Get-Content $probeOutPath -Raw | ConvertFrom-Json)
+            }
+            Write-Log "IApplicationActivationManager did not produce output within 20s"
         }
+
         $script:packagedLaunchMethod = 'direct-unpacked-fallback'
+        Write-Log "Falling back to direct execution of $probeExe"
         & $probeExe $Port $probeOutPath
         return (Get-Content $probeOutPath -Raw | ConvertFrom-Json)
     }
@@ -348,7 +412,7 @@ try {
         $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, $ListenPort)
         $listener.Start()
         try {
-            $deadline = (Get-Date).AddSeconds(30)
+            $deadline = (Get-Date).AddSeconds(60)
             while (-not $listener.Pending() -and (Get-Date) -lt $deadline) {
                 Start-Sleep -Milliseconds 50
             }
@@ -399,7 +463,10 @@ try {
     Start-Sleep -Milliseconds 600
     $posOut = Join-Path $OutDir 'probe-positive.json'
     $positiveResult = Invoke-Probe $posOut
-    $mockStatus = Receive-Job -Job $mockJob -Wait -AutoRemoveJob
+    $null = Wait-Job -Job $mockJob -Timeout 10
+    $mockStatus = Receive-Job -Job $mockJob -ErrorAction SilentlyContinue
+    Stop-Job -Job $mockJob -ErrorAction SilentlyContinue
+    Remove-Job -Job $mockJob -Force -ErrorAction SilentlyContinue
     Write-Log "Mock usbmuxd server status: $mockStatus"
     Write-Log "Positive probe ($packagedLaunchMethod): $($positiveResult | ConvertTo-Json -Compress)"
 
@@ -422,7 +489,6 @@ try {
         negative_probe            = $negativeResult
     }
     $summary | ConvertTo-Json -Depth 6 | Set-Content -Path $jsonPath -Encoding utf8NoBOM
-    $logLines | Set-Content -Path $reportPath -Encoding utf8NoBOM
 
     if (-not $positiveResult.loopback_connected -or -not $positiveResult.usbmuxd_plist_roundtrip_ok) {
         throw "Loopback TCP connectivity to 127.0.0.1:$Port failed inside $packagedLaunchMethod"
@@ -431,8 +497,8 @@ try {
         throw "Expected ConnectionRefused when nothing is listening on 127.0.0.1:$Port"
     }
     Write-Log "PASS: 127.0.0.1:$Port loopback connectivity and usbmuxd plist round-trip verified ($packagedLaunchMethod, is_packaged=$($positiveResult.is_packaged), is_app_container=$($positiveResult.is_app_container))"
-    $logLines | Set-Content -Path $reportPath -Encoding utf8NoBOM
 } finally {
+    $logLines | Set-Content -Path $reportPath -Encoding utf8NoBOM
     if ($installedPkgFullName) {
         Remove-AppxPackage -Package $installedPkgFullName -ErrorAction SilentlyContinue
     }
