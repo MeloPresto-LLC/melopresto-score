@@ -33,6 +33,7 @@ set(MODULE_TEST_SRC
     ${CMAKE_CURRENT_LIST_DIR}/notationviewinputcontroller_tests.cpp
     ${CMAKE_CURRENT_LIST_DIR}/melouimodel_tests.cpp
     ${CMAKE_CURRENT_LIST_DIR}/melosaveas_tests.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/jammertransportcontroller_tests.cpp
 )
 
 find_package(Qt6 REQUIRED COMPONENTS Test)
@@ -46,6 +47,7 @@ set(MODULE_TEST_LINK
     muse_ui_qml
     muse_graphicaleffects_qml
     context
+    notationscene
     notationscene_qml
     Qt::Quick
     Qt::Test

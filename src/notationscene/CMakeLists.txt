@@ -29,6 +29,8 @@ target_sources(notationscene PRIVATE
 
     inotationsceneconfiguration.h
     iselectinstrumentscenario.h
+    jammertransportcontroller.cpp
+    jammertransportcontroller.h
 
     internal/notationsceneconfiguration.cpp
     internal/notationsceneconfiguration.h
