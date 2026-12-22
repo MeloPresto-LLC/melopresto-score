@@ -24,9 +24,16 @@
 #include <QJsonObject>
 #include <QMetaEnum>
 #include <QSignalSpy>
+#include <QtTest/QTest>
+
+#include <chrono>
+#include <vector>
 
 #include "engraving/melo/melo_score_usb.h"
+#include "midi/imidioutport.h"
+#include "midi/midierrors.h"
 #include "notationscene/jammertransportcontroller.h"
+#include "notationscene/usbmidioutboundrouter.h"
 
 using namespace mu::notation;
 
@@ -202,4 +209,419 @@ TEST(JammerTransportControllerTests, ReassemblesMultiChunkUsbMidiSysExAndIgnores
     EXPECT_TRUE(complete);
     EXPECT_EQ(kind, QStringLiteral("SnapshotJson"));
     EXPECT_EQ(reassembled, original);
+}
+
+namespace {
+class SpyMidiOutPort : public muse::midi::IMidiOutPort
+{
+public:
+    struct SentPacket {
+        std::vector<uint8_t> bytes;
+        std::chrono::steady_clock::time_point sentAt;
+    };
+
+    explicit SpyMidiOutPort(muse::midi::MidiDeviceList devices = {})
+        : m_devices(std::move(devices))
+    {
+    }
+
+    muse::midi::MidiDeviceList availableDevices() const override { return m_devices; }
+    muse::async::Notification availableDevicesChanged() const override { return m_availableDevicesChanged; }
+
+    muse::Ret connect(const muse::midi::MidiDeviceID& deviceID) override
+    {
+        connectCalls.push_back(deviceID);
+        if (failConnect) {
+            return muse::midi::make_ret(muse::midi::Err::MidiFailedConnect, "simulated connect failure");
+        }
+        if (deviceID.empty() || deviceID == muse::midi::NONE_DEVICE_ID) {
+            m_deviceID = deviceID;
+            m_connected = false;
+            return muse::Ret(true);
+        }
+        m_deviceID = deviceID;
+        m_connected = true;
+        return muse::Ret(true);
+    }
+
+    void disconnect() override
+    {
+        m_connected = false;
+        m_deviceID.clear();
+    }
+
+    bool isConnected() const override { return m_connected; }
+    muse::midi::MidiDeviceID deviceID() const override { return m_deviceID; }
+    muse::async::Notification deviceChanged() const override { return m_deviceChanged; }
+    bool supportsMIDI20Output() const override { return false; }
+
+    muse::Ret sendEvent(const muse::midi::Event&) override
+    {
+        return isConnected() ? muse::Ret(true) : muse::midi::make_ret(muse::midi::Err::MidiNotConnected);
+    }
+
+    muse::Ret sendSysEx(const std::vector<uint8_t>& data) override
+    {
+        if (!isConnected()) {
+            return muse::midi::make_ret(muse::midi::Err::MidiNotConnected);
+        }
+        if (failSend) {
+            return muse::midi::make_ret(muse::midi::Err::MidiSendError, "simulated sysex send error");
+        }
+        sentSysEx.push_back(SentPacket { data, std::chrono::steady_clock::now() });
+        return muse::Ret(true);
+    }
+
+    bool failConnect = false;
+    bool failSend = false;
+    std::vector<muse::midi::MidiDeviceID> connectCalls;
+    std::vector<SentPacket> sentSysEx;
+
+private:
+    muse::midi::MidiDeviceList m_devices;
+    muse::midi::MidiDeviceID m_deviceID = muse::midi::NONE_DEVICE_ID;
+    bool m_connected = false;
+    muse::async::Notification m_deviceChanged;
+    muse::async::Notification m_availableDevicesChanged;
+};
+
+void expectValidScoreWireUmpChunk(const QByteArray& chunk)
+{
+    ASSERT_GE(chunk.size(), 21);
+    EXPECT_EQ(static_cast<uint8_t>(chunk[0]), 0xF0);
+    EXPECT_EQ(static_cast<uint8_t>(chunk[1]), 0x7D);
+    EXPECT_EQ(static_cast<uint8_t>(chunk[2]), 0x4D);
+    EXPECT_EQ(static_cast<uint8_t>(chunk[3]), 0x50);
+    EXPECT_EQ(static_cast<uint8_t>(chunk[4]), 0x01); // Framing version
+    EXPECT_EQ(static_cast<uint8_t>(chunk[5]), 0x01); // UmpStream
+    EXPECT_EQ(static_cast<uint8_t>(chunk[chunk.size() - 1]), 0xF7);
+    for (int i = 1; i + 1 < chunk.size(); ++i) {
+        EXPECT_LE(static_cast<uint8_t>(chunk[i]), 0x7F);
+    }
+}
+}
+
+TEST(JammerTransportControllerTests, EncodesOutboundUmpPayloadAndRoundTripsSingleAndMultiChunk)
+{
+    JammerTransportController controller;
+    controller.initializeSession(QStringLiteral("android-out"), JammerTransportController::PhoneKind::Android,
+                                 QStringLiteral("{}"), QStringLiteral("macOS"));
+
+    // Single-chunk HELLO_ACK-sized UMP payload.
+    const QByteArray helloAck = QByteArray::fromHex("30007E7F0D7001025001020304050607");
+    QString encodeErr;
+    const QList<QByteArray> singleChunks = controller.encodeUsbMidiSysEx(QStringLiteral("UmpStream"), helloAck, &encodeErr);
+    EXPECT_TRUE(encodeErr.isEmpty());
+    ASSERT_EQ(singleChunks.size(), 1);
+    expectValidScoreWireUmpChunk(singleChunks[0]);
+
+    QString kind;
+    QByteArray decoded;
+    bool foreign = false;
+    QString errCode;
+    EXPECT_TRUE(controller.pushUsbMidiSysEx(singleChunks[0], &kind, &decoded, &foreign, &errCode));
+    EXPECT_FALSE(foreign);
+    EXPECT_TRUE(errCode.isEmpty());
+    EXPECT_EQ(kind, QStringLiteral("UmpStream"));
+    EXPECT_EQ(decoded, helloAck);
+
+    // Multi-chunk UMP payload (> 224 bytes, covering all 8-bit values).
+    QByteArray multiChunkPayload(600, '\0');
+    for (int i = 0; i < multiChunkPayload.size(); ++i) {
+        multiChunkPayload[i] = static_cast<char>((i * 53 + 11) & 0xFF);
+    }
+
+    const QList<QByteArray> multiChunks
+        = controller.encodeUsbMidiSysEx(QStringLiteral("UmpStream"), multiChunkPayload, &encodeErr);
+    EXPECT_TRUE(encodeErr.isEmpty());
+    ASSERT_EQ(multiChunks.size(), 3);
+
+    bool complete = false;
+    for (int i = 0; i < multiChunks.size(); ++i) {
+        expectValidScoreWireUmpChunk(multiChunks[i]);
+        complete = controller.pushUsbMidiSysEx(multiChunks[i], &kind, &decoded, &foreign, &errCode);
+        EXPECT_FALSE(foreign);
+        EXPECT_TRUE(errCode.isEmpty());
+        if (i + 1 < multiChunks.size()) {
+            EXPECT_FALSE(complete);
+        }
+    }
+    EXPECT_TRUE(complete);
+    EXPECT_EQ(kind, QStringLiteral("UmpStream"));
+    EXPECT_EQ(decoded, multiChunkPayload);
+}
+
+TEST(JammerTransportControllerTests, RoutesOutboundHelloAckToMatchedOutputByNameWithDifferentIds)
+{
+    using namespace muse::midi;
+    JammerTransportController controller;
+    controller.initializeSession(QStringLiteral("android-route"), JammerTransportController::PhoneKind::Android,
+                                 QStringLiteral("{}"), QStringLiteral("macOS"));
+    controller.selectTransport(JammerTransportController::Transport::Usb);
+
+    const MidiDeviceList inDevices {
+        { NONE_DEVICE_ID, "No device" },
+        { "1001", "Android USB Peripheral Port" },
+    };
+    const MidiDeviceList outDevices {
+        { NONE_DEVICE_ID, "No device" },
+        { "2002", "Hardware Synth" },
+        { "3003", "Android USB Peripheral Port" },
+    };
+
+    const auto matched = UsbMidiOutboundRouter::matchOutputDevice("1001", inDevices, outDevices);
+    ASSERT_TRUE(matched.has_value());
+    EXPECT_EQ(matched->id, "3003");
+    EXPECT_EQ(matched->name, "Android USB Peripheral Port");
+
+    SpyMidiOutPort sharedOut(outDevices);
+    SpyMidiOutPort* dedicatedSpy = nullptr;
+    UsbMidiOutboundRouter router([&outDevices, &dedicatedSpy](const IMidiOutPort&) {
+        auto port = std::make_unique<SpyMidiOutPort>(outDevices);
+        dedicatedSpy = port.get();
+        return port;
+    });
+
+    const QByteArray helloAck = QByteArray::fromHex("30007E7F0D7001025001020304050607");
+    const auto outcome = router.sendUmpReply(controller, helloAck, "1001", inDevices, &sharedOut);
+    EXPECT_EQ(outcome, UsbMidiOutboundRouter::RouteOutcome::SentOrQueued);
+    ASSERT_NE(dedicatedSpy, nullptr);
+    EXPECT_TRUE(dedicatedSpy->isConnected());
+    EXPECT_EQ(dedicatedSpy->deviceID(), "3003");
+    ASSERT_EQ(dedicatedSpy->sentSysEx.size(), 1u);
+
+    // Shared playback output was not disturbed and Wi-Fi remains disallowed.
+    EXPECT_FALSE(sharedOut.isConnected());
+    EXPECT_TRUE(sharedOut.connectCalls.empty());
+    EXPECT_TRUE(sharedOut.sentSysEx.empty());
+    EXPECT_FALSE(controller.wifiSocketPermitted());
+
+    // Verify wire bytes sent to the output port round-trip back to the exact HELLO_ACK.
+    const auto& raw = dedicatedSpy->sentSysEx[0].bytes;
+    const QByteArray wire(reinterpret_cast<const char*>(raw.data()), static_cast<qsizetype>(raw.size()));
+    expectValidScoreWireUmpChunk(wire);
+
+    QString kind;
+    QByteArray reassembled;
+    EXPECT_TRUE(controller.pushUsbMidiSysEx(wire, &kind, &reassembled));
+    EXPECT_EQ(kind, QStringLiteral("UmpStream"));
+    EXPECT_EQ(reassembled, helloAck);
+}
+
+TEST(JammerTransportControllerTests, DoesNotHijackSharedOutputConnectedToUnrelatedSynth)
+{
+    using namespace muse::midi;
+    JammerTransportController controller;
+    controller.initializeSession(QStringLiteral("android-synth"), JammerTransportController::PhoneKind::Android,
+                                 QStringLiteral("{}"), QStringLiteral("macOS"));
+    controller.selectTransport(JammerTransportController::Transport::Usb);
+
+    const MidiDeviceList inDevices {
+        { NONE_DEVICE_ID, "No device" },
+        { "1001", "Android USB Peripheral Port" },
+    };
+    const MidiDeviceList outDevices {
+        { NONE_DEVICE_ID, "No device" },
+        { "2002", "Hardware Synth" },
+        { "3003", "Android USB Peripheral Port" },
+    };
+
+    SpyMidiOutPort sharedOut(outDevices);
+    ASSERT_TRUE(sharedOut.connect("2002"));
+
+    const QByteArray helloAck = QByteArray::fromHex("30007E7F0D700102");
+
+    // Without a dedicated output port factory, never send Jammer replies to the unrelated synth.
+    {
+        UsbMidiOutboundRouter noDedicatedRouter([](const IMidiOutPort&) -> std::unique_ptr<IMidiOutPort> {
+            return nullptr;
+        });
+        const auto outcome = noDedicatedRouter.sendUmpReply(controller, helloAck, "1001", inDevices, &sharedOut);
+        EXPECT_EQ(outcome, UsbMidiOutboundRouter::RouteOutcome::SharedOutputBusyWithOtherDevice);
+        EXPECT_EQ(sharedOut.deviceID(), "2002");
+        EXPECT_TRUE(sharedOut.sentSysEx.empty());
+        EXPECT_FALSE(controller.wifiSocketPermitted());
+    }
+
+    // With a dedicated output port factory, Jammer replies go to the matched Android port
+    // while the unrelated synth stays connected and receives nothing.
+    {
+        SpyMidiOutPort* dedicatedSpy = nullptr;
+        UsbMidiOutboundRouter dedicatedRouter([&outDevices, &dedicatedSpy](const IMidiOutPort&) {
+            auto port = std::make_unique<SpyMidiOutPort>(outDevices);
+            dedicatedSpy = port.get();
+            return port;
+        });
+        const auto outcome = dedicatedRouter.sendUmpReply(controller, helloAck, "1001", inDevices, &sharedOut);
+        EXPECT_EQ(outcome, UsbMidiOutboundRouter::RouteOutcome::SentOrQueued);
+        EXPECT_EQ(sharedOut.deviceID(), "2002");
+        EXPECT_TRUE(sharedOut.sentSysEx.empty());
+        ASSERT_NE(dedicatedSpy, nullptr);
+        EXPECT_EQ(dedicatedSpy->deviceID(), "3003");
+        EXPECT_EQ(dedicatedSpy->sentSysEx.size(), 1u);
+    }
+}
+
+TEST(JammerTransportControllerTests, ReusesSharedOutputWhenAlreadyConnectedToMatchedDevice)
+{
+    using namespace muse::midi;
+    JammerTransportController controller;
+    controller.initializeSession(QStringLiteral("android-reuse"), JammerTransportController::PhoneKind::Android,
+                                 QStringLiteral("{}"), QStringLiteral("Windows"));
+    controller.selectTransport(JammerTransportController::Transport::Usb);
+
+    const MidiDeviceList inDevices {
+        { NONE_DEVICE_ID, "No device" },
+        { "0:1:2", "Android USB Peripheral Port" },
+    };
+    const MidiDeviceList outDevices {
+        { NONE_DEVICE_ID, "No device" },
+        { "1:1:2", "Android USB Peripheral Port" },
+    };
+
+    SpyMidiOutPort sharedOut(outDevices);
+    ASSERT_TRUE(sharedOut.connect("1:1:2"));
+
+    bool factoryCalled = false;
+    UsbMidiOutboundRouter router([&factoryCalled](const IMidiOutPort&) -> std::unique_ptr<IMidiOutPort> {
+        factoryCalled = true;
+        return nullptr;
+    });
+
+    const QByteArray helloAck = QByteArray::fromHex("30007E7F0D700102");
+    const auto outcome = router.sendUmpReply(controller, helloAck, "0:1:2", inDevices, &sharedOut);
+    EXPECT_EQ(outcome, UsbMidiOutboundRouter::RouteOutcome::SentOrQueued);
+    EXPECT_FALSE(factoryCalled);
+    EXPECT_EQ(sharedOut.sentSysEx.size(), 1u);
+}
+
+TEST(JammerTransportControllerTests, DropsReplyWhenNoOutputDeviceMatchesWithoutWifiFallback)
+{
+    using namespace muse::midi;
+    JammerTransportController controller;
+    controller.initializeSession(QStringLiteral("android-unmatched"), JammerTransportController::PhoneKind::Android,
+                                 QStringLiteral("{}"), QStringLiteral("macOS"));
+    controller.selectTransport(JammerTransportController::Transport::Usb);
+
+    const MidiDeviceList inDevices {
+        { NONE_DEVICE_ID, "No device" },
+        { "1001", "Android USB Peripheral Port" },
+    };
+    const MidiDeviceList outDevices {
+        { NONE_DEVICE_ID, "No device" },
+        { "2002", "Unrelated Hardware Synth" },
+    };
+
+    SpyMidiOutPort sharedOut(outDevices);
+    bool factoryCalled = false;
+    UsbMidiOutboundRouter router([&factoryCalled](const IMidiOutPort&) -> std::unique_ptr<IMidiOutPort> {
+        factoryCalled = true;
+        return nullptr;
+    });
+
+    const QByteArray helloAck = QByteArray::fromHex("30007E7F0D700102");
+    const auto outcome = router.sendUmpReply(controller, helloAck, "1001", inDevices, &sharedOut);
+    EXPECT_EQ(outcome, UsbMidiOutboundRouter::RouteOutcome::NoMatchingOutputDevice);
+    EXPECT_FALSE(factoryCalled);
+    EXPECT_TRUE(sharedOut.connectCalls.empty());
+    EXPECT_TRUE(sharedOut.sentSysEx.empty());
+    EXPECT_FALSE(controller.wifiSocketPermitted());
+    EXPECT_EQ(controller.selectedTransport(), JammerTransportController::Transport::Usb);
+}
+
+TEST(JammerTransportControllerTests, PacesMultiChunkOutboundRepliesByAtLeastMinInterMessageGap)
+{
+    using namespace muse::midi;
+    JammerTransportController controller;
+    controller.initializeSession(QStringLiteral("android-pace"), JammerTransportController::PhoneKind::Android,
+                                 QStringLiteral("{}"), QStringLiteral("macOS"));
+    controller.selectTransport(JammerTransportController::Transport::Usb);
+
+    const MidiDeviceList inDevices {
+        { NONE_DEVICE_ID, "No device" },
+        { "1001", "Android USB Peripheral Port" },
+    };
+    const MidiDeviceList outDevices {
+        { NONE_DEVICE_ID, "No device" },
+        { "3003", "Android USB Peripheral Port" },
+    };
+
+    SpyMidiOutPort sharedOut(outDevices);
+    SpyMidiOutPort* dedicatedSpy = nullptr;
+    UsbMidiOutboundRouter router([&outDevices, &dedicatedSpy](const IMidiOutPort&) {
+        auto port = std::make_unique<SpyMidiOutPort>(outDevices);
+        dedicatedSpy = port.get();
+        return port;
+    });
+
+    QByteArray largeUmp(500, '\0');
+    for (int i = 0; i < largeUmp.size(); ++i) {
+        largeUmp[i] = static_cast<char>((i * 29 + 3) & 0xFF);
+    }
+
+    const auto outcome = router.sendUmpReply(controller, largeUmp, "1001", inDevices, &sharedOut);
+    EXPECT_EQ(outcome, UsbMidiOutboundRouter::RouteOutcome::SentOrQueued);
+    ASSERT_NE(dedicatedSpy, nullptr);
+    // First chunk is sent immediately without blocking the UI thread; remaining chunks are queued.
+    EXPECT_EQ(dedicatedSpy->sentSysEx.size(), 1u);
+    EXPECT_EQ(router.pendingCount(), 2u);
+
+    for (int attempt = 0; attempt < 100 && router.pendingCount() > 0; ++attempt) {
+        QTest::qWait(5);
+    }
+
+    ASSERT_EQ(router.pendingCount(), 0u);
+    ASSERT_EQ(dedicatedSpy->sentSysEx.size(), 3u);
+
+    const auto minGap = std::chrono::milliseconds(UsbMidiOutboundRouter::MIN_INTER_MESSAGE_GAP_MS);
+    for (std::size_t i = 1; i < dedicatedSpy->sentSysEx.size(); ++i) {
+        const auto gap = dedicatedSpy->sentSysEx[i].sentAt - dedicatedSpy->sentSysEx[i - 1].sentAt;
+        EXPECT_GE(gap, minGap);
+    }
+
+    QString kind;
+    QByteArray reassembled;
+    bool complete = false;
+    for (const auto& packet : dedicatedSpy->sentSysEx) {
+        const QByteArray wire(reinterpret_cast<const char*>(packet.bytes.data()),
+                              static_cast<qsizetype>(packet.bytes.size()));
+        complete = controller.pushUsbMidiSysEx(wire, &kind, &reassembled);
+    }
+    EXPECT_TRUE(complete);
+    EXPECT_EQ(kind, QStringLiteral("UmpStream"));
+    EXPECT_EQ(reassembled, largeUmp);
+}
+
+TEST(JammerTransportControllerTests, SendFailureDoesNotTearDownTransportOrFallbackToWifi)
+{
+    using namespace muse::midi;
+    JammerTransportController controller;
+    controller.initializeSession(QStringLiteral("android-err"), JammerTransportController::PhoneKind::Android,
+                                 QStringLiteral("{}"), QStringLiteral("macOS"));
+    controller.selectTransport(JammerTransportController::Transport::Usb);
+    controller.notifyUsbLinkVerified();
+    ASSERT_EQ(controller.state(), JammerTransportController::State::USB_Connected);
+
+    const MidiDeviceList inDevices {
+        { NONE_DEVICE_ID, "No device" },
+        { "1001", "Android USB Peripheral Port" },
+    };
+    const MidiDeviceList outDevices {
+        { NONE_DEVICE_ID, "No device" },
+        { "3003", "Android USB Peripheral Port" },
+    };
+
+    SpyMidiOutPort sharedOut(outDevices);
+    UsbMidiOutboundRouter router([&outDevices](const IMidiOutPort&) {
+        auto port = std::make_unique<SpyMidiOutPort>(outDevices);
+        port->failSend = true;
+        return port;
+    });
+
+    const QByteArray helloAck = QByteArray::fromHex("30007E7F0D700102");
+    const auto outcome = router.sendUmpReply(controller, helloAck, "1001", inDevices, &sharedOut);
+    EXPECT_EQ(outcome, UsbMidiOutboundRouter::RouteOutcome::SendFailed);
+    EXPECT_EQ(controller.state(), JammerTransportController::State::USB_Connected);
+    EXPECT_EQ(controller.selectedTransport(), JammerTransportController::Transport::Usb);
+    EXPECT_FALSE(controller.wifiSocketPermitted());
 }

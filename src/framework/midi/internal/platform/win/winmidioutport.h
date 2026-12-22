@@ -32,8 +32,8 @@ namespace muse::midi {
 class WinMidiOutPort : public IMidiOutPort, public async::Asyncable
 {
 public:
-    WinMidiOutPort() = default;
-    ~WinMidiOutPort() = default;
+    WinMidiOutPort();
+    ~WinMidiOutPort() override;
 
     void init();
     void deinit();
@@ -50,6 +50,9 @@ public:
     bool supportsMIDI20Output() const override;
 
     Ret sendEvent(const Event& e) override;
+    Ret sendSysEx(const std::vector<uint8_t>& data) override;
+
+    std::unique_ptr<IMidiOutPort> createDedicatedOutPort() const override;
 
 private:
 

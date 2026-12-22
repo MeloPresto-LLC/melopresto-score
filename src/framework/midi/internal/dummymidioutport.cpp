@@ -67,6 +67,11 @@ MidiDeviceID DummyMidiOutPort::deviceID() const
     return m_connectedDeviceID;
 }
 
+async::Notification DummyMidiOutPort::deviceChanged() const
+{
+    return {};
+}
+
 bool DummyMidiOutPort::supportsMIDI20Output() const
 {
     return false;
@@ -79,4 +84,13 @@ Ret DummyMidiOutPort::sendEvent(const Event& e)
     }
     LOGI() << e.to_string();
     return Ret(true);
+}
+
+Ret DummyMidiOutPort::sendSysEx(const std::vector<uint8_t>& data)
+{
+    if (!isConnected()) {
+        return make_ret(Err::MidiNotConnected);
+    }
+    LOGI() << "sysex bytes: " << data.size();
+    return make_ret(Err::MidiNotSupported);
 }

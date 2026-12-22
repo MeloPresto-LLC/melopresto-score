@@ -67,3 +67,8 @@ Ret MidiOutPortStub::sendEvent(const Event&)
 {
     return Ret(Ret::Code::NotImplemented);
 }
+
+Ret MidiOutPortStub::sendSysEx(const std::vector<uint8_t>&)
+{
+    return Ret(Ret::Code::NotImplemented);
+}

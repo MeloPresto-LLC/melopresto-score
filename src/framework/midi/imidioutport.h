@@ -22,6 +22,10 @@
 #ifndef MUSE_MIDI_IMIDIOUTPORT_H
 #define MUSE_MIDI_IMIDIOUTPORT_H
 
+#include <cstdint>
+#include <memory>
+#include <vector>
+
 #include "modularity/imoduleinterface.h"
 
 #include "types/ret.h"
@@ -50,6 +54,9 @@ public:
     virtual bool supportsMIDI20Output() const = 0;
 
     virtual Ret sendEvent(const Event& e) = 0;
+    virtual Ret sendSysEx(const std::vector<uint8_t>& data) = 0;
+
+    virtual std::unique_ptr<IMidiOutPort> createDedicatedOutPort() const { return nullptr; }
 };
 }
 

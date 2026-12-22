@@ -21,6 +21,7 @@
 
 #include <QByteArray>
 #include <QJsonObject>
+#include <QList>
 #include <QObject>
 #include <QString>
 #include <QStringList>
@@ -174,6 +175,11 @@ public:
                           QString* outErrorCode = nullptr);
     void resetUsbMidiReassembler();
 
+    /// Encodes one ScoreWire payload (`kind` = "UmpStream", "SnapshotJson", or
+    /// "Control") into complete `F0 7D 4D 50 ... F7` MIDI 1.0 SysEx chunks via
+    /// `melo-score-usb`'s `usbmidi_encode` op. Returns an empty list on error.
+    QList<QByteArray> encodeUsbMidiSysEx(const QString& kind, const QByteArray& payload, QString* outError = nullptr);
+
     /// Probes usbmuxd for a cabled, trusted iPhone listening on `jammerPort`.
     /// Returns the raw JSON reply from `melo-score-usb` (`ok`, `socket`,
     /// `is_unix_socket`, `device`, or `code` + `diagnostic`).
@@ -217,6 +223,7 @@ private:
     static QString actionName(Action action);
 
     std::uint64_t m_sessionHandle = 0;
+    std::uint16_t m_nextUsbMidiMessageId = 1;
     QString m_deviceKey = QStringLiteral("default");
     QString m_hostOsOverride;
     QString m_preferencesJson = QStringLiteral("{}");

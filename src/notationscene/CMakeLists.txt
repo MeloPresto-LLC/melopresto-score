@@ -31,6 +31,8 @@ target_sources(notationscene PRIVATE
     iselectinstrumentscenario.h
     jammertransportcontroller.cpp
     jammertransportcontroller.h
+    usbmidioutboundrouter.cpp
+    usbmidioutboundrouter.h
 
     internal/notationsceneconfiguration.cpp
     internal/notationsceneconfiguration.h

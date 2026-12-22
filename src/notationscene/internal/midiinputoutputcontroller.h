@@ -34,6 +34,7 @@
 #include "notation/inotationconfiguration.h"
 #include "notation/inotationmidiinput.h"
 #include "jammertransportcontroller.h"
+#include "usbmidioutboundrouter.h"
 #include <QDialog>
 #include <QHostAddress>
 #include <QPointer>
@@ -114,6 +115,7 @@ private:
     bool readCurrentStaffTuning(double& generatorCents, double& periodCents, double& referenceFrequencyHz, QString& errorMessage);
 
     std::unique_ptr<JammerTransportController> m_transportController;
+    std::unique_ptr<UsbMidiOutboundRouter> m_usbMidiOutboundRouter;
     QTimer m_nativeTimer;
     quint64 m_nativeGeneration = 0;
     quint64 m_nativeHandle = 0;

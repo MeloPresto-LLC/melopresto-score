@@ -394,6 +394,41 @@ void JammerTransportController::resetUsbMidiReassembler()
     });
 }
 
+QList<QByteArray> JammerTransportController::encodeUsbMidiSysEx(const QString& kind, const QByteArray& payload, QString* outError)
+{
+    if (outError) {
+        outError->clear();
+    }
+
+    const std::uint16_t messageId = m_nextUsbMidiMessageId;
+    m_nextUsbMidiMessageId = static_cast<std::uint16_t>((m_nextUsbMidiMessageId + 1) & 0x3FFF);
+    if (m_nextUsbMidiMessageId == 0) {
+        m_nextUsbMidiMessageId = 1;
+    }
+
+    const QJsonObject reply = callUsbRequest({
+        { QStringLiteral("op"), QStringLiteral("usbmidi_encode") },
+        { QStringLiteral("kind"), kind },
+        { QStringLiteral("message_id"), int(messageId) },
+        { QStringLiteral("bytes"), bytesToJson(payload) },
+    });
+
+    if (!reply.value(QStringLiteral("ok")).toBool()) {
+        if (outError) {
+            *outError = reply.value(QStringLiteral("message")).toString(QStringLiteral("usbmidi_encode failed"));
+        }
+        return {};
+    }
+
+    QList<QByteArray> messages;
+    const QJsonArray encoded = reply.value(QStringLiteral("messages")).toArray();
+    messages.reserve(encoded.size());
+    for (const QJsonValue& msgVal : encoded) {
+        messages.append(jsonToBytes(msgVal.toArray()));
+    }
+    return messages;
+}
+
 QJsonObject JammerTransportController::probeUsbmux(quint16 jammerPort, int timeoutMs, bool linuxIphoneEnabled,
                                                    const QString& tcpEndpointOverride) const
 {

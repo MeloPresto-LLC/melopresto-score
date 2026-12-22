@@ -21,6 +21,10 @@
  */
 #include "alsamidioutport.h"
 
+#include <cstring>
+#include <memory>
+#include <vector>
+
 #include <alsa/asoundlib.h>
 #include <alsa/seq.h>
 #include <alsa/seq_midi_event.h>
@@ -39,9 +43,21 @@ struct muse::midi::AlsaMidiOutPort::Alsa {
 using namespace muse;
 using namespace muse::midi;
 
+AlsaMidiOutPort::AlsaMidiOutPort()
+    : m_alsa(std::make_shared<Alsa>())
+{
+}
+
+AlsaMidiOutPort::~AlsaMidiOutPort()
+{
+    deinit();
+}
+
 void AlsaMidiOutPort::init()
 {
-    m_alsa = std::make_shared<Alsa>();
+    if (!m_alsa) {
+        m_alsa = std::make_shared<Alsa>();
+    }
 
     m_devicesListener.startWithCallback([this]() {
         return availableDevices();
@@ -274,6 +290,37 @@ Ret AlsaMidiOutPort::sendEvent(const Event& e)
     snd_seq_event_output_direct(m_alsa->midiOut, &seqev);
 
     return Ret(true);
+}
+
+Ret AlsaMidiOutPort::sendSysEx(const std::vector<uint8_t>& data)
+{
+    if (!isConnected()) {
+        return make_ret(Err::MidiNotConnected);
+    }
+
+    if (data.empty()) {
+        return make_ret(Err::MidiSendError, "failed send sysex: empty payload");
+    }
+
+    snd_seq_event_t seqev;
+    memset(&seqev, 0, sizeof(seqev));
+    snd_seq_ev_set_direct(&seqev);
+    snd_seq_ev_set_source(&seqev, 0);
+    snd_seq_ev_set_dest(&seqev, SND_SEQ_ADDRESS_SUBSCRIBERS, 0);
+    snd_seq_ev_set_sysex(&seqev, static_cast<unsigned int>(data.size()), const_cast<uint8_t*>(data.data()));
+
+    int err = snd_seq_event_output_direct(m_alsa->midiOut, &seqev);
+    if (err < 0) {
+        LOGE() << "failed send sysex, err: " << snd_strerror(err);
+        return make_ret(Err::MidiSendError, "failed send sysex, err: " + std::string(snd_strerror(err)));
+    }
+
+    return Ret(true);
+}
+
+std::unique_ptr<IMidiOutPort> AlsaMidiOutPort::createDedicatedOutPort() const
+{
+    return std::make_unique<AlsaMidiOutPort>();
 }
 
 bool AlsaMidiOutPort::deviceExists(const MidiDeviceID& deviceId) const

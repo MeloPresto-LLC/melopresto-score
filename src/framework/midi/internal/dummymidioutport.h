@@ -38,10 +38,12 @@ public:
     void disconnect() override;
     bool isConnected() const override;
     MidiDeviceID deviceID() const override;
+    async::Notification deviceChanged() const override;
 
     bool supportsMIDI20Output() const override;
 
     Ret sendEvent(const Event& e) override;
+    Ret sendSysEx(const std::vector<uint8_t>& data) override;
 
 private:
     MidiDeviceID m_connectedDeviceID;
