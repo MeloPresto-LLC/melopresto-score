@@ -64,7 +64,7 @@ public:
 
     void init();
 
-    /// Opt-in only (security review #27): nothing listens for Jammer until
+    /// Opt-in only: nothing listens for Jammer until
     /// this is explicitly turned on, and it is off by default. Safe to call
     /// repeatedly with the same value.
     void setNativeLinkEnabled(bool enabled);

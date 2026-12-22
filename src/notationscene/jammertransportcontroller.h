@@ -134,8 +134,8 @@ public:
     /// JSON preferences. Never switches a remembered USB selection to Wi-Fi
     /// because USB is unavailable. When `autoStartSavedUsb` is true and the
     /// restored selection permits USB listening, emits `startUsbRequested()`
-    /// once so USB listening begins immediately on launch without opening the
-    /// popover. Never auto-starts Wi-Fi on launch.
+    /// once so USB listening begins immediately on startup without opening the
+    /// popover. Never auto-starts Wi-Fi on startup.
     void initializeSession(const QString& deviceKey, PhoneKind phone = PhoneKind::Iphone,
                            const QString& persistedPreferencesJson = QString(), const QString& hostOsOverride = QString(),
                            bool autoStartSavedUsb = true);

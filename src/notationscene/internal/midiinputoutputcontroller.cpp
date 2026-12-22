@@ -93,10 +93,9 @@ void MidiInputOutputController::init()
         resetNativeLink(QString(), /*notify*/ false);
     });
 
-    // Wi-Fi never auto-starts at startup (security review #27: avoid an
-    // always-on network listener on every interface). USB listening starts on
-    // launch only when the user previously chose USB and has not explicitly
-    // disconnected.
+    // Wi-Fi never auto-starts at startup, to avoid an always-on network
+    // listener on every interface. USB listening starts on startup only when
+    // the user previously chose USB and has not explicitly disconnected.
     //
     // One connection surface: Tools > MeloPresto Jammer link > "Pair
     // MeloPresto Jammer" opens the same top-bar connection popover the pill

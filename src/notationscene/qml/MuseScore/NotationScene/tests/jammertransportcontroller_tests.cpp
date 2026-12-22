@@ -893,6 +893,12 @@ muse::String makeMatchingSnapshotJsonForStaff(const mu::engraving::Staff* staff)
         sha.append(byte);
     }
 
+    // Build the nested comma list with append(): MSVC treats the single-element
+    // braced initializer QJsonArray { QJsonArray { ... } } as a copy of the inner
+    // array, which flattens comma_monzos and makes the snapshot unreadable.
+    QJsonArray commaMonzos;
+    commaMonzos.append(QJsonArray { -4, 4, -1, 0, 0 });
+
     const QJsonObject snapshot {
         { QStringLiteral("schema_version"), 1 },
         { QStringLiteral("revision"), 1 },
@@ -902,7 +908,7 @@ muse::String makeMatchingSnapshotJsonForStaff(const mu::engraving::Staff* staff)
               { QStringLiteral("prime_basis"), QJsonArray { 2, 3, 5, 7, 11 } },
               { QStringLiteral("period_monzo"), QJsonArray { 1, 0, 0, 0, 0 } },
               { QStringLiteral("generator_monzo"), QJsonArray { -1, 1, 0, 0, 0 } },
-              { QStringLiteral("comma_monzos"), QJsonArray { QJsonArray { -4, 4, -1, 0, 0 } } },
+              { QStringLiteral("comma_monzos"), commaMonzos },
               { QStringLiteral("subgroup_basis_monzos"), QJsonArray {} },
               { QStringLiteral("canonical_mapping"), QStringLiteral("[[1,1,0,-3,11];[0,1,4,10,-13]]") },
               { QStringLiteral("prime_limit"), 11 },
