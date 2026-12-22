@@ -21,6 +21,10 @@
  */
 #include "coremidioutport.h"
 
+#include <cstdint>
+#include <limits>
+#include <vector>
+
 #include <CoreAudio/HostTime.h>
 #include <CoreServices/CoreServices.h>
 #include <CoreMIDI/CoreMIDI.h>
@@ -56,6 +60,7 @@ CoreMidiOutPort::CoreMidiOutPort()
 
 CoreMidiOutPort::~CoreMidiOutPort()
 {
+    deinit();
 }
 
 void CoreMidiOutPort::init()
@@ -65,16 +70,22 @@ void CoreMidiOutPort::init()
 
 void CoreMidiOutPort::deinit()
 {
+    if (!m_core) {
+        return;
+    }
+
     if (isConnected()) {
         disconnect();
     }
 
     if (m_core->outputPort) {
         MIDIPortDispose(m_core->outputPort);
+        m_core->outputPort = 0;
     }
 
     if (m_core->client) {
         MIDIClientDispose(m_core->client);
+        m_core->client = 0;
     }
 }
 
@@ -255,7 +266,7 @@ void CoreMidiOutPort::disconnect()
 
 bool CoreMidiOutPort::isConnected() const
 {
-    return m_core->destinationId && !m_deviceID.empty();
+    return m_core && m_core->destinationId && !m_deviceID.empty();
 }
 
 std::string CoreMidiOutPort::deviceID() const
@@ -342,4 +353,54 @@ Ret CoreMidiOutPort::sendEvent(const Event& e)
     }
 
     return Ret(true);
+}
+
+Ret CoreMidiOutPort::sendSysEx(const std::vector<uint8_t>& data)
+{
+    if (!isConnected() || !m_core->outputPort || !m_core->destinationId) {
+        return make_ret(Err::MidiNotConnected);
+    }
+
+    if (data.empty()) {
+        return make_ret(Err::MidiSendError, "failed send sysex: empty payload");
+    }
+
+    if (data.size() > std::numeric_limits<UInt16>::max()) {
+        return make_ret(Err::MidiSendError, "failed send sysex: message exceeds MIDIPacket limit");
+    }
+
+    // Build MIDIPacketList in an aligned heap buffer sized for the message and
+    // transmit synchronously via MIDISend (CoreMIDI copies the packet list
+    // before MIDISend returns, avoiding async MIDISysexSendRequest lifetime hazards).
+    const size_t bufferBytes = sizeof(MIDIPacketList) + data.size() + 64;
+    const size_t wordCount = (bufferBytes + sizeof(uint64_t) - 1) / sizeof(uint64_t);
+    std::vector<uint64_t> storage(wordCount, 0);
+    auto* packetList = reinterpret_cast<MIDIPacketList*>(storage.data());
+    const ByteCount listSize = static_cast<ByteCount>(storage.size() * sizeof(uint64_t));
+
+    MIDIPacket* packet = MIDIPacketListInit(packetList);
+    if (!packet) {
+        return make_ret(Err::MidiSendError, "failed initialize MIDIPacketList for sysex");
+    }
+
+    const MIDITimeStamp timeStamp = AudioGetCurrentHostTime();
+    packet = MIDIPacketListAdd(packetList, listSize, packet, timeStamp, data.size(), data.data());
+    if (!packet) {
+        return make_ret(Err::MidiSendError, "failed add sysex data to MIDIPacketList");
+    }
+
+    const OSStatus result = MIDISend(m_core->outputPort, m_core->destinationId, packetList);
+    if (result != noErr) {
+        LOGE() << "midi sysex send error: " << result;
+        return make_ret(Err::MidiSendError, "failed send sysex. Core error: " + std::to_string(result));
+    }
+
+    return Ret(true);
+}
+
+std::unique_ptr<IMidiOutPort> CoreMidiOutPort::createDedicatedOutPort() const
+{
+    auto port = std::make_unique<CoreMidiOutPort>();
+    port->init();
+    return port;
 }

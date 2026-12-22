@@ -42,5 +42,6 @@ public:
     bool supportsMIDI20Output() const override;
 
     Ret sendEvent(const Event& e) override;
+    Ret sendSysEx(const std::vector<uint8_t>& data) override;
 };
 }

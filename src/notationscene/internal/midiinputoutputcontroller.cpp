@@ -46,6 +46,7 @@ using namespace muse::midi;
 void MidiInputOutputController::init()
 {
     m_transportController = std::make_unique<JammerTransportController>();
+    m_usbMidiOutboundRouter = std::make_unique<UsbMidiOutboundRouter>();
     {
         QSettings settings;
         const QString savedPrefs = settings.value(QStringLiteral("jammer/transportPreferences"), QStringLiteral("{}")).toString();
@@ -110,12 +111,18 @@ void MidiInputOutputController::init()
         checkInputConnection();
         if (m_transportController && m_activeUsbKind == ActiveUsbKind::UsbMidi && wasConnected && !midiInPort()->isConnected()) {
             m_activeUsbKind = ActiveUsbKind::None;
+            if (m_usbMidiOutboundRouter) {
+                m_usbMidiOutboundRouter->reset();
+            }
             m_transportController->resetUsbMidiReassembler();
             m_transportController->notifyUsbCableUnplugged();
         }
     });
 
     midiConfiguration()->midiInputDeviceIdChanged().onNotify(this, [this]() {
+        if (m_usbMidiOutboundRouter) {
+            m_usbMidiOutboundRouter->reset();
+        }
         MidiDeviceID deviceId = midiConfiguration()->midiInputDeviceId();
         Ret ret = midiInPort()->connect(deviceId);
         if (!ret) {
@@ -125,6 +132,9 @@ void MidiInputOutputController::init()
 
     midiOutPort()->availableDevicesChanged().onNotify(this, [this]() {
         checkOutputConnection();
+        if (m_usbMidiOutboundRouter) {
+            m_usbMidiOutboundRouter->handleOutputDevicesChanged(midiOutPort()->availableDevices());
+        }
     });
 
     midiConfiguration()->midiOutputDeviceIdChanged().onNotify(this, [this]() {
@@ -270,6 +280,9 @@ void MidiInputOutputController::onMidiSysExReceived(const muse::midi::tick_t tic
     } else if (kind == QStringLiteral("Control")) {
         if (payload == QByteArrayLiteral("bye")) {
             m_activeUsbKind = ActiveUsbKind::None;
+            if (m_usbMidiOutboundRouter) {
+                m_usbMidiOutboundRouter->reset();
+            }
             m_transportController->resetUsbMidiReassembler();
             m_transportController->notifyUsbCableUnplugged();
         }
@@ -371,6 +384,9 @@ void MidiInputOutputController::startNativeUsbLink()
 {
     if (!m_transportController || !m_transportController->usbListenerPermitted()) {
         return;
+    }
+    if (m_usbMidiOutboundRouter) {
+        m_usbMidiOutboundRouter->reset();
     }
     m_transportController->resetUsbMidiReassembler();
     if (midiConfiguration()->midiPortIsAvalaible()) {
@@ -632,8 +648,18 @@ void MidiInputOutputController::nativeLinkError(const QString& message)
 void MidiInputOutputController::sendNativeUmp(const QByteArray& stream)
 {
     if (m_activeUsbKind == ActiveUsbKind::UsbMidi && !m_nativeTransportHandle) {
-        // USB-MIDI receiver path is input-driven; outgoing replies are only sent
-        // when a bidirectional socket transport (Wi-Fi or usbmuxd) is armed.
+        if (stream.isEmpty() || !m_transportController || !m_usbMidiOutboundRouter) {
+            return;
+        }
+        if (!midiConfiguration()->midiPortIsAvalaible() || !midiInPort() || !midiOutPort()) {
+            LOGW() << "USB-MIDI ports unavailable; dropping Jammer reply without Wi-Fi fallback.";
+            return;
+        }
+        m_usbMidiOutboundRouter->sendUmpReply(*m_transportController,
+                                              stream,
+                                              midiInPort()->deviceID(),
+                                              midiInPort()->availableDevices(),
+                                              midiOutPort().get());
         return;
     }
     int offset = 0;
@@ -678,6 +704,9 @@ void MidiInputOutputController::resetNativeLink(const QString& reason, bool noti
     }
     if (m_nativePairingDialog) {
         m_nativePairingDialog->close();
+    }
+    if (m_usbMidiOutboundRouter) {
+        m_usbMidiOutboundRouter->reset();
     }
     m_activeUsbKind = ActiveUsbKind::None;
     m_nativePaired = false;
