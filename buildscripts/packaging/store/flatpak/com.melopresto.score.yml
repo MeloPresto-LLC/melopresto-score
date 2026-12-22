@@ -123,6 +123,7 @@ modules:
         url: https://github.com/nlohmann/json/releases/download/v3.12.0/json.tar.xz
         sha256: 42f6e95cad6ec532fd372391373363b62a14af6d771056dbfc86160e6dfff7aa
         dest: flatpak-deps/nlohmann_json
+        strip-components: 0
       - type: git
         url: https://github.com/pboettch/json-schema-validator.git
         commit: 40af3ec39670e768fc3f01f935140af311d71024
