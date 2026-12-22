@@ -447,6 +447,8 @@ fn every_state_reachable_from_every_event_stays_inside_the_five_states() {
         TransportEvent::SelectUsb,
         TransportEvent::SelectWifi,
         TransportEvent::UsbLinkVerified,
+        TransportEvent::StaffConfirmationPending,
+        TransportEvent::StaffConfirmationFailed,
         TransportEvent::UsbCableUnusable(DiagnosticCode::UsbmuxDeviceNotTrusted),
         TransportEvent::UsbNoCableAfterWait(DiagnosticCode::UsbmuxCableNotDetected),
         TransportEvent::UsbCableUnplugged,
@@ -639,4 +641,78 @@ fn applying_an_event_that_changes_nothing_reports_no_movement() {
     let mut machine = connected_over_usb();
     assert!(!machine.apply(TransportEvent::UsbLinkVerified));
     assert!(machine.apply(TransportEvent::UsbCableUnplugged));
+}
+
+#[test]
+fn staff_confirmation_pending_and_failed_keep_pill_out_of_connected_and_leave_connected() {
+    // USB: pending stays waiting (not connected), failure stays action-required,
+    // success reaches USB_Connected, later failure leaves USB_Connected without
+    // permitting Wi-Fi.
+    let mut usb = iphone();
+    usb.apply(TransportEvent::SelectUsb);
+    usb.apply(TransportEvent::StaffConfirmationPending);
+    assert_eq!(usb.state(), TransportState::UsbCableDetectedActionRequired);
+    assert!(usb.connecting());
+    assert_eq!(usb.active(), SelectedTransport::None);
+
+    usb.apply(TransportEvent::StaffConfirmationFailed);
+    assert_eq!(usb.state(), TransportState::UsbCableDetectedActionRequired);
+    assert!(!usb.connecting());
+    assert_eq!(usb.active(), SelectedTransport::None);
+    assert_eq!(
+        usb.diagnostic_code(),
+        Some(DiagnosticCode::TransportStaffConfirmationRequired)
+    );
+    assert!(!usb.wifi_socket_permitted());
+    assert!(usb.usb_listener_permitted());
+
+    usb.apply(TransportEvent::StaffConfirmationPending);
+    assert!(usb.connecting());
+    assert_eq!(
+        usb.diagnostic_code(),
+        Some(DiagnosticCode::TransportUsbSelectedWaiting)
+    );
+
+    usb.apply(TransportEvent::UsbLinkVerified);
+    assert_eq!(usb.state(), TransportState::UsbConnected);
+    assert_eq!(usb.active(), SelectedTransport::Usb);
+
+    usb.apply(TransportEvent::StaffConfirmationFailed);
+    assert_eq!(usb.state(), TransportState::UsbCableDetectedActionRequired);
+    assert_eq!(usb.active(), SelectedTransport::None);
+    assert!(!usb.connecting());
+    assert_eq!(
+        usb.diagnostic_code(),
+        Some(DiagnosticCode::TransportStaffConfirmationRequired)
+    );
+    assert!(!usb.wifi_socket_permitted());
+
+    // Wi-Fi: pending stays disconnected/connecting, failure surfaces diagnostic,
+    // success reaches WiFi_Connected, later failure leaves WiFi_Connected.
+    let mut wifi = iphone();
+    wifi.apply(TransportEvent::SelectWifi);
+    wifi.apply(TransportEvent::StaffConfirmationPending);
+    assert_eq!(wifi.state(), TransportState::Disconnected);
+    assert!(wifi.connecting());
+    assert_eq!(wifi.active(), SelectedTransport::None);
+
+    wifi.apply(TransportEvent::StaffConfirmationFailed);
+    assert_eq!(wifi.state(), TransportState::Disconnected);
+    assert!(!wifi.connecting());
+    assert_eq!(
+        wifi.diagnostic_code(),
+        Some(DiagnosticCode::TransportStaffConfirmationRequired)
+    );
+
+    wifi.apply(TransportEvent::WifiPaired);
+    assert_eq!(wifi.state(), TransportState::WifiConnected);
+    assert_eq!(wifi.active(), SelectedTransport::Wifi);
+
+    wifi.apply(TransportEvent::StaffConfirmationFailed);
+    assert_eq!(wifi.state(), TransportState::Disconnected);
+    assert_eq!(wifi.active(), SelectedTransport::None);
+    assert_eq!(
+        wifi.diagnostic_code(),
+        Some(DiagnosticCode::TransportStaffConfirmationRequired)
+    );
 }

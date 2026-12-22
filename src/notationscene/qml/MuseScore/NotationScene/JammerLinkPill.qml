@@ -47,6 +47,22 @@ FlatButton {
                 isIdle: false
             }
         case "USB_CableDetected_ActionRequired":
+            if (linkModel.diagnosticCode === "transport.staff-confirmation-required") {
+                return {
+                    label: qsTrc("notation", "Jammer · Check"),
+                    iconMode: "warning",
+                    borderStyle: "action",
+                    isIdle: false
+                }
+            }
+            if (linkModel.connecting) {
+                return {
+                    label: qsTrc("notation", "Jammer · Waiting"),
+                    iconMode: "hollowSlashed",
+                    borderStyle: "action",
+                    isIdle: false
+                }
+            }
             return {
                 label: qsTrc("notation", "Jammer · Fix USB"),
                 iconMode: "warning",
@@ -61,6 +77,22 @@ FlatButton {
                 isIdle: false
             }
         default:
+            if (linkModel.diagnosticCode === "transport.staff-confirmation-required") {
+                return {
+                    label: qsTrc("notation", "Jammer · Check"),
+                    iconMode: "warning",
+                    borderStyle: "action",
+                    isIdle: false
+                }
+            }
+            if (linkModel.connecting && linkModel.selectedTransport !== "None") {
+                return {
+                    label: qsTrc("notation", "Jammer · Waiting"),
+                    iconMode: "hollowSlashed",
+                    borderStyle: "action",
+                    isIdle: false
+                }
+            }
             return {
                 label: qsTrc("notation", "Jammer off"),
                 iconMode: "hollowSlashed",

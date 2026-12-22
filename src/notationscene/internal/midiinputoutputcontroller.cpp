@@ -47,11 +47,7 @@ void MidiInputOutputController::init()
 {
     m_transportController = std::make_unique<JammerTransportController>();
     m_usbMidiOutboundRouter = std::make_unique<UsbMidiOutboundRouter>();
-    {
-        QSettings settings;
-        const QString savedPrefs = settings.value(QStringLiteral("jammer/transportPreferences"), QStringLiteral("{}")).toString();
-        m_transportController->initializeSession(QStringLiteral("default"), JammerTransportController::PhoneKind::Iphone, savedPrefs);
-    }
+
     QObject::connect(m_transportController.get(), &JammerTransportController::preferencesChanged,
                      m_transportController.get(), [](const QString& prefsJson) {
         QSettings settings;
@@ -59,6 +55,14 @@ void MidiInputOutputController::init()
     });
     QObject::connect(m_transportController.get(), &JammerTransportController::startUsbRequested,
                      m_transportController.get(), [this]() {
+        {
+            QSettings settings;
+            settings.setValue(QStringLiteral("jammer/explicitlyDisconnected"), false);
+        }
+        if (m_nativeLinkEnabled && m_usbListenerActive && !m_nativeHandle && !m_nativeTransportHandle
+            && m_usbmuxJammerPort == 0) {
+            return;
+        }
         resetNativeLink(QString(), /*notify*/ false);
         m_nativeLinkEnabled = true;
         startNativeUsbLink();
@@ -72,19 +76,26 @@ void MidiInputOutputController::init()
     });
     QObject::connect(m_transportController.get(), &JammerTransportController::startWifiRequested,
                      m_transportController.get(), [this]() {
+        {
+            QSettings settings;
+            settings.setValue(QStringLiteral("jammer/explicitlyDisconnected"), false);
+        }
         resetNativeLink(QString(), /*notify*/ false);
         m_nativeLinkEnabled = true;
         startNativeLink();
     });
     QObject::connect(m_transportController.get(), &JammerTransportController::stopTransportRequested,
                      m_transportController.get(), [this]() {
+        {
+            QSettings settings;
+            settings.setValue(QStringLiteral("jammer/explicitlyDisconnected"), true);
+        }
         resetNativeLink(QString(), /*notify*/ false);
     });
 
-    // The Jammer link no longer starts here: security review #27 found this
-    // listener always-on at startup, unauthenticated, on every interface.
-    // It now only starts when setNativeLinkEnabled(true) is called, which is
-    // off by default and is the hook the "enable Jammer link" setting calls.
+    // Wi-Fi never auto-starts at startup, to avoid an always-on network
+    // listener on every interface. USB listening starts on startup only when
+    // the user previously chose USB and has not explicitly disconnected.
     //
     // One connection surface: Tools > MeloPresto Jammer link > "Pair
     // MeloPresto Jammer" opens the same top-bar connection popover the pill
@@ -94,68 +105,78 @@ void MidiInputOutputController::init()
     dispatcher()->reg(this, "melo-stop-jammer-input", [this]() { setNativeLinkEnabled(false); });
 
     globalContext()->currentNotationChanged().onNotify(this, [this]() {
-        if (m_nativeTimer.isActive() && !globalContext()->currentNotation()) {
-            setNativeLinkEnabled(false);
+        if (!globalContext()->currentNotation()) {
+            if (m_nativeNotationInput) {
+                handleStaffConfirmationFailure(QString(), /*notify*/ false);
+            } else if (m_nativeTimer.isActive()) {
+                setNativeLinkEnabled(false);
+            }
         }
     });
 
-    if (!midiConfiguration()->midiPortIsAvalaible()) {
-        return;
-    }
+    if (midiConfiguration()->midiPortIsAvalaible()) {
+        midiInPort()->availableDevicesChanged().onNotify(this, [this]() {
+            const bool wasConnected = midiInPort()->isConnected();
+            checkInputConnection();
+            if (m_transportController && m_activeUsbKind == ActiveUsbKind::UsbMidi && wasConnected && !midiInPort()->isConnected()) {
+                closeNativeSessionOnly();
+                m_transportController->resetUsbMidiReassembler();
+                m_transportController->notifyUsbCableUnplugged();
+            }
+        });
 
-    checkInputConnection();
-    checkOutputConnection();
-
-    midiInPort()->availableDevicesChanged().onNotify(this, [this]() {
-        const bool wasConnected = midiInPort()->isConnected();
-        checkInputConnection();
-        if (m_transportController && m_activeUsbKind == ActiveUsbKind::UsbMidi && wasConnected && !midiInPort()->isConnected()) {
-            m_activeUsbKind = ActiveUsbKind::None;
+        midiConfiguration()->midiInputDeviceIdChanged().onNotify(this, [this]() {
             if (m_usbMidiOutboundRouter) {
                 m_usbMidiOutboundRouter->reset();
             }
-            m_transportController->resetUsbMidiReassembler();
-            m_transportController->notifyUsbCableUnplugged();
-        }
-    });
+            MidiDeviceID deviceId = midiConfiguration()->midiInputDeviceId();
+            Ret ret = midiInPort()->connect(deviceId);
+            if (!ret) {
+                LOGW() << "failed connect to input device, deviceID: " << deviceId << ", err: " << ret.text();
+            }
+        });
 
-    midiConfiguration()->midiInputDeviceIdChanged().onNotify(this, [this]() {
-        if (m_usbMidiOutboundRouter) {
-            m_usbMidiOutboundRouter->reset();
-        }
-        MidiDeviceID deviceId = midiConfiguration()->midiInputDeviceId();
-        Ret ret = midiInPort()->connect(deviceId);
-        if (!ret) {
-            LOGW() << "failed connect to input device, deviceID: " << deviceId << ", err: " << ret.text();
-        }
-    });
+        midiOutPort()->availableDevicesChanged().onNotify(this, [this]() {
+            checkOutputConnection();
+            if (m_usbMidiOutboundRouter) {
+                m_usbMidiOutboundRouter->handleOutputDevicesChanged(midiOutPort()->availableDevices());
+            }
+        });
 
-    midiOutPort()->availableDevicesChanged().onNotify(this, [this]() {
+        midiConfiguration()->midiOutputDeviceIdChanged().onNotify(this, [this]() {
+            MidiDeviceID deviceId = midiConfiguration()->midiOutputDeviceId();
+            Ret ret = midiOutPort()->connect(deviceId);
+            if (!ret) {
+                LOGW() << "failed connect to output device, deviceID: " << deviceId << ", err: " << ret.text();
+            }
+        });
+
+        midiInPort()->eventReceived().onReceive(this, [this](const muse::midi::tick_t tick, const muse::midi::Event& event) {
+            if (!configuration()->isMidiInputEnabled()) {
+                return;
+            }
+
+            onMidiEventReceived(tick, event);
+        });
+
+        midiInPort()->sysExReceived().onReceive(this, [this](const muse::midi::tick_t tick, const std::vector<uint8_t>& sysex) {
+            onMidiSysExReceived(tick, sysex);
+        });
+
+        checkInputConnection();
         checkOutputConnection();
-        if (m_usbMidiOutboundRouter) {
-            m_usbMidiOutboundRouter->handleOutputDevicesChanged(midiOutPort()->availableDevices());
-        }
-    });
+    }
 
-    midiConfiguration()->midiOutputDeviceIdChanged().onNotify(this, [this]() {
-        MidiDeviceID deviceId = midiConfiguration()->midiOutputDeviceId();
-        Ret ret = midiOutPort()->connect(deviceId);
-        if (!ret) {
-            LOGW() << "failed connect to output device, deviceID: " << deviceId << ", err: " << ret.text();
-        }
-    });
-
-    midiInPort()->eventReceived().onReceive(this, [this](const muse::midi::tick_t tick, const muse::midi::Event& event) {
-        if (!configuration()->isMidiInputEnabled()) {
-            return;
-        }
-
-        onMidiEventReceived(tick, event);
-    });
-
-    midiInPort()->sysExReceived().onReceive(this, [this](const muse::midi::tick_t tick, const std::vector<uint8_t>& sysex) {
-        onMidiSysExReceived(tick, sysex);
-    });
+    {
+        QSettings settings;
+        const QString savedPrefs = settings.value(QStringLiteral("jammer/transportPreferences"), QStringLiteral("{}")).toString();
+        const bool explicitlyDisconnected = settings.value(QStringLiteral("jammer/explicitlyDisconnected"), false).toBool();
+        m_transportController->initializeSession(QStringLiteral("default"),
+                                                 JammerTransportController::PhoneKind::Iphone,
+                                                 savedPrefs,
+                                                 QString(),
+                                                 /*autoStartSavedUsb*/ !explicitlyDisconnected);
+    }
 }
 
 void MidiInputOutputController::checkInputConnection()
@@ -270,19 +291,16 @@ void MidiInputOutputController::onMidiSysExReceived(const muse::midi::tick_t tic
 
     m_activeUsbKind = ActiveUsbKind::UsbMidi;
     if (kind == QStringLiteral("UmpStream")) {
-        if (ensureNativeSession() && deliverNativeUmp(payload)) {
-            m_transportController->notifyUsbLinkVerified();
+        if (ensureNativeSession()) {
+            deliverNativeUmp(payload);
         }
     } else if (kind == QStringLiteral("SnapshotJson")) {
-        if (ensureNativeSession() && deliverNativeSnapshot(payload)) {
-            m_transportController->notifyUsbLinkVerified();
+        if (ensureNativeSession()) {
+            deliverNativeSnapshot(payload);
         }
     } else if (kind == QStringLiteral("Control")) {
         if (payload == QByteArrayLiteral("bye")) {
-            m_activeUsbKind = ActiveUsbKind::None;
-            if (m_usbMidiOutboundRouter) {
-                m_usbMidiOutboundRouter->reset();
-            }
+            closeNativeSessionOnly();
             m_transportController->resetUsbMidiReassembler();
             m_transportController->notifyUsbCableUnplugged();
         }
@@ -385,6 +403,7 @@ void MidiInputOutputController::startNativeUsbLink()
     if (!m_transportController || !m_transportController->usbListenerPermitted()) {
         return;
     }
+    m_usbListenerActive = true;
     if (m_usbMidiOutboundRouter) {
         m_usbMidiOutboundRouter->reset();
     }
@@ -392,7 +411,7 @@ void MidiInputOutputController::startNativeUsbLink()
     if (midiConfiguration()->midiPortIsAvalaible()) {
         checkInputConnection();
     }
-    if (m_usbmuxJammerPort != 0) {
+    if (m_usbmuxJammerPort != 0 && !(m_activeUsbKind == ActiveUsbKind::Usbmux && m_nativeTransportHandle != 0)) {
         startNativeUsbmuxLink(m_usbmuxJammerPort);
     }
 }
@@ -412,6 +431,7 @@ bool MidiInputOutputController::startNativeUsbmuxLink(quint16 jammerPort)
         if (!tuningError.isEmpty()) {
             nativeLinkError(tuningError);
         }
+        m_transportController->notifyStaffConfirmationFailed();
         return false;
     }
 
@@ -471,6 +491,10 @@ void MidiInputOutputController::startNativeLink()
         return;
     }
     if (!globalContext()->currentNotation()) {
+        nativeLinkError(QStringLiteral("Open a score with a MeloPresto staff before connecting Jammer."));
+        if (m_transportController) {
+            m_transportController->notifyStaffConfirmationFailed();
+        }
         m_nativeLinkEnabled = false;
         return;
     }
@@ -481,6 +505,9 @@ void MidiInputOutputController::startNativeLink()
     if (!readCurrentStaffTuning(generatorCents, periodCents, referenceFrequencyHz, tuningError)) {
         if (!tuningError.isEmpty()) {
             nativeLinkError(tuningError);
+        }
+        if (m_transportController) {
+            m_transportController->notifyStaffConfirmationFailed();
         }
         m_nativeLinkEnabled = false;
         return;
@@ -576,7 +603,15 @@ void MidiInputOutputController::pollPrivateNativeLink()
     for (int count = 0; count < 16 && m_nativePaired; ++count) {
         char* raw = melo_score_link_poll(m_nativeTransportHandle);
         if (!raw) {
+            const bool wasUsb = (m_activeUsbKind == ActiveUsbKind::Usbmux);
             resetNativeLink(QStringLiteral("The private Jammer link stopped unexpectedly."));
+            if (m_transportController) {
+                if (wasUsb) {
+                    m_transportController->notifyUsbTransportError(QStringLiteral("usbmux.daemon-not-reachable"));
+                } else {
+                    m_transportController->notifyWifiDropped();
+                }
+            }
             return;
         }
         const QByteArray response(raw);
@@ -612,27 +647,35 @@ void MidiInputOutputController::pollPrivateNativeLink()
             return;
         }
         if (state != QStringLiteral("frame")) {
+            const bool wasUsb = (m_activeUsbKind == ActiveUsbKind::Usbmux);
             resetNativeLink(QStringLiteral("The private Jammer link returned an invalid frame."));
+            if (m_transportController) {
+                if (wasUsb) {
+                    m_transportController->notifyUsbTransportError(QStringLiteral("usbmux.daemon-not-reachable"));
+                } else {
+                    m_transportController->notifyWifiDropped();
+                }
+            }
             return;
         }
         const QByteArray bytes = umpBytes(reply.value("bytes"));
         if (bytes.isEmpty() || bytes.size() > 256) {
+            const bool wasUsb = (m_activeUsbKind == ActiveUsbKind::Usbmux);
             resetNativeLink(QStringLiteral("The private Jammer link returned an invalid frame."));
+            if (m_transportController) {
+                if (wasUsb) {
+                    m_transportController->notifyUsbTransportError(QStringLiteral("usbmux.daemon-not-reachable"));
+                } else {
+                    m_transportController->notifyWifiDropped();
+                }
+            }
             return;
         }
         // Only an authenticated frame can start a session. Reuse it until resetNativeLink().
-        if (!ensureNativeSession() || !deliverNativeUmp(bytes)) {
+        // The transport controller is only marked connected once staff confirmation succeeds.
+        if (!ensureNativeSession()
+            || deliverNativeUmp(bytes) == JammerTransportController::NativeHandshakePhase::StaffFailed) {
             return;
-        }
-        if (m_transportController) {
-            if (m_activeUsbKind == ActiveUsbKind::Usbmux) {
-                m_transportController->notifyUsbLinkVerified();
-            } else if (m_transportController->wifiSocketPermitted()) {
-                m_transportController->notifyWifiPaired();
-            }
-        }
-        if (m_nativePairingDialog) {
-            m_nativePairingDialog->close();
         }
     }
 }
@@ -669,7 +712,7 @@ void MidiInputOutputController::sendNativeUmp(const QByteArray& stream)
             const int type = (quint8(stream[offset]) >> 4);
             const int size = type == 3 || type == 4 ? 8 : type == 5 ? 16 : 0;
             if (!size || offset + size > stream.size()) {
-                resetNativeLink(QStringLiteral("The native reply contained an invalid UMP packet."));
+                handleStaffConfirmationFailure(QStringLiteral("The native reply contained an invalid UMP packet."));
                 return;
             }
             if (offset + size - start > 256) {
@@ -682,13 +725,35 @@ void MidiInputOutputController::sendNativeUmp(const QByteArray& stream)
             || !melo_score_link_send(m_nativeTransportHandle,
                                      reinterpret_cast<const std::uint8_t*>(payload.constData()),
                                      static_cast<std::size_t>(payload.size()))) {
-            resetNativeLink(QStringLiteral("The private Jammer link could not send a Score reply."));
+            handleStaffConfirmationFailure(QStringLiteral("The private Jammer link could not send a Score reply."));
             return;
         }
     }
 }
 
-void MidiInputOutputController::resetNativeLink(const QString& reason, bool notify)
+JammerTransportController::Transport MidiInputOutputController::activeNativeTransport() const
+{
+    if (m_activeUsbKind == ActiveUsbKind::UsbMidi || m_activeUsbKind == ActiveUsbKind::Usbmux) {
+        return JammerTransportController::Transport::Usb;
+    }
+    if (m_transportController && m_transportController->wifiSocketPermitted()) {
+        return JammerTransportController::Transport::Wifi;
+    }
+    return JammerTransportController::Transport::None;
+}
+
+void MidiInputOutputController::ensureNativeContextTimerRunning()
+{
+    if (!m_nativeSignalsConnected) {
+        QObject::connect(&m_nativeTimer, &QTimer::timeout, &m_nativeTimer, [this]() { nativeLinkTick(); });
+        m_nativeSignalsConnected = true;
+    }
+    if (!m_nativeTimer.isActive()) {
+        m_nativeTimer.start(10);
+    }
+}
+
+void MidiInputOutputController::closeNativeSessionOnly()
 {
     if (m_nativeHandle) {
         kernelNativeRequest({ { "abi", 2 }, { "op", "native_score_close" }, { "handle", qint64(m_nativeHandle) } });
@@ -698,6 +763,19 @@ void MidiInputOutputController::resetNativeLink(const QString& reason, bool noti
         m_nativeNotationInput->resetNativeMidiInput(m_nativeGeneration);
         m_nativeNotationInput.reset();
     }
+    if (m_usbMidiOutboundRouter) {
+        m_usbMidiOutboundRouter->reset();
+    }
+    m_nativeStaffConfirmed = false;
+    if (!m_nativeTransportHandle) {
+        m_nativeTimer.stop();
+    }
+    m_activeUsbKind = ActiveUsbKind::None;
+}
+
+void MidiInputOutputController::resetNativeLink(const QString& reason, bool notify)
+{
+    closeNativeSessionOnly();
     if (m_nativeTransportHandle) {
         melo_score_link_close(m_nativeTransportHandle);
         m_nativeTransportHandle = 0;
@@ -705,15 +783,30 @@ void MidiInputOutputController::resetNativeLink(const QString& reason, bool noti
     if (m_nativePairingDialog) {
         m_nativePairingDialog->close();
     }
-    if (m_usbMidiOutboundRouter) {
-        m_usbMidiOutboundRouter->reset();
-    }
-    m_activeUsbKind = ActiveUsbKind::None;
     m_nativePaired = false;
     m_nativeTimer.stop();
     m_nativeLinkEnabled = false;
+    m_usbListenerActive = false;
     if (notify && !reason.isEmpty()) {
         nativeLinkError(reason);
+    }
+}
+
+void MidiInputOutputController::handleStaffConfirmationFailure(const QString& reason, bool notify)
+{
+    const JammerTransportController::Transport linkTransport = activeNativeTransport();
+    const bool keepUsbMidiListening = (m_activeUsbKind == ActiveUsbKind::UsbMidi
+                                       && m_transportController
+                                       && m_transportController->usbListenerPermitted());
+    resetNativeLink(reason, notify);
+    if (m_transportController) {
+        JammerTransportController::applyNativeHandshakePhase(*m_transportController,
+                                                             linkTransport,
+                                                             JammerTransportController::NativeHandshakePhase::StaffFailed);
+    }
+    if (keepUsbMidiListening && m_transportController && m_transportController->usbListenerPermitted()) {
+        m_nativeLinkEnabled = true;
+        m_usbListenerActive = true;
     }
 }
 
@@ -721,18 +814,30 @@ bool MidiInputOutputController::deliverNativeSnapshot(const QByteArray& snapshot
 {
     const QJsonDocument doc = QJsonDocument::fromJson(snapshotJson);
     if (!doc.isObject()) {
+        handleStaffConfirmationFailure(QStringLiteral("Jammer sent an invalid tuning snapshot."));
         return false;
     }
     auto notation = globalContext()->currentNotation();
     if (!notation) {
+        handleStaffConfirmationFailure(QStringLiteral("Open a score with a MeloPresto staff before connecting Jammer."));
         return false;
     }
     m_nativeNotationInput = notation->midiInput();
     const QByteArray compact = doc.toJson(QJsonDocument::Compact);
     muse::String error;
     if (!m_nativeNotationInput->prepareNativeMidiInput(muse::String::fromUtf8(compact.constData()), m_nativeGeneration, error)) {
-        resetNativeLink(QString::fromUtf8(error.toUtf8().constChar()));
+        handleStaffConfirmationFailure(QString::fromUtf8(error.toUtf8().constChar()));
         return false;
+    }
+    m_nativeStaffConfirmed = true;
+    ensureNativeContextTimerRunning();
+    if (m_transportController) {
+        JammerTransportController::applyNativeHandshakePhase(*m_transportController,
+                                                             activeNativeTransport(),
+                                                             JammerTransportController::NativeHandshakePhase::StaffConfirmed);
+    }
+    if (m_nativePairingDialog) {
+        m_nativePairingDialog->close();
     }
     return true;
 }
@@ -746,24 +851,27 @@ bool MidiInputOutputController::ensureNativeSession()
     const QJsonObject result = kernelNativeRequest({ { "abi", 2 }, { "op", "native_score_open" }, { "muid", qint64(muid) } });
     const qint64 handle = result.value("result").toObject().value("handle").toInteger();
     if (!result.value("ok").toBool() || handle <= 0) {
-        resetNativeLink(QStringLiteral("MeloPresto™ Score could not start a native input session for Jammer. Please pair again."));
+        handleStaffConfirmationFailure(
+            QStringLiteral("MeloPresto™ Score could not start a native input session for Jammer. Please pair again."));
         return false;
     }
     m_nativeHandle = quint64(handle);
+    m_nativeStaffConfirmed = false;
     ++m_nativeGeneration;
     return true;
 }
 
-bool MidiInputOutputController::deliverNativeUmp(const QByteArray& bytes)
+JammerTransportController::NativeHandshakePhase MidiInputOutputController::deliverNativeUmp(const QByteArray& bytes)
 {
+    using Phase = JammerTransportController::NativeHandshakePhase;
     if (bytes.isEmpty()) {
-        return true;
+        return m_nativeStaffConfirmed ? Phase::StaffConfirmed : Phase::Pending;
     }
     const QJsonObject reply = kernelNativeRequest({ { "abi", 2 }, { "op", "native_score_receive" },
                                                       { "handle", qint64(m_nativeHandle) }, { "bytes", jsonBytes(bytes) } });
     if (!reply.value("ok").toBool()) {
-        resetNativeLink(reply.value("error").toString(QStringLiteral("Native input refused the packet.")));
-        return false;
+        handleStaffConfirmationFailure(reply.value("error").toString(QStringLiteral("Native input refused the packet.")));
+        return Phase::StaffFailed;
     }
     const QJsonObject result = reply.value("result").toObject();
     for (const QJsonValue& outgoing : result.value("outgoing").toArray()) {
@@ -773,30 +881,46 @@ bool MidiInputOutputController::deliverNativeUmp(const QByteArray& bytes)
     if (snapshot.isObject()) {
         auto notation = globalContext()->currentNotation();
         if (!notation) {
-            resetNativeLink(QStringLiteral("Open a score and select a MeloPresto staff before playing Jammer."));
-            return false;
+            handleStaffConfirmationFailure(QStringLiteral("Open a score with a MeloPresto staff before connecting Jammer."));
+            return Phase::StaffFailed;
         }
         m_nativeNotationInput = notation->midiInput();
         const QByteArray json = QJsonDocument(snapshot.toObject()).toJson(QJsonDocument::Compact);
         muse::String error;
         if (!m_nativeNotationInput->prepareNativeMidiInput(muse::String::fromUtf8(json.constData()), m_nativeGeneration, error)) {
-            resetNativeLink(QString::fromUtf8(error.toUtf8().constChar()));
-            return false;
+            handleStaffConfirmationFailure(QString::fromUtf8(error.toUtf8().constChar()));
+            return Phase::StaffFailed;
         }
         const QJsonObject confirmed = kernelNativeRequest({ { "abi", 2 }, { "op", "native_score_confirm" },
                                                               { "handle", qint64(m_nativeHandle) } });
-        if (!confirmed.value("ok").toBool()) {
-            resetNativeLink(confirmed.value("error").toString());
-            return false;
+        const QJsonObject confirmedResult = confirmed.value("result").toObject();
+        if (!confirmed.value("ok").toBool() || !confirmedResult.value("ready").toBool()) {
+            handleStaffConfirmationFailure(confirmed.value("error").toString(
+                                               QStringLiteral("Score could not confirm the MeloPresto staff for Jammer.")));
+            return Phase::StaffFailed;
         }
-        for (const QJsonValue& outgoing : confirmed.value("result").toObject().value("outgoing").toArray()) {
+        for (const QJsonValue& outgoing : confirmedResult.value("outgoing").toArray()) {
             sendNativeUmp(umpBytes(outgoing));
         }
+        m_nativeStaffConfirmed = true;
+        ensureNativeContextTimerRunning();
+        if (m_transportController) {
+            JammerTransportController::applyNativeHandshakePhase(*m_transportController,
+                                                                 activeNativeTransport(),
+                                                                 Phase::StaffConfirmed);
+        }
+        if (m_nativePairingDialog) {
+            m_nativePairingDialog->close();
+        }
+    } else if (!m_nativeStaffConfirmed && m_transportController) {
+        JammerTransportController::applyNativeHandshakePhase(*m_transportController,
+                                                             activeNativeTransport(),
+                                                             Phase::Pending);
     }
     for (const QJsonValue& value : result.value("events").toArray()) {
         if (!m_nativeNotationInput) {
-            resetNativeLink(QStringLiteral("Native note arrived without a selected score."));
-            return false;
+            handleStaffConfirmationFailure(QStringLiteral("Native note arrived without a selected score."));
+            return Phase::StaffFailed;
         }
         const QJsonObject event = value.toObject();
         NativeMidiNoteEvent note;
@@ -809,16 +933,16 @@ bool MidiInputOutputController::deliverNativeUmp(const QByteArray& bytes)
         } else if (event.value("kind") == "note_off") {
             note.kind = NativeMidiNoteEvent::Kind::NoteOff;
         } else {
-            resetNativeLink(QStringLiteral("Native capture stopped at an unsupported state event."));
-            return false;
+            handleStaffConfirmationFailure(QStringLiteral("Native capture stopped at an unsupported state event."));
+            return Phase::StaffFailed;
         }
         muse::String error;
         if (!m_nativeNotationInput->onNativeMidiEvent(note, error)) {
-            resetNativeLink(QString::fromUtf8(error.toUtf8().constChar()));
-            return false;
+            handleStaffConfirmationFailure(QString::fromUtf8(error.toUtf8().constChar()));
+            return Phase::StaffFailed;
         }
     }
-    return true;
+    return m_nativeStaffConfirmed ? Phase::StaffConfirmed : Phase::Pending;
 }
 
 void MidiInputOutputController::nativeLinkTick()
@@ -827,12 +951,12 @@ void MidiInputOutputController::nativeLinkTick()
     if (m_nativeNotationInput) {
         auto notation = globalContext()->currentNotation();
         if (!notation || notation->midiInput() != m_nativeNotationInput) {
-            resetNativeLink(QStringLiteral("Native note entry stopped because the score changed."));
+            handleStaffConfirmationFailure(QStringLiteral("Native note entry stopped because the score changed."));
             return;
         }
         muse::String error;
         if (!m_nativeNotationInput->nativeMidiInputContextValid(error)) {
-            resetNativeLink(QString::fromUtf8(error.toUtf8().constChar()));
+            handleStaffConfirmationFailure(QString::fromUtf8(error.toUtf8().constChar()));
             return;
         }
     }

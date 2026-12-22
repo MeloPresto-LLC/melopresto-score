@@ -69,13 +69,64 @@ ColumnLayout {
         }
     }
 
-    // Disconnected: short hint, no diagnostic yet.
-    StyledTextLabel {
+    // Disconnected: short hint, plus an inline diagnostic banner when a
+    // Wi-Fi staff confirmation failed or a transport drop carried a reason.
+    ColumnLayout {
         Layout.fillWidth: true
         visible: root.stateIs("Disconnected")
-        text: qsTrc("notation", "Choose USB or Wi-Fi to receive notes from MeloPresto™ Jammer.")
-        wrapMode: Text.WordWrap
-        horizontalAlignment: Text.AlignLeft
+        spacing: 8
+
+        StyledTextLabel {
+            Layout.fillWidth: true
+            visible: !Boolean(root.model.diagnosticMessage)
+            text: qsTrc("notation", "Choose USB or Wi-Fi to receive notes from MeloPresto™ Jammer.")
+            wrapMode: Text.WordWrap
+            horizontalAlignment: Text.AlignLeft
+        }
+
+        Rectangle {
+            Layout.fillWidth: true
+            visible: Boolean(root.model.diagnosticMessage)
+            implicitHeight: disconnectedDiagnosticColumn.implicitHeight + 20
+            radius: 4
+            color: tokens.bone
+            border.width: 1
+            border.color: tokens.actionInk
+
+            ColumnLayout {
+                id: disconnectedDiagnosticColumn
+                anchors.fill: parent
+                anchors.margins: 10
+                spacing: 8
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+
+                    JammerStateGlyph {
+                        kind: "triangle"
+                        ink: tokens.actionInk
+                        implicitWidth: 16
+                        implicitHeight: 16
+                        Layout.alignment: Qt.AlignTop
+                    }
+
+                    StyledTextLabel {
+                        Layout.fillWidth: true
+                        text: root.model.diagnosticMessage
+                        wrapMode: Text.WordWrap
+                        horizontalAlignment: Text.AlignLeft
+                        color: tokens.rosewood
+                    }
+                }
+
+                FlatButton {
+                    text: qsTrc("notation", "Check again")
+                    visible: root.model.canCheckAgain
+                    onClicked: root.model.checkAgain()
+                }
+            }
+        }
     }
 
     // USB_CableDetected_ActionRequired: one-sentence diagnostic naming the
@@ -176,8 +227,9 @@ ColumnLayout {
     }
 
     // USB_Connected / WiFi_Connected: honest connected summary (never shown
-    // on cable presence alone; this state is only reached after a verified
-    // MIDI-CI exchange). Wi-Fi also offers Use USB without forcing a switch.
+    // on cable presence or an unconfirmed MIDI-CI packet alone; this state is
+    // only reached after a verified MIDI-CI exchange and staff confirmation).
+    // Wi-Fi also offers Use USB without forcing a switch.
     ColumnLayout {
         Layout.fillWidth: true
         visible: root.stateIs("USB_Connected") || root.stateIs("WiFi_Connected")

@@ -90,6 +90,17 @@ public:
     };
     Q_ENUM(PhoneKind)
 
+    /// Handshake and Score staff-confirmation lifecycle phase reported by the
+    /// native MIDI link layer. Only `StaffConfirmed` may advance the transport
+    /// machine into `USB_Connected` or `WiFi_Connected`.
+    enum class NativeHandshakePhase {
+        Pending,
+        StaffConfirmed,
+        StaffFailed,
+        Disconnected
+    };
+    Q_ENUM(NativeHandshakePhase)
+
     Q_PROPERTY(State state READ state NOTIFY stateChanged)
     Q_PROPERTY(QString stateName READ stateName NOTIFY stateChanged)
     Q_PROPERTY(Transport selectedTransport READ selectedTransport NOTIFY selectedTransportChanged)
@@ -121,9 +132,13 @@ public:
 
     /// Initializes or restores the per-device transport machine from persisted
     /// JSON preferences. Never switches a remembered USB selection to Wi-Fi
-    /// because USB is unavailable.
+    /// because USB is unavailable. When `autoStartSavedUsb` is true and the
+    /// restored selection permits USB listening, emits `startUsbRequested()`
+    /// once so USB listening begins immediately on startup without opening the
+    /// popover. Never auto-starts Wi-Fi on startup.
     void initializeSession(const QString& deviceKey, PhoneKind phone = PhoneKind::Iphone,
-                           const QString& persistedPreferencesJson = QString(), const QString& hostOsOverride = QString());
+                           const QString& persistedPreferencesJson = QString(), const QString& hostOsOverride = QString(),
+                           bool autoStartSavedUsb = true);
 
     State state() const { return m_state; }
     QString stateName() const { return m_stateName; }
@@ -157,6 +172,8 @@ public:
 
     // Backend transport notifications (called by MidiInputOutputController).
     void notifyUsbLinkVerified();
+    void notifyStaffConfirmationPending();
+    void notifyStaffConfirmationFailed();
     void notifyUsbCableUnusable(const QString& diagnosticCode);
     void notifyUsbNoCableAfterWait(const QString& diagnosticCode);
     void notifyUsbCableUnplugged();
@@ -165,6 +182,12 @@ public:
     void notifyCableDetached();
     void notifyWifiPaired();
     void notifyWifiDropped();
+
+    /// Applies one native handshake / staff-confirmation phase transition to
+    /// `controller`, guaranteeing that the pill only enters `USB_Connected` or
+    /// `WiFi_Connected` on `NativeHandshakePhase::StaffConfirmed` and leaves
+    /// connected on failure or disconnect.
+    static void applyNativeHandshakePhase(JammerTransportController& controller, Transport linkTransport, NativeHandshakePhase phase);
 
     /// Feeds one complete MIDI 1.0 SysEx message into the ScoreWire USB-MIDI
     /// reassembler. Returns true when a complete, checksum-verified payload is

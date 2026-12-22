@@ -59,7 +59,8 @@ JammerTransportController::~JammerTransportController()
 
 void JammerTransportController::initializeSession(const QString& deviceKey, PhoneKind phone,
                                                   const QString& persistedPreferencesJson,
-                                                  const QString& hostOsOverride)
+                                                  const QString& hostOsOverride,
+                                                  bool autoStartSavedUsb)
 {
     closeSession();
     m_deviceKey = deviceKey.isEmpty() ? QStringLiteral("default") : deviceKey;
@@ -84,12 +85,23 @@ void JammerTransportController::initializeSession(const QString& deviceKey, Phon
 
     m_sessionHandle = reply.value(QStringLiteral("handle")).toVariant().toULongLong();
     applySessionReply(reply.value(QStringLiteral("session")).toObject());
+
+    if (!autoStartSavedUsb && m_selectedTransport != Transport::None) {
+        // User explicitly disconnected previously: stay disconnected without
+        // starting any listener or clearing the remembered preference.
+        applyEvent(QStringLiteral("disconnect"));
+        return;
+    }
+
+    if (autoStartSavedUsb && m_usbListenerPermitted) {
+        emit startUsbRequested();
+    }
 }
 
 void JammerTransportController::ensureSession()
 {
     if (m_sessionHandle == 0) {
-        initializeSession(m_deviceKey, m_phoneKind, m_preferencesJson, m_hostOsOverride);
+        initializeSession(m_deviceKey, m_phoneKind, m_preferencesJson, m_hostOsOverride, /*autoStartSavedUsb*/ false);
     }
 }
 
@@ -297,6 +309,46 @@ void JammerTransportController::disconnect()
 void JammerTransportController::notifyUsbLinkVerified()
 {
     applyEvent(QStringLiteral("usb_link_verified"));
+}
+
+void JammerTransportController::notifyStaffConfirmationPending()
+{
+    applyEvent(QStringLiteral("staff_confirmation_pending"));
+}
+
+void JammerTransportController::notifyStaffConfirmationFailed()
+{
+    applyEvent(QStringLiteral("staff_confirmation_failed"));
+}
+
+void JammerTransportController::applyNativeHandshakePhase(JammerTransportController& controller,
+                                                          Transport linkTransport,
+                                                          NativeHandshakePhase phase)
+{
+    switch (phase) {
+    case NativeHandshakePhase::Pending:
+        controller.notifyStaffConfirmationPending();
+        break;
+    case NativeHandshakePhase::StaffConfirmed:
+        if (linkTransport == Transport::Usb) {
+            controller.notifyUsbLinkVerified();
+        } else if (linkTransport == Transport::Wifi) {
+            controller.notifyWifiPaired();
+        }
+        break;
+    case NativeHandshakePhase::StaffFailed:
+        controller.notifyStaffConfirmationFailed();
+        break;
+    case NativeHandshakePhase::Disconnected:
+        if (linkTransport == Transport::Usb) {
+            controller.notifyUsbCableUnplugged();
+        } else if (linkTransport == Transport::Wifi) {
+            controller.notifyWifiDropped();
+        } else {
+            controller.disconnect();
+        }
+        break;
+    }
 }
 
 void JammerTransportController::notifyUsbCableUnusable(const QString& diagnosticCode)
