@@ -9,6 +9,14 @@ on:
       - 'buildscripts/ci/linux/tools/make_appimage.sh'
       - 'src/engraving/melo/score-usb/**'
   workflow_dispatch:
+    inputs:
+      store_release:
+        description: >-
+          Build the Windows MSIX with -StoreRelease (Microsoft Store Partner
+          Center identity MeloPrestoLLC.MeloPrestoScore) instead of the CI
+          candidate identity. Leave off for CI candidate builds.
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -93,7 +101,17 @@ jobs:
       - name: Build and package Windows MSIX
         if: runner.os == 'Windows'
         shell: pwsh
-        run: ./buildscripts/packaging/store/package-msix.ps1
+        env:
+          # Only a manual dispatch with store_release enabled packs the Store identity;
+          # pull_request runs always build the CI candidate identity.
+          STORE_RELEASE: ${{ github.event_name == 'workflow_dispatch' && inputs.store_release == true }}
+        run: |
+          if ($env:STORE_RELEASE -eq 'true') {
+            Write-Host 'store_release enabled: packing MSIX with the Microsoft Store Partner Center identity (-StoreRelease)'
+            ./buildscripts/packaging/store/package-msix.ps1 -StoreRelease
+          } else {
+            ./buildscripts/packaging/store/package-msix.ps1
+          }
       - name: Run Windows MSIX clean-start and WACK check (informative)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -105,7 +123,7 @@ jobs:
         if: always() && runner.os == 'Windows'
         uses: actions/upload-artifact@v4
         with:
-          name: score-windows-msix-verification-report
+          name: ${{ (github.event_name == 'workflow_dispatch' && inputs.store_release == true) && 'score-windows-msix-store-release-verification-report' || 'score-windows-msix-verification-report' }}
           path: store-verification/msix/
           if-no-files-found: warn
       - name: Build and package Linux Snap
@@ -113,13 +131,20 @@ jobs:
         run: bash buildscripts/packaging/store/package-snap.sh
       - name: Write build provenance and checksums
         shell: bash
+        env:
+          STORE_RELEASE: ${{ matrix.target == 'msix' && github.event_name == 'workflow_dispatch' && inputs.store_release == true }}
         run: |
           kernel_sha="$(git -C melo-kernel rev-parse HEAD)"
-          printf 'Score: %s\nKernel: %s\nScore source: https://github.com/MeloPresto-LLC/melopresto-score/tree/%s\nKernel source: https://github.com/MeloPresto-LLC/melopresto/tree/%s\nThese are unsigned CI candidates, not approved store downloads.\n' \
-            "$(git rev-parse HEAD)" "$kernel_sha" "$(git rev-parse HEAD)" "$kernel_sha" > store-artifacts/SOURCES.txt
+          if [ "$STORE_RELEASE" = "true" ]; then
+            package_note='The Windows MSIX is an unsigned Microsoft Store submission package carrying the Partner Center identity; sign and submit it through Partner Center. Other packages are unsigned CI candidates, not approved store downloads.'
+          else
+            package_note='These are unsigned CI candidates, not approved store downloads.'
+          fi
+          printf 'Score: %s\nKernel: %s\nScore source: https://github.com/MeloPresto-LLC/melopresto-score/tree/%s\nKernel source: https://github.com/MeloPresto-LLC/melopresto/tree/%s\n%s\n' \
+            "$(git rev-parse HEAD)" "$kernel_sha" "$(git rev-parse HEAD)" "$kernel_sha" "$package_note" > store-artifacts/SOURCES.txt
           python3 tools/hash-artifacts.py store-artifacts --output store-artifacts/SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.artifact }}
+          name: ${{ (matrix.target == 'msix' && github.event_name == 'workflow_dispatch' && inputs.store_release == true) && 'score-windows-msix-store-release' || matrix.artifact }}
           path: store-artifacts/
           if-no-files-found: error
