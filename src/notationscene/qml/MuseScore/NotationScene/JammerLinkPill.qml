@@ -12,11 +12,11 @@ import Muse.UiComponents
 
 import "internal/jammerlink"
 
-// The "Jammer · <state>" transport pill: transport icon + label + state
-// glyph + border style, glanceable in half a second, never colour alone.
-// One click opens the "MeloPresto Jammer link" connection popover; Tools >
-// MeloPresto Jammer link opens the same popover (one connection surface).
-// No modal dialog, no focus steal on state change.
+// Compact 24 px Jammer status pill in the top toolbar:
+// single leading icon (canonical Jammer note-button silhouette or warning
+// triangle) + concise label. Every state differs by shape + slash + label
+// (never colour alone). Clicking opens the "MeloPresto Jammer link"
+// connection popover; Tools > MeloPresto Jammer link opens the same popover.
 FlatButton {
     id: root
 
@@ -28,28 +28,82 @@ FlatButton {
 
     JammerLinkTokens { id: tokens }
 
+    readonly property bool isDarkTheme: Boolean(ui.theme.isDark)
+
     readonly property var visuals: {
         switch (linkModel.stateName) {
         case "USB_Connected":
-            return { suffix: qsTrc("notation", "USB"), iconKind: "usb", glyphKind: "check", border: "solidRosewood" }
+            return {
+                label: qsTrc("notation", "Jammer · USB"),
+                iconMode: "solid",
+                borderStyle: "connected",
+                isIdle: false
+            }
         case "WiFi_Connected":
-            return { suffix: qsTrc("notation", "Wi-Fi"), iconKind: "wifi", glyphKind: "check", border: "solidRosewood" }
+            return {
+                label: qsTrc("notation", "Jammer · Wi-Fi"),
+                iconMode: "solid",
+                borderStyle: "connected",
+                isIdle: false
+            }
         case "USB_CableDetected_ActionRequired":
-            return { suffix: qsTrc("notation", "USB · Fix needed"), iconKind: "usb", glyphKind: "triangle", border: "solidAction2pt" }
+            return {
+                label: qsTrc("notation", "Jammer · Fix USB"),
+                iconMode: "warning",
+                borderStyle: "action",
+                isIdle: false
+            }
         case "Transport_Mismatch_Blocked":
-            return { suffix: qsTrc("notation", "USB disconnected"), iconKind: "usb", glyphKind: "cross", border: "dashedBlocked2pt" }
+            return {
+                label: qsTrc("notation", "Jammer · USB lost"),
+                iconMode: "hollowSlashed",
+                borderStyle: "faultDashed",
+                isIdle: false
+            }
         default:
-            return { suffix: qsTrc("notation", "Not connected"), iconKind: "broken-link", glyphKind: "ring", border: "dashedMuted" }
+            return {
+                label: qsTrc("notation", "Jammer off"),
+                iconMode: "hollowSlashed",
+                borderStyle: "none",
+                isIdle: true
+            }
         }
     }
 
-    readonly property string pillText: qsTrc("notation", "Jammer · %1").arg(visuals.suffix)
+    readonly property string pillText: visuals.label
+
+    readonly property color leadingIconColor: {
+        switch (visuals.borderStyle) {
+        case "connected":
+            return isDarkTheme ? tokens.connectedIconDark : tokens.connectedIconLight
+        case "action":
+            return isDarkTheme ? tokens.actionInkDark : tokens.actionInkLight
+        case "faultDashed":
+            return isDarkTheme ? tokens.faultInkDark : tokens.faultInkLight
+        default:
+            return isDarkTheme ? tokens.idleIconDark : tokens.idleIconLight
+        }
+    }
+
+    readonly property color labelTextColor: {
+        if (visuals.isIdle) {
+            return isDarkTheme ? tokens.idleTextDark : tokens.idleTextLight
+        }
+        return isDarkTheme ? tokens.pillTextDark : tokens.rosewood
+    }
 
     text: ""
     transparent: true
     isNarrow: true
-    toolTipTitle: pillText
-    toolTipDescription: qsTrc("notation", "Open the MeloPresto™ Jammer link connection popover.")
+    margins: 8
+    implicitHeight: 24
+
+    toolTipTitle: visuals.isIdle
+                  ? qsTrc("notation", "Jammer not connected — click to connect")
+                  : pillText
+    toolTipDescription: visuals.isIdle
+                        ? ""
+                        : qsTrc("notation", "Open the MeloPresto™ Jammer link connection popover.")
 
     accessible.name: pillText
 
@@ -59,35 +113,73 @@ FlatButton {
         Item {
             anchors.fill: parent
 
+            // Idle hover/press surface: standard Score toolbar button fill.
+            Rectangle {
+                id: idleHoverFill
+                anchors.fill: parent
+                radius: 12
+                visible: root.visuals.isIdle && (root.mouseArea.containsMouse || root.mouseArea.pressed)
+                color: ui.theme.buttonColor
+                opacity: root.mouseArea.pressed ? ui.theme.buttonOpacityHit : ui.theme.buttonOpacityHover
+            }
+
+            // Active / alert pill capsule fill and solid border.
             Rectangle {
                 id: capsule
                 anchors.fill: parent
-                radius: height / 2
-                color: tokens.bone
-                border.width: root.visuals.border === "solidAction2pt" ? 2 : 1
+                radius: 12
+                visible: !root.visuals.isIdle
+                color: root.isDarkTheme ? tokens.pillFillDark : tokens.bone
+                border.width: {
+                    switch (root.visuals.borderStyle) {
+                    case "connected": return 1
+                    case "action": return 1.5
+                    default: return 0
+                    }
+                }
                 border.color: {
-                    switch (root.visuals.border) {
-                    case "solidRosewood": return tokens.rosewood
-                    case "solidAction2pt": return tokens.actionInk
-                    default: return "transparent"
+                    switch (root.visuals.borderStyle) {
+                    case "connected":
+                        return root.isDarkTheme ? tokens.pillConnectedBorderDark : tokens.rosewood
+                    case "action":
+                        return root.isDarkTheme ? tokens.actionInkDark : tokens.actionInkLight
+                    default:
+                        return "transparent"
                     }
                 }
             }
 
-            // Dashed borders (Disconnected, Transport_Mismatch_Blocked) need
-            // a Canvas overlay: QML Rectangle borders cannot be dashed.
+            // Subtle hover/press feedback on active/alert pills.
+            Rectangle {
+                anchors.fill: parent
+                radius: 12
+                visible: !root.visuals.isIdle && (root.mouseArea.containsMouse || root.mouseArea.pressed)
+                color: root.isDarkTheme ? "#FFFFFF" : "#000000"
+                opacity: root.mouseArea.pressed ? 0.10 : 0.05
+            }
+
+            // 1.5 px dashed crimson border reserved exclusively for the
+            // broken/blocked cable-dropped fault state.
             Canvas {
                 id: dashedBorder
                 anchors.fill: parent
-                visible: root.visuals.border === "dashedMuted" || root.visuals.border === "dashedBlocked2pt"
+                visible: root.visuals.borderStyle === "faultDashed"
+                antialiasing: true
+
+                onWidthChanged: requestPaint()
+                onHeightChanged: requestPaint()
+                onVisibleChanged: if (visible) requestPaint()
+
                 onPaint: {
                     var ctx = getContext("2d")
                     ctx.clearRect(0, 0, width, height)
-                    var dashed = root.visuals.border === "dashedBlocked2pt"
-                    ctx.lineWidth = dashed ? 2 : 1
-                    ctx.strokeStyle = dashed ? tokens.blockedInk : tokens.muted
+                    if (width <= 0 || height <= 0) {
+                        return
+                    }
+                    ctx.lineWidth = 1.5
+                    ctx.strokeStyle = root.isDarkTheme ? tokens.faultInkDark : tokens.faultInkLight
                     ctx.setLineDash([4, 3])
-                    var r = height / 2
+                    var r = Math.min(12, height / 2)
                     var inset = ctx.lineWidth / 2
                     ctx.beginPath()
                     ctx.moveTo(r, inset)
@@ -98,11 +190,19 @@ FlatButton {
                     ctx.closePath()
                     ctx.stroke()
                 }
+
                 Component.onCompleted: dashedBorder.requestPaint()
+
                 Connections {
                     target: root
                     function onVisualsChanged() { dashedBorder.requestPaint() }
+                    function onIsDarkThemeChanged() { dashedBorder.requestPaint() }
                 }
+            }
+
+            NavigationFocusBorder {
+                navigationCtrl: root.navigation
+                drawOutsideParent: false
             }
         }
     }
@@ -110,36 +210,30 @@ FlatButton {
     contentItem: Component {
         Row {
             id: pillContent
-            spacing: 6
+            objectName: "jammerPillContentRow"
+            spacing: 5
 
-            JammerTransportIcon {
+            JammerPillIcon {
+                objectName: "jammerPillLeadingIcon"
                 anchors.verticalCenter: parent.verticalCenter
-                kind: root.visuals.iconKind
-                ink: tokens.rosewood
-                implicitWidth: 14
-                implicitHeight: 14
+                mode: root.visuals.iconMode
+                ink: root.leadingIconColor
+                strokeWidth: 1.5
+                dark: root.isDarkTheme
+                fault: root.visuals.borderStyle === "faultDashed"
             }
 
             StyledTextLabel {
+                objectName: "jammerPillLabel"
                 anchors.verticalCenter: parent.verticalCenter
                 text: root.pillText
-                color: tokens.rosewood
-                font: ui.theme.bodyFont
-            }
-
-            JammerStateGlyph {
-                anchors.verticalCenter: parent.verticalCenter
-                kind: root.visuals.glyphKind
-                ink: {
-                    switch (root.visuals.border) {
-                    case "solidRosewood": return tokens.rosewood
-                    case "solidAction2pt": return tokens.actionInk
-                    case "dashedBlocked2pt": return tokens.blockedInk
-                    default: return tokens.muted
-                    }
+                color: root.labelTextColor
+                font {
+                    family: ui.theme.bodyFont.family
+                    pixelSize: 12
+                    weight: Font.Medium
+                    letterSpacing: -0.3
                 }
-                implicitWidth: 12
-                implicitHeight: 12
             }
         }
     }

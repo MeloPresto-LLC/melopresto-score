@@ -184,6 +184,7 @@ qt_add_qml_module(notationscene_qml
         internal/CustomiseControlPanel.qml
         internal/CustomiseView.qml
         internal/jammerlink/JammerLinkTokens.qml
+        internal/jammerlink/JammerPillIcon.qml
         internal/jammerlink/JammerStateGlyph.qml
         internal/jammerlink/JammerTransportIcon.qml
         internal/jammerlink/JammerUsbWifiSegmentedControl.qml
@@ -255,6 +256,13 @@ qt_add_qml_module(notationscene_qml
         ZoomControl.qml
 
     RESOURCES
+        internal/jammerlink/jammer-button-canonical.svg
+        internal/jammerlink/jammer-button-canonical-outline-idle-light.svg
+        internal/jammerlink/jammer-button-canonical-outline-idle-dark.svg
+        internal/jammerlink/jammer-button-canonical-outline-fault-light.svg
+        internal/jammerlink/jammer-button-canonical-outline-fault-dark.svg
+        internal/jammerlink/jammer-button-canonical-filled-connected-light.svg
+        internal/jammerlink/jammer-button-canonical-filled-connected-dark.svg
         styledialog/accidentalImages/followOffset-OFF.png
         styledialog/accidentalImages/followOffset-ON.png
         styledialog/accidentalImages/octaveOffset-OFF.png

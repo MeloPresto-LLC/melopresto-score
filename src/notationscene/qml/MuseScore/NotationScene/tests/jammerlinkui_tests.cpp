@@ -6,12 +6,16 @@
 #include <gtest/gtest.h>
 
 #include <QCoreApplication>
+#include <QFontDatabase>
+#include <QMetaObject>
 #include <QQmlComponent>
 #include <QQmlContext>
 #include <QQmlEngine>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QtTest/QTest>
+
+#include <iostream>
 
 #include "modularity/ioc.h"
 #include "notationscene/imidiinputoutputcontroller.h"
@@ -41,12 +45,18 @@ QQmlEngine* sharedEngine()
     static QQmlEngine* engine = nullptr;
     if (!engine) {
         engine = new QQmlEngine;
+        QFont bodyFont = QFontDatabase::systemFont(QFontDatabase::GeneralFont);
+        bodyFont.setPixelSize(12);
+        QFont bodyBoldFont = bodyFont;
+        bodyBoldFont.setWeight(QFont::DemiBold);
         const QVariantMap theme {
-            { "accentColor", QColor(0xC9, 0xA4, 0x4C) }, { "accentOpacityNormal", 1.0 }, { "bodyFont", QFont() },
-            { "bodyBoldFont", QFont() }, { "largeBodyFont", QFont() }, { "largeBodyBoldFont", QFont() },
-            { "borderWidth", 1 }, { "buttonColor", QColor(0xF6, 0xEF, 0xE2) }, { "buttonOpacityHit", 1.0 },
-            { "buttonOpacityHover", 1.0 }, { "buttonOpacityNormal", 1.0 }, { "defaultButtonSize", 28 },
-            { "fontPrimaryColor", QColor(0x4A, 0x22, 0x20) }, { "iconsFont", QFont() }, { "itemOpacityDisabled", 0.5 },
+            { "isDark", false },
+            { "accentColor", QColor(0xC9, 0xA4, 0x4C) }, { "accentOpacityNormal", 1.0 }, { "bodyFont", bodyFont },
+            { "bodyBoldFont", bodyBoldFont }, { "largeBodyFont", bodyFont }, { "largeBodyBoldFont", bodyBoldFont },
+            { "borderWidth", 1 }, { "buttonColor", QColor(0xCF, 0xD5, 0xDD) }, { "buttonOpacityHit", 1.0 },
+            { "buttonOpacityHover", 0.5 }, { "buttonOpacityNormal", 0.7 }, { "defaultButtonSize", 28 },
+            { "focusColor", QColor(0x75, 0x50, 0x7B) }, { "fontPrimaryColor", QColor(0x4A, 0x22, 0x20) },
+            { "iconsFont", QFont() }, { "itemOpacityDisabled", 0.5 },
             { "linkColor", QColor(Qt::blue) }, { "navCtrlBorderWidth", 1 }, { "popupBackgroundColor", QColor(0xF6, 0xEF, 0xE2) },
             { "strokeColor", QColor(0x4A, 0x22, 0x20) }, { "textFieldColor", QColor(Qt::white) },
         };
@@ -57,6 +67,10 @@ QQmlEngine* sharedEngine()
             "ui", QVariantMap { { "theme", theme }, { "rootItem", QVariant() }, { "tooltip", QVariant::fromValue(tooltip) } });
         engine->globalObject().setProperty("qsTrc", engine->evaluate("(function(context, text) { return text; })"));
         engine->addImportPath("qrc:/qt/qml");
+        // Ensure MuseScore.NotationScene QML types (e.g. JammerLinkModel) are
+        // registered even when running JammerLinkUiTests in isolation.
+        QQmlComponent warmup(engine);
+        warmup.setData("import QtQuick; import MuseScore.NotationScene; QtObject {}", QUrl());
     }
     return engine;
 }
@@ -66,7 +80,10 @@ QQmlEngine* sharedEngine()
 /// pattern already used for MeloAccidentalButton / toolbar rendering checks
 /// in melouimodel_tests.cpp).
 QImage renderComponent(const QString& qmlUrl, const QVariantMap& initialProperties, int width, int height,
-                      std::unique_ptr<QQuickWindow>* outWindow = nullptr)
+                       std::unique_ptr<QQuickWindow>* outWindow = nullptr,
+                       QQuickItem** outItem = nullptr,
+                       const QColor& backgroundColor = QColor(0xE6, 0xE9, 0xED),
+                       bool centerItem = false)
 {
     QQmlComponent component(sharedEngine(), QUrl(qmlUrl));
     if (!component.isReady()) {
@@ -74,7 +91,7 @@ QImage renderComponent(const QString& qmlUrl, const QVariantMap& initialProperti
         return {};
     }
     auto window = std::make_unique<QQuickWindow>();
-    window->setColor(QColor(0xF6, 0xEF, 0xE2));
+    window->setColor(backgroundColor);
     window->resize(width, height);
 
     QVariantMap props = initialProperties;
@@ -84,12 +101,18 @@ QImage renderComponent(const QString& qmlUrl, const QVariantMap& initialProperti
         return {};
     }
     item->setParentItem(window->contentItem());
+    if (centerItem) {
+        item->setPosition(QPointF((width - item->implicitWidth()) / 2.0, (height - item->implicitHeight()) / 2.0));
+    }
     window->show();
     QCoreApplication::processEvents();
     QTest::qWait(30);
     QCoreApplication::processEvents();
 
     const QImage image = window->grabWindow();
+    if (outItem) {
+        *outItem = item;
+    }
     if (outWindow) {
         *outWindow = std::move(window);
     }
@@ -103,6 +126,64 @@ void saveScreenshot(const QImage& image, const QString& name)
         return;
     }
     ASSERT_TRUE(image.save(artifacts + "/" + name + ".png"));
+}
+
+void verifyCompactPillGeometryAndContent(QQuickItem* pill,
+                                         const char* stateTag,
+                                         const QString& expectedLabel,
+                                         const QString& expectedIconMode,
+                                         double maxWidthPx,
+                                         bool expectIdleTooltip)
+{
+    ASSERT_NE(pill, nullptr);
+
+    std::cout << "[JammerLinkPill] " << stateTag
+              << ": implicitWidth=" << pill->implicitWidth()
+              << " implicitHeight=" << pill->implicitHeight()
+              << " label=\"" << pill->property("pillText").toString().toStdString() << "\""
+              << std::endl;
+
+    EXPECT_DOUBLE_EQ(pill->implicitHeight(), 24.0) << stateTag;
+    EXPECT_DOUBLE_EQ(pill->height(), 24.0) << stateTag;
+    EXPECT_GT(pill->implicitWidth(), 0.0) << stateTag;
+    EXPECT_LE(pill->implicitWidth(), maxWidthPx) << stateTag;
+
+    EXPECT_EQ(pill->property("pillText").toString(), expectedLabel) << stateTag;
+
+    QObject* accessible = pill->property("accessible").value<QObject*>();
+    ASSERT_NE(accessible, nullptr) << stateTag;
+    EXPECT_EQ(accessible->property("name").toString(), expectedLabel) << stateTag;
+
+    if (expectIdleTooltip) {
+        EXPECT_EQ(pill->property("toolTipTitle").toString(),
+                  QStringLiteral("Jammer not connected — click to connect")) << stateTag;
+    }
+
+    // Content row must contain ONLY the leading icon and the text label —
+    // no trailing JammerStateGlyph.
+    QQuickItem* contentRow = pill->findChild<QQuickItem*>(QStringLiteral("jammerPillContentRow"));
+    ASSERT_NE(contentRow, nullptr) << stateTag;
+    const QList<QQuickItem*> rowChildren = contentRow->childItems();
+    EXPECT_EQ(rowChildren.size(), 2) << stateTag;
+
+    QQuickItem* leadingIcon = pill->findChild<QQuickItem*>(QStringLiteral("jammerPillLeadingIcon"));
+    ASSERT_NE(leadingIcon, nullptr) << stateTag;
+    EXPECT_GE(leadingIcon->implicitHeight(), 15.0) << stateTag;
+    EXPECT_LE(leadingIcon->implicitHeight(), 16.0) << stateTag;
+    EXPECT_EQ(leadingIcon->property("mode").toString(), expectedIconMode) << stateTag;
+
+    QQuickItem* label = pill->findChild<QQuickItem*>(QStringLiteral("jammerPillLabel"));
+    ASSERT_NE(label, nullptr) << stateTag;
+    EXPECT_EQ(label->property("text").toString(), expectedLabel) << stateTag;
+    EXPECT_FALSE(label->property("truncated").toBool()) << stateTag;
+
+    // Confirm no JammerStateGlyph instance exists in the pill content row
+    // (the hidden connection popover still uses JammerStateGlyph for its own
+    // diagnostic banners and segmented control ticks).
+    for (const QQuickItem* child : rowChildren) {
+        const QString className = QString::fromLatin1(child->metaObject()->className());
+        EXPECT_FALSE(className.contains(QStringLiteral("JammerStateGlyph"))) << stateTag << ": " << className.toStdString();
+    }
 }
 }
 
@@ -119,9 +200,8 @@ protected:
 //
 // JammerLinkModel is the QML-facing adapter that translates
 // JammerTransportController's C++ enums into the plain strings the pill and
-// popover bind to (see docs/usb-transport-backend.md §2.3). These checks
-// exercise that mapping directly, independent of rendering, for every one
-// of the five exposed states.
+// popover bind to. These checks exercise that mapping directly, independent
+// of rendering, for every one of the five exposed states.
 
 TEST_F(JammerLinkUiTests, PillStateMappingCoversAllFiveStates)
 {
@@ -185,43 +265,66 @@ TEST_F(JammerLinkUiTests, AndroidChargingModeSelectsCheckAgainOnlyRemediation)
     EXPECT_TRUE(c->canCheckAgain());
 }
 
-// --- Rendered screenshots (automated sensory evidence) --------------------
+// --- Rendered screenshots & compact pill geometry assertions --------------
 //
-// Real QML renders of the pill and connection popover across all five
-// states, for the Score mockup sheet. Written only when
-// MELO_TEST_ARTIFACT_DIR is set; see tools/run-tests.sh.
+// Real QML renders of the compact 24 px pill and connection popover across
+// all five states. Written only when MELO_TEST_ARTIFACT_DIR is set.
 
 TEST_F(JammerLinkUiTests, RendersPillAcrossAllFiveStates)
 {
     JammerTransportController* c = testController();
-    std::unique_ptr<QQuickWindow> window;
+    const QString pillUrl = QStringLiteral("qrc:/qt/qml/MuseScore/NotationScene/JammerLinkPill.qml");
 
     {
-        QImage image = renderComponent(QStringLiteral("qrc:/qt/qml/MuseScore/NotationScene/JammerLinkPill.qml"), {}, 220, 60, &window);
+        std::unique_ptr<QQuickWindow> window;
+        QQuickItem* item = nullptr;
+        QImage image = renderComponent(pillUrl, {}, 180, 44, &window, &item, QColor(0xE6, 0xE9, 0xED), true);
         ASSERT_FALSE(image.isNull());
+        verifyCompactPillGeometryAndContent(item, "Disconnected",
+                                            QStringLiteral("Jammer off"),
+                                            QStringLiteral("hollowSlashed"),
+                                            110.0, true);
         saveScreenshot(image, "pill-disconnected");
     }
 
     c->selectTransport(JammerTransportController::Transport::Usb);
     c->notifyUsbLinkVerified();
     {
-        QImage image = renderComponent(QStringLiteral("qrc:/qt/qml/MuseScore/NotationScene/JammerLinkPill.qml"), {}, 220, 60, &window);
+        std::unique_ptr<QQuickWindow> window;
+        QQuickItem* item = nullptr;
+        QImage image = renderComponent(pillUrl, {}, 180, 44, &window, &item, QColor(0xE6, 0xE9, 0xED), true);
         ASSERT_FALSE(image.isNull());
+        verifyCompactPillGeometryAndContent(item, "USB_Connected",
+                                            QStringLiteral("Jammer · USB"),
+                                            QStringLiteral("solid"),
+                                            140.0, false);
         saveScreenshot(image, "pill-usb-connected");
     }
 
     c->notifyUsbCableUnplugged();
     {
-        QImage image = renderComponent(QStringLiteral("qrc:/qt/qml/MuseScore/NotationScene/JammerLinkPill.qml"), {}, 260, 60, &window);
+        std::unique_ptr<QQuickWindow> window;
+        QQuickItem* item = nullptr;
+        QImage image = renderComponent(pillUrl, {}, 180, 44, &window, &item, QColor(0xE6, 0xE9, 0xED), true);
         ASSERT_FALSE(image.isNull());
+        verifyCompactPillGeometryAndContent(item, "Transport_Mismatch_Blocked",
+                                            QStringLiteral("Jammer · USB lost"),
+                                            QStringLiteral("hollowSlashed"),
+                                            140.0, false);
         saveScreenshot(image, "pill-transport-mismatch-blocked");
     }
 
     c->switchToWifi();
     c->notifyWifiPaired();
     {
-        QImage image = renderComponent(QStringLiteral("qrc:/qt/qml/MuseScore/NotationScene/JammerLinkPill.qml"), {}, 220, 60, &window);
+        std::unique_ptr<QQuickWindow> window;
+        QQuickItem* item = nullptr;
+        QImage image = renderComponent(pillUrl, {}, 180, 44, &window, &item, QColor(0xE6, 0xE9, 0xED), true);
         ASSERT_FALSE(image.isNull());
+        verifyCompactPillGeometryAndContent(item, "WiFi_Connected",
+                                            QStringLiteral("Jammer · Wi-Fi"),
+                                            QStringLiteral("solid"),
+                                            140.0, false);
         saveScreenshot(image, "pill-wifi-connected");
     }
 
@@ -229,8 +332,14 @@ TEST_F(JammerLinkUiTests, RendersPillAcrossAllFiveStates)
     testController()->selectTransport(JammerTransportController::Transport::Usb);
     testController()->notifyUsbCableUnusable(QStringLiteral("usbmidi.android-usb-mode-charging"));
     {
-        QImage image = renderComponent(QStringLiteral("qrc:/qt/qml/MuseScore/NotationScene/JammerLinkPill.qml"), {}, 260, 60, &window);
+        std::unique_ptr<QQuickWindow> window;
+        QQuickItem* item = nullptr;
+        QImage image = renderComponent(pillUrl, {}, 180, 44, &window, &item, QColor(0xE6, 0xE9, 0xED), true);
         ASSERT_FALSE(image.isNull());
+        verifyCompactPillGeometryAndContent(item, "USB_CableDetected_ActionRequired",
+                                            QStringLiteral("Jammer · Fix USB"),
+                                            QStringLiteral("warning"),
+                                            140.0, false);
         saveScreenshot(image, "pill-usb-action-required");
     }
 }
@@ -243,7 +352,8 @@ TEST_F(JammerLinkUiTests, RendersConnectionPopoverForNamedDiagnosticPairs)
     auto renderPopoverForModel = [&](const QString& name) {
         JammerLinkModel model;
         model.load();
-        QImage image = renderComponent(popoverUrl, { { "model", QVariant::fromValue(&model) } }, 420, 420, &window);
+        QImage image = renderComponent(popoverUrl, { { "model", QVariant::fromValue(&model) } }, 420, 420,
+                                       &window, nullptr, QColor(0xF6, 0xEF, 0xE2), false);
         ASSERT_FALSE(image.isNull());
         saveScreenshot(image, name);
     };
@@ -294,12 +404,14 @@ TEST_F(JammerLinkUiTests, RendersUsbWifiSegmentedControlSelectedStates)
         "qrc:/qt/qml/MuseScore/NotationScene/internal/jammerlink/JammerUsbWifiSegmentedControl.qml");
 
     {
-        QImage image = renderComponent(url, { { "selectedTransport", QStringLiteral("USB") } }, 280, 60, &window);
+        QImage image = renderComponent(url, { { "selectedTransport", QStringLiteral("USB") } }, 280, 60,
+                                       &window, nullptr, QColor(0xF6, 0xEF, 0xE2), false);
         ASSERT_FALSE(image.isNull());
         saveScreenshot(image, "segmented-control-usb-selected");
     }
     {
-        QImage image = renderComponent(url, { { "selectedTransport", QStringLiteral("Wi-Fi") } }, 280, 60, &window);
+        QImage image = renderComponent(url, { { "selectedTransport", QStringLiteral("Wi-Fi") } }, 280, 60,
+                                       &window, nullptr, QColor(0xF6, 0xEF, 0xE2), false);
         ASSERT_FALSE(image.isNull());
         saveScreenshot(image, "segmented-control-wifi-selected");
     }
