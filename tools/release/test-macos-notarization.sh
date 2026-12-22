@@ -18,30 +18,41 @@ xcrun() {
     fi
     [[ "$2 $3" != "$fail" ]]
 }
+codesign() {
+    [[ "codesign ${!#}" != "$fail" ]]
+}
 spctl() {
-    [[ "$3 ${!#}" != "$fail" ]]
+    if [[ "$3 ${!#}" == "$fail" ]]; then
+        return 1
+    fi
+    printf '%s: accepted\nsource=%s\n' "${!#}" "$spctl_source" >&2
+    return 0
 }
 check_failure() {
-    if notarize_and_staple app dmg >/dev/null; then
-        echo "Incorrectly accepted $result with $fail" >&2
+    if notarize_and_staple app dmg >/dev/null 2>&1; then
+        echo "Incorrectly accepted result=$result fail=$fail spctl_source=$spctl_source" >&2
         exit 1
     fi
 }
 result=Accepted
 rc_mock=0
 fail=none
-if ! notarize_and_staple app dmg >/dev/null; then
+spctl_source="Notarized Developer ID"
+if ! notarize_and_staple app dmg >/dev/null 2>&1; then
     echo "Valid notarization rejected" >&2
     exit 1
 fi
-for fail in 'staple app' 'staple dmg' 'validate app' 'validate dmg' 'execute app' 'open dmg'; do
+for fail in 'staple app' 'staple dmg' 'validate app' 'validate dmg' 'codesign app' 'codesign dmg' 'execute app' 'open dmg'; do
     check_failure
 done
 fail=none
+spctl_source="Developer ID"
+check_failure
+spctl_source="Notarized Developer ID"
 rc_mock=1
 check_failure
 rc_mock=0
 for result in Invalid Rejected 'In Progress'; do
     check_failure
 done
-echo "PASS: accepted submission and 10 simulated release failures"
+echo "PASS: accepted submission and 13 simulated release failures"

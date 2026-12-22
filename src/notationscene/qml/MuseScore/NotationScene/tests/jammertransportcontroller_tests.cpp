@@ -153,6 +153,20 @@ TEST(JammerTransportControllerTests, SurfacesStructuredWindowsAndLinuxDiagnostic
     EXPECT_EQ(linuxController.diagnosticCode(), QStringLiteral("usbmidi.linux-flatpak-no-device-access"));
     EXPECT_EQ(linuxController.remediationKind(), JammerTransportController::RemediationKind::ShowSetupNote);
     EXPECT_EQ(linuxController.remediationPayload(), QStringLiteral("linux-flatpak-device-access"));
+
+    linuxController.notifyUsbCableUnusable(QStringLiteral("usbmidi.linux-snap-alsa-denied"));
+    EXPECT_EQ(linuxController.diagnosticCode(), QStringLiteral("usbmidi.linux-snap-alsa-denied"));
+    EXPECT_EQ(linuxController.remediationKind(), JammerTransportController::RemediationKind::ShowSetupNote);
+    EXPECT_EQ(linuxController.remediationPayload(), QStringLiteral("linux-alsa-rawmidi-udev"));
+
+    JammerTransportController linuxIphoneController;
+    linuxIphoneController.initializeSession(QStringLiteral("iphone-lin"), JammerTransportController::PhoneKind::Iphone,
+                                            QStringLiteral("{}"), QStringLiteral("Linux"));
+    linuxIphoneController.selectTransport(JammerTransportController::Transport::Usb);
+    linuxIphoneController.notifyUsbCableUnusable(QStringLiteral("usbmux.linux-sandbox-blocked"));
+    EXPECT_EQ(linuxIphoneController.diagnosticCode(), QStringLiteral("usbmux.linux-sandbox-blocked"));
+    EXPECT_EQ(linuxIphoneController.remediationKind(), JammerTransportController::RemediationKind::ShowSetupNote);
+    EXPECT_EQ(linuxIphoneController.remediationPayload(), QStringLiteral("linux-usbmuxd-sandbox"));
 }
 
 TEST(JammerTransportControllerTests, RestoresRememberedUsbSelectionWithoutWifiFallback)

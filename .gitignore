@@ -62,6 +62,7 @@ build.install610.prev
 
 # Downloaded dependencies
 /melo-kernel/
+/buildscripts/packaging/store/flatpak/cargo-sources.json
 **/_deps/*
 
 # Translations

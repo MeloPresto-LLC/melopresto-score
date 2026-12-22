@@ -1,11 +1,10 @@
-name: Score Flatpak candidate
+name: Score Flatpak build
 
-# Builds the Flathub Flatpak packaging candidate under
-# buildscripts/packaging/store/flatpak/ on a public hosted Linux runner. This
-# is a CI candidate: it proves the sandboxed build shape works and uploads an
-# unsigned bundle for inspection. It does not submit or publish to Flathub,
-# and it carries no store credentials or signing keys. See
-# docs/hosted-store-candidates.md for what this does and does not prove.
+# Builds the Flathub Flatpak package under buildscripts/packaging/store/flatpak/
+# on a public hosted Linux runner. CI builds an unsigned bundle offline with
+# vendored Cargo sources and enforces flatpak-builder-lint; it does not submit
+# or publish to Flathub, and it carries no store credentials or signing keys.
+# See docs/hosted-store-candidates.md for what this workflow verifies.
 #
 # The build job runs inside the flatpak-github-actions project's generic
 # freedesktop-24.08 container image rather than installing flatpak-builder
@@ -22,6 +21,9 @@ on:
     paths:
       - '.github/workflows/score-flatpak-candidate.yml'
       - 'buildscripts/packaging/store/flatpak/**'
+      - 'kernel-pin.json'
+      - 'src/engraving/melo/score-link/Cargo.lock'
+      - 'src/engraving/melo/score-usb/Cargo.lock'
   workflow_dispatch:
 
 permissions:
@@ -36,6 +38,17 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Lint manifest and MetaInfo with flatpak-builder-lint
+        run: |
+          # flatpak-builder-lint is not published on PyPI; the supported
+          # distribution is the ghcr.io/flathub/flatpak-builder-lint image.
+          python3 buildscripts/packaging/store/flatpak/generate-cargo-sources.py \
+            --score-only \
+            --output buildscripts/packaging/store/flatpak/cargo-sources.json
+          image=ghcr.io/flathub/flatpak-builder-lint:latest
+          docker pull "$image"
+          docker run --rm -v "$PWD:/mnt" "$image" manifest /mnt/buildscripts/packaging/store/flatpak/com.melopresto.score.yml
+          docker run --rm -v "$PWD:/mnt" "$image" appstream /mnt/buildscripts/packaging/store/flatpak/com.melopresto.score.metainfo.xml
       - name: Validate manifest, MetaInfo and desktop file
         run: bash buildscripts/packaging/store/flatpak/validate-flatpak-metadata.sh
 
@@ -60,7 +73,13 @@ jobs:
       - name: Fetch and verify the pinned Kernel
         run: python3 tools/kernel/sync-kernel.py sync
 
-      - name: Build and bundle the Flatpak
+      - name: Generate offline Cargo vendored sources manifest
+        run: |
+          python3 buildscripts/packaging/store/flatpak/generate-cargo-sources.py \
+            --kernel-root melo-kernel \
+            --output buildscripts/packaging/store/flatpak/cargo-sources.json
+
+      - name: Build and bundle the Flatpak (offline)
         uses: flatpak/flatpak-github-actions/flatpak-builder@v6
         with:
           bundle: com.melopresto.score.flatpak
@@ -69,16 +88,6 @@ jobs:
           # We upload our own artifact below (bundle plus SHA256SUMS and
           # SOURCES.txt), so skip the action's separate default upload.
           upload-artifact: "false"
-
-      - name: Lint with flatpak-builder-lint (non-fatal)
-        run: |
-          # Advisory only for this candidate: a real Flathub submission must
-          # resolve findings here, but this run only has to prove the build
-          # and metadata are internally consistent, not Flathub-ready.
-          python3 -m pip install --user flatpak-builder-lint || echo "flatpak-builder-lint unavailable; skipping"
-          python3 -m flatpak_builder_lint manifest \
-            buildscripts/packaging/store/flatpak/com.melopresto.score.yml \
-            || echo "flatpak-builder-lint reported findings or is unavailable (non-fatal for this candidate)"
 
       - name: Install the bundle and run a version smoke test (offscreen)
         run: |
@@ -91,7 +100,7 @@ jobs:
           mkdir -p flatpak-artifacts
           mv com.melopresto.score.flatpak flatpak-artifacts/
           kernel_sha="$(git -C melo-kernel rev-parse HEAD)"
-          printf 'Score: %s\nKernel: %s\nScore source: https://github.com/MeloPresto-LLC/melopresto-score/tree/%s\nKernel source: https://github.com/MeloPresto-LLC/melopresto/tree/%s\nThis is an unsigned CI candidate, not an approved Flathub download.\n' \
+          printf 'Score: %s\nKernel: %s\nScore source: https://github.com/MeloPresto-LLC/melopresto-score/tree/%s\nKernel source: https://github.com/MeloPresto-LLC/melopresto/tree/%s\nThis is an unsigned CI build, not a Flathub-published download.\n' \
             "$(git rev-parse HEAD)" "$kernel_sha" "$(git rev-parse HEAD)" "$kernel_sha" > flatpak-artifacts/SOURCES.txt
           python3 tools/hash-artifacts.py flatpak-artifacts --output flatpak-artifacts/SHA256SUMS
 

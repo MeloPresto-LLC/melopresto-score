@@ -29,6 +29,11 @@ export -n MACOS_NOTARY_KEY_ID MACOS_NOTARY_ISSUER_ID MACOS_NOTARY_API_KEY_P8 MEL
 UNSIGNED_REQUESTED=0
 NOTARIZATION_STATUS="NOT-ATTEMPTED"
 STAPLE_STATUS="NOT-ATTEMPTED"
+CODESIGN_DEEP_STRICT="no"
+SPCTL_NOTARIZED_DEVELOPER_ID="no"
+HARDENED_RUNTIME_VERIFIED="no"
+GET_TASK_ALLOW_ABSENT="no"
+SPARKLE_PUBLIC_KEY_PRESENT="no"
 APPCAST_VERIFIED="no"
 
 usage() {
@@ -323,7 +328,7 @@ sys.exit(0 if status == "Accepted" else 1)
 )
 
 notarize_and_staple() {
-    local app_path="$1" dmg_path="$2"
+    local app_path="$1" dmg_path="$2" app_spctl dmg_spctl
     echo "Submitting $(basename "$dmg_path") for notarization"
     submit_notary "$dmg_path" || return 1
 
@@ -333,8 +338,85 @@ notarize_and_staple() {
     xcrun stapler staple "$dmg_path" || return 1
     xcrun stapler validate "$app_path" || return 1
     xcrun stapler validate "$dmg_path" || return 1
-    spctl --assess --type execute -vv "$app_path" || return 1
-    spctl --assess --type open --context context:primary-signature -vv "$dmg_path" || return 1
+
+    codesign -vvv --deep --strict "$app_path" || return 1
+    codesign -vvv --deep --strict "$dmg_path" || return 1
+
+    app_spctl="$(spctl --assess --type execute -vv "$app_path" 2>&1)" || {
+        printf '%s\n' "$app_spctl" >&2
+        return 1
+    }
+    printf '%s\n' "$app_spctl"
+    grep -Fq 'Notarized Developer ID' <<<"$app_spctl" || {
+        echo "spctl assessment for app did not report Notarized Developer ID" >&2
+        return 1
+    }
+
+    dmg_spctl="$(spctl --assess --type open --context context:primary-signature -vv "$dmg_path" 2>&1)" || {
+        printf '%s\n' "$dmg_spctl" >&2
+        return 1
+    }
+    printf '%s\n' "$dmg_spctl"
+    grep -Fq 'Notarized Developer ID' <<<"$dmg_spctl" || {
+        echo "spctl assessment for DMG did not report Notarized Developer ID" >&2
+        return 1
+    }
+}
+
+verify_no_get_task_allow() {
+    local target entitlements_xml
+    local targets=("$APP_PATH" "$APP_EXECUTABLE")
+    while IFS= read -r -d '' nested; do
+        targets+=("$nested")
+    done < <(find "$APP_PATH/Contents" -type d \( -name '*.app' -o -name '*.xpc' -o -name '*.appex' \) -print0)
+
+    for target in "${targets[@]}"; do
+        [[ -e "$target" ]] || continue
+        entitlements_xml="$(codesign -d --entitlements - --xml "$target" 2>/dev/null || true)"
+        if grep -Fq 'com.apple.security.get-task-allow' <<<"$entitlements_xml"; then
+            echo "error: forbidden com.apple.security.get-task-allow entitlement present on $target" >&2
+            return 1
+        fi
+    done
+    GET_TASK_ALLOW_ABSENT="yes"
+}
+
+verify_hardened_runtime() {
+    local target info
+    local targets=("$APP_PATH" "$APP_EXECUTABLE")
+    if [[ -d "$PREVIEW_PATH" ]]; then
+        targets+=("$PREVIEW_PATH")
+    fi
+    for target in "${targets[@]}"; do
+        info="$(codesign -dvv "$target" 2>&1)"
+        if ! grep -Eq 'flags=0x[0-9a-fA-F]+\([^)]*runtime[^)]*\)' <<<"$info"; then
+            echo "error: hardened runtime flag missing on $target" >&2
+            printf '%s\n' "$info" >&2
+            return 1
+        fi
+    done
+    HARDENED_RUNTIME_VERIFIED="yes"
+}
+
+verify_sparkle_public_key() {
+    python3 - "$APP_PATH/Contents/Info.plist" "$PUBLIC_KEY" <<'PY'
+import plistlib
+import sys
+from pathlib import Path
+
+info_path = Path(sys.argv[1])
+expected_key = sys.argv[2]
+info = plistlib.loads(info_path.read_bytes())
+actual_key = (info.get("SUPublicEDKey") or "").strip()
+feed_url = (info.get("SUFeedURL") or "").strip()
+if actual_key != expected_key:
+    raise SystemExit(
+        f"Info.plist SUPublicEDKey mismatch: got {actual_key!r}, expected {expected_key!r}"
+    )
+if not feed_url.startswith("https://melopresto.com/"):
+    raise SystemExit(f"Info.plist SUFeedURL unexpected: {feed_url!r}")
+PY
+    SPARKLE_PUBLIC_KEY_PRESENT="yes"
 }
 
 echo "Signing nested code"
@@ -378,12 +460,20 @@ while IFS= read -r -d '' bundle; do
 done < <(find "$APP_PATH/Contents" -depth -type d \( -name '*.framework' -o -name '*.xpc' -o -name '*.app' \) -print0)
 
 if [[ -d "$PREVIEW_PATH" ]]; then
-    sign_code "$PREVIEW_PATH" "$ROOT/src/macos_integration/entitlements.plist"
+    sign_code "$PREVIEW_PATH" "$ROOT/buildscripts/packaging/macOS/preview-entitlements.plist"
 fi
 sign_code "$APP_PATH" "$ROOT/buildscripts/packaging/macOS/entitlements.plist"
-codesign --verify --strict --deep --verbose=2 "$APP_PATH"
-codesign --verify --strict --verbose=2 "$APP_EXECUTABLE"
-codesign --verify --strict --deep --verbose=2 "$PREVIEW_PATH"
+codesign -vvv --deep --strict "$APP_PATH"
+codesign -vvv --strict "$APP_EXECUTABLE"
+if [[ -d "$PREVIEW_PATH" ]]; then
+    codesign -vvv --deep --strict "$PREVIEW_PATH"
+fi
+
+verify_no_get_task_allow
+verify_sparkle_public_key
+if [[ -n "$SIGNING_IDENTITY" ]]; then
+    verify_hardened_runtime
+fi
 
 python3 "$ROOT/tools/melo/check_score_identity.py" --app "$APP_PATH" --require-preview
 
@@ -391,7 +481,7 @@ python3 "$ROOT/tools/melo/check_score_identity.py" --app "$APP_PATH" --require-p
 # the signed application unable to load QtQuick.Controls.
 bash "$ROOT/tools/release/check-macos-pairing.sh" "$APP_PATH" "$OUTPUT_DIR/pairing-startup"
 
-echo "Headless launch check"
+echo "Headless startup check"
 env -u QT_QPA_PLATFORM "$APP_EXECUTABLE" --version > "$OUTPUT_DIR/version.txt" 2>&1
 cat "$OUTPUT_DIR/version.txt"
 
@@ -432,7 +522,7 @@ rm -f "$UNCOMPRESSED_DMG"
 if [[ -n "$SIGNING_IDENTITY" ]]; then
     echo "Signing DMG"
     sign_code "$DMG_PATH"
-    codesign --verify --strict --verbose=2 "$DMG_PATH"
+    codesign -vvv --deep --strict "$DMG_PATH"
 
     if [[ -z "$NOTARY_KEY_ID" || -z "$NOTARY_ISSUER_ID" ]]; then
         echo "No notarization credentials (MACOS_NOTARY_KEY_ID/MACOS_NOTARY_ISSUER_ID) supplied."
@@ -444,6 +534,8 @@ if [[ -n "$SIGNING_IDENTITY" ]]; then
         if notarize_and_staple "$APP_PATH" "$DMG_PATH"; then
             NOTARIZATION_STATUS="ACCEPTED"
             STAPLE_STATUS="STAPLED-VALIDATED"
+            CODESIGN_DEEP_STRICT="yes"
+            SPCTL_NOTARIZED_DEVELOPER_ID="yes"
         else
             echo "Notarization, stapling or Gatekeeper assessment failed." >&2
             exit 1
@@ -562,13 +654,55 @@ root.insert(0, ET.Comment(comment))
 tree.write(path, encoding="utf-8", xml_declaration=True)
 PY
 
+if [[ "$APPCAST_VERIFIED" == yes ]]; then
+    python3 - "$APPCAST_PATH" "$ARCHIVE_URL" "$APPCAST_SIGNATURE" <<'PY'
+import sys
+import xml.etree.ElementTree as ET
+
+appcast_path, expected_url, expected_sig = sys.argv[1:4]
+sparkle = "http://www.andymatuschak.org/xml-namespaces/sparkle"
+tree = ET.parse(appcast_path)
+enclosures = tree.findall(".//enclosure")
+matched = False
+for enc in enclosures:
+    if enc.get(f"{{{sparkle}}}os") == "macos":
+        sig = (enc.get(f"{{{sparkle}}}edSignature") or "").strip()
+        url = (enc.get("url") or "").strip()
+        if not sig or sig.startswith("UNSIGNED-") or sig != expected_sig:
+            raise SystemExit(f"Invalid Sparkle edSignature in {appcast_path}")
+        if url != expected_url:
+            raise SystemExit(f"Unexpected enclosure url in {appcast_path}: {url!r}")
+        matched = True
+if not matched:
+    raise SystemExit(f"Missing macOS enclosure in {appcast_path}")
+PY
+fi
+
+publishable_flag=$(
+    [[ "$SIGNING_STATUS" == DEVELOPER-ID:* && \
+       "$NOTARIZATION_STATUS" == ACCEPTED && \
+       "$STAPLE_STATUS" == STAPLED-VALIDATED && \
+       "$CODESIGN_DEEP_STRICT" == yes && \
+       "$SPCTL_NOTARIZED_DEVELOPER_ID" == yes && \
+       "$HARDENED_RUNTIME_VERIFIED" == yes && \
+       "$GET_TASK_ALLOW_ABSENT" == yes && \
+       "$SPARKLE_PUBLIC_KEY_PRESENT" == yes && \
+       "$APPCAST_STATUS" != UNSIGNED-* && \
+       "$APPCAST_VERIFIED" == yes ]] && echo yes || echo no
+)
+
 cat > "$OUTPUT_DIR/signing-status.txt" <<EOF
 app-signing=$SIGNING_STATUS
 notarization=$NOTARIZATION_STATUS
 stapling=$STAPLE_STATUS
+codesign-deep-strict=$CODESIGN_DEEP_STRICT
+spctl-notarized-developer-id=$SPCTL_NOTARIZED_DEVELOPER_ID
+hardened-runtime=$HARDENED_RUNTIME_VERIFIED
+get-task-allow-absent=$GET_TASK_ALLOW_ABSENT
+sparkle-public-ed-key=$SPARKLE_PUBLIC_KEY_PRESENT
 appcast-signing=$APPCAST_STATUS
 appcast-verified=$APPCAST_VERIFIED
-publishable=$([[ "$SIGNING_STATUS" == DEVELOPER-ID:* && "$NOTARIZATION_STATUS" == ACCEPTED && "$STAPLE_STATUS" == STAPLED-VALIDATED && "$APPCAST_STATUS" != UNSIGNED-* && "$APPCAST_VERIFIED" == yes ]] && echo yes || echo no)
+publishable=$publishable_flag
 EOF
 
 shasum -a 256 "$DMG_PATH" "$APPCAST_PATH" "$OUTPUT_DIR/version.txt" > "$OUTPUT_DIR/SHA256SUMS.txt"
