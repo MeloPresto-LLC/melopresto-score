@@ -26,12 +26,29 @@
 #include <QSignalSpy>
 #include <QtTest/QTest>
 
+#include <array>
 #include <chrono>
+#include <memory>
 #include <vector>
 
+#include "engraving/dom/masterscore.h"
+#include "engraving/dom/part.h"
+#include "engraving/dom/staff.h"
+#include "engraving/dom/stafftype.h"
 #include "engraving/melo/melo_score_usb.h"
+#include "engraving/melo/melobridge.h"
+#include "engraving/melo/melointerchange.h"
+#include "engraving/tests/utils/scorerw.h"
+#include "framework/accessibility/iaccessibilitycontroller.h"
 #include "midi/imidioutport.h"
 #include "midi/midierrors.h"
+#include "modularity/ioc.h"
+#include "notation/internal/masternotationparts.h"
+#include "notation/internal/notationmidiinput.h"
+#include "notation/internal/notationnoteinput.h"
+#include "notation/internal/notationundostack.h"
+#include "notation/tests/mocks/notationconfigurationmock.h"
+#include "notation/tests/mocks/notationinteractionmock.h"
 #include "notationscene/jammertransportcontroller.h"
 #include "notationscene/usbmidioutboundrouter.h"
 
@@ -624,4 +641,414 @@ TEST(JammerTransportControllerTests, SendFailureDoesNotTearDownTransportOrFallba
     EXPECT_EQ(controller.state(), JammerTransportController::State::USB_Connected);
     EXPECT_EQ(controller.selectedTransport(), JammerTransportController::Transport::Usb);
     EXPECT_FALSE(controller.wifiSocketPermitted());
+}
+
+TEST(JammerTransportControllerTests, StartupWithSavedUsbAutoStartsUsbListenerOnceWithoutWifi)
+{
+    JammerTransportController first;
+    first.initializeSession(QStringLiteral("default"), JammerTransportController::PhoneKind::Iphone,
+                            QStringLiteral("{}"), QStringLiteral("macOS"));
+    first.selectTransport(JammerTransportController::Transport::Usb);
+    const QString savedUsb = first.persistedPreferencesJson();
+
+    JammerTransportController restarted;
+    QSignalSpy startUsbSpy(&restarted, &JammerTransportController::startUsbRequested);
+    QSignalSpy startWifiSpy(&restarted, &JammerTransportController::startWifiRequested);
+    restarted.initializeSession(QStringLiteral("default"), JammerTransportController::PhoneKind::Iphone,
+                                savedUsb, QStringLiteral("macOS"));
+
+    EXPECT_EQ(startUsbSpy.count(), 1);
+    EXPECT_EQ(startWifiSpy.count(), 0);
+    EXPECT_EQ(restarted.selectedTransport(), JammerTransportController::Transport::Usb);
+    EXPECT_EQ(restarted.state(), JammerTransportController::State::USB_CableDetected_ActionRequired);
+    EXPECT_TRUE(restarted.connecting());
+    EXPECT_TRUE(restarted.usbListenerPermitted());
+    EXPECT_FALSE(restarted.wifiSocketPermitted());
+}
+
+TEST(JammerTransportControllerTests, StartupDoesNotAutoStartUsbWhenDisconnectedOrSavedNoneOrWifi)
+{
+    // Explicitly disconnected previously: saved USB preference remains intact,
+    // but no USB listener starts and state stays Disconnected.
+    {
+        JammerTransportController controller;
+        QSignalSpy startUsbSpy(&controller, &JammerTransportController::startUsbRequested);
+        QSignalSpy startWifiSpy(&controller, &JammerTransportController::startWifiRequested);
+        controller.initializeSession(QStringLiteral("default"), JammerTransportController::PhoneKind::Iphone,
+                                     QStringLiteral("{\"last_selected\":{\"default\":\"Usb\"}}"),
+                                     QStringLiteral("macOS"), /*autoStartSavedUsb*/ false);
+        EXPECT_EQ(startUsbSpy.count(), 0);
+        EXPECT_EQ(startWifiSpy.count(), 0);
+        EXPECT_EQ(controller.state(), JammerTransportController::State::Disconnected);
+        EXPECT_EQ(controller.selectedTransport(), JammerTransportController::Transport::None);
+        EXPECT_FALSE(controller.usbListenerPermitted());
+        EXPECT_FALSE(controller.wifiSocketPermitted());
+    }
+
+    // Saved None / empty preferences: never starts USB or Wi-Fi.
+    for (const QString& prefs : { QStringLiteral("{}"), QStringLiteral("{\"last_selected\":{\"default\":\"None\"}}") }) {
+        JammerTransportController controller;
+        QSignalSpy startUsbSpy(&controller, &JammerTransportController::startUsbRequested);
+        QSignalSpy startWifiSpy(&controller, &JammerTransportController::startWifiRequested);
+        controller.initializeSession(QStringLiteral("default"), JammerTransportController::PhoneKind::Iphone,
+                                     prefs, QStringLiteral("macOS"));
+        EXPECT_EQ(startUsbSpy.count(), 0);
+        EXPECT_EQ(startWifiSpy.count(), 0);
+        EXPECT_EQ(controller.selectedTransport(), JammerTransportController::Transport::None);
+        EXPECT_FALSE(controller.usbListenerPermitted());
+    }
+
+    // Saved Wi-Fi: never starts USB, and preserves current non-auto-start Wi-Fi behaviour.
+    {
+        JammerTransportController controller;
+        QSignalSpy startUsbSpy(&controller, &JammerTransportController::startUsbRequested);
+        QSignalSpy startWifiSpy(&controller, &JammerTransportController::startWifiRequested);
+        controller.initializeSession(QStringLiteral("default"), JammerTransportController::PhoneKind::Iphone,
+                                     QStringLiteral("{\"last_selected\":{\"default\":\"Wifi\"}}"),
+                                     QStringLiteral("macOS"));
+        EXPECT_EQ(startUsbSpy.count(), 0);
+        EXPECT_EQ(startWifiSpy.count(), 0);
+        EXPECT_EQ(controller.selectedTransport(), JammerTransportController::Transport::Wifi);
+        EXPECT_FALSE(controller.usbListenerPermitted());
+        EXPECT_TRUE(controller.wifiSocketPermitted());
+    }
+}
+
+TEST(JammerTransportControllerTests, HandshakePhaseOnlyMarksConnectedAfterStaffConfirmationAndLeavesOnFailure)
+{
+    using Phase = JammerTransportController::NativeHandshakePhase;
+    using Transport = JammerTransportController::Transport;
+    using State = JammerTransportController::State;
+
+    // USB path: pending & failed never reach USB_Connected; confirmed reaches
+    // USB_Connected; later failure or disconnect leaves USB_Connected.
+    JammerTransportController usb;
+    usb.initializeSession(QStringLiteral("android-gate"), JammerTransportController::PhoneKind::Android,
+                          QStringLiteral("{}"), QStringLiteral("macOS"));
+    usb.selectTransport(Transport::Usb);
+
+    JammerTransportController::applyNativeHandshakePhase(usb, Transport::Usb, Phase::Pending);
+    EXPECT_NE(usb.state(), State::USB_Connected);
+    EXPECT_TRUE(usb.connecting());
+    EXPECT_EQ(usb.activeTransport(), Transport::None);
+
+    JammerTransportController::applyNativeHandshakePhase(usb, Transport::Usb, Phase::StaffFailed);
+    EXPECT_EQ(usb.state(), State::USB_CableDetected_ActionRequired);
+    EXPECT_FALSE(usb.connecting());
+    EXPECT_EQ(usb.activeTransport(), Transport::None);
+    EXPECT_EQ(usb.diagnosticCode(), QStringLiteral("transport.staff-confirmation-required"));
+    EXPECT_FALSE(usb.wifiSocketPermitted());
+    EXPECT_TRUE(usb.usbListenerPermitted());
+
+    JammerTransportController::applyNativeHandshakePhase(usb, Transport::Usb, Phase::Pending);
+    EXPECT_TRUE(usb.connecting());
+    EXPECT_NE(usb.state(), State::USB_Connected);
+
+    JammerTransportController::applyNativeHandshakePhase(usb, Transport::Usb, Phase::StaffConfirmed);
+    EXPECT_EQ(usb.state(), State::USB_Connected);
+    EXPECT_EQ(usb.activeTransport(), Transport::Usb);
+
+    JammerTransportController::applyNativeHandshakePhase(usb, Transport::Usb, Phase::StaffFailed);
+    EXPECT_EQ(usb.state(), State::USB_CableDetected_ActionRequired);
+    EXPECT_EQ(usb.activeTransport(), Transport::None);
+    EXPECT_EQ(usb.diagnosticCode(), QStringLiteral("transport.staff-confirmation-required"));
+    EXPECT_FALSE(usb.wifiSocketPermitted());
+
+    JammerTransportController::applyNativeHandshakePhase(usb, Transport::Usb, Phase::StaffConfirmed);
+    ASSERT_EQ(usb.state(), State::USB_Connected);
+    usb.disconnect();
+    EXPECT_EQ(usb.state(), State::Disconnected);
+    EXPECT_EQ(usb.activeTransport(), Transport::None);
+
+    // Wi-Fi path: same guarantees for WiFi_Connected.
+    JammerTransportController wifi;
+    wifi.initializeSession(QStringLiteral("wifi-gate"), JammerTransportController::PhoneKind::Iphone,
+                           QStringLiteral("{}"), QStringLiteral("macOS"));
+    wifi.selectTransport(Transport::Wifi);
+
+    JammerTransportController::applyNativeHandshakePhase(wifi, Transport::Wifi, Phase::Pending);
+    EXPECT_NE(wifi.state(), State::WiFi_Connected);
+    EXPECT_TRUE(wifi.connecting());
+    EXPECT_EQ(wifi.activeTransport(), Transport::None);
+
+    JammerTransportController::applyNativeHandshakePhase(wifi, Transport::Wifi, Phase::StaffFailed);
+    EXPECT_EQ(wifi.state(), State::Disconnected);
+    EXPECT_FALSE(wifi.connecting());
+    EXPECT_EQ(wifi.diagnosticCode(), QStringLiteral("transport.staff-confirmation-required"));
+
+    JammerTransportController::applyNativeHandshakePhase(wifi, Transport::Wifi, Phase::StaffConfirmed);
+    EXPECT_EQ(wifi.state(), State::WiFi_Connected);
+    EXPECT_EQ(wifi.activeTransport(), Transport::Wifi);
+
+    JammerTransportController::applyNativeHandshakePhase(wifi, Transport::Wifi, Phase::StaffFailed);
+    EXPECT_EQ(wifi.state(), State::Disconnected);
+    EXPECT_EQ(wifi.activeTransport(), Transport::None);
+    EXPECT_EQ(wifi.diagnosticCode(), QStringLiteral("transport.staff-confirmation-required"));
+}
+
+namespace {
+class StubAccessibilityController : public muse::accessibility::IAccessibilityController
+{
+public:
+    void reg(muse::accessibility::IAccessible*) override {}
+    void unreg(muse::accessibility::IAccessible*) override {}
+    bool isReg(muse::accessibility::IAccessible*) const override { return false; }
+    void announce(const QString&) override {}
+    QString announcement() const override { return {}; }
+    const muse::accessibility::IAccessible* accessibleRoot() const override { return nullptr; }
+    const muse::accessibility::IAccessible* lastFocused() const override { return nullptr; }
+    bool needToVoicePanelInfo() const override { return false; }
+    QString currentPanelAccessibleName() const override { return {}; }
+    void setIgnoreQtAccessibilityEvents(bool) override {}
+};
+
+struct ScopedNativeMidiInputEnv {
+    ScopedNativeMidiInputEnv()
+    {
+        auto cfg = muse::modularity::globalIoc()->resolve<INotationConfiguration>("jammer_native_test");
+        configMock = dynamic_cast<NotationConfigurationMock*>(cfg.get());
+        if (configMock) {
+            ON_CALL(*configMock, isMidiInputEnabled()).WillByDefault(testing::Return(true));
+        }
+        accessibility = std::make_shared<StubAccessibilityController>();
+        muse::modularity::ioc(muse::modularity::globalCtx())
+        ->registerExport<muse::accessibility::IAccessibilityController>(
+            "jammer_native_test_accessibility", accessibility);
+    }
+
+    ~ScopedNativeMidiInputEnv()
+    {
+        muse::modularity::ioc(muse::modularity::globalCtx())
+        ->unregister<muse::accessibility::IAccessibilityController>(
+            "jammer_native_test_accessibility");
+        if (configMock) {
+            ON_CALL(*configMock, isMidiInputEnabled()).WillByDefault(testing::Return(false));
+        }
+    }
+
+    NotationConfigurationMock* configMock = nullptr;
+    std::shared_ptr<StubAccessibilityController> accessibility;
+};
+
+struct TestGetScore : IGetScore {
+    explicit TestGetScore(mu::engraving::Score* value)
+        : m_score(value) {}
+    mu::engraving::Score* score() const override { return m_score; }
+    muse::async::Notification scoreInited() const override { return {}; }
+    mu::engraving::Score* m_score = nullptr;
+};
+
+struct NativeMidiInputHarness {
+    explicit NativeMidiInputHarness(mu::engraving::Score* score)
+        : getScore(score)
+        , interaction(std::make_shared<testing::NiceMock<NotationInteractionMock> >())
+        , undoStack(std::make_shared<NotationUndoStack>(&getScore, muse::async::Notification()))
+    {
+        ON_CALL(*interaction, selectionChanged()).WillByDefault(testing::Return(selectionChanged));
+        ON_CALL(*interaction, select(testing::_, testing::_, testing::_))
+        .WillByDefault([this](const std::vector<mu::engraving::EngravingItem*>& elements,
+                              SelectType type, mu::engraving::staff_idx_t staffIdx) {
+            if (getScore.score()) {
+                getScore.score()->select(elements, type, staffIdx);
+                selectionChanged.notify();
+            }
+        });
+        ON_CALL(*interaction, clearSelection()).WillByDefault([this]() {
+            if (getScore.score()) {
+                getScore.score()->deselectAll();
+                selectionChanged.notify();
+            }
+        });
+        noteInput = std::make_shared<NotationNoteInput>(&getScore, interaction.get(), undoStack,
+                                                        muse::modularity::globalCtx());
+        ON_CALL(*interaction, noteInput()).WillByDefault(testing::Return(noteInput));
+        midiInput = std::make_unique<NotationMidiInput>(&getScore, interaction, undoStack,
+                                                        muse::modularity::globalCtx());
+    }
+
+    TestGetScore getScore;
+    muse::async::Notification selectionChanged;
+    std::shared_ptr<testing::NiceMock<NotationInteractionMock> > interaction;
+    INotationUndoStackPtr undoStack;
+    std::shared_ptr<NotationNoteInput> noteInput;
+    std::unique_ptr<NotationMidiInput> midiInput;
+};
+
+muse::String makeMatchingSnapshotJsonForStaff(const mu::engraving::Staff* staff)
+{
+    const muse::String state = staff->meloStateAt(mu::engraving::Fraction(0, 1));
+    const muse::String metricsReq = muse::String(u"{\"abi\":2,\"op\":\"staff_metrics\",\"state\":%1}").arg(state);
+    const auto metricsUtf8 = mu::engraving::melo::nativeScoreRequest(metricsReq).toUtf8();
+    const QJsonObject metrics = QJsonDocument::fromJson(QByteArray(metricsUtf8.constChar(), metricsUtf8.size()))
+                                .object().value(QStringLiteral("result")).toObject();
+
+    static const std::array<int, 32> SYNTONIC_SHA256 {
+        0xd3, 0x43, 0x80, 0x4e, 0xe2, 0x3d, 0x49, 0x71,
+        0xf5, 0x4e, 0xb4, 0x7d, 0x3a, 0x29, 0xe8, 0x9e,
+        0xc6, 0x2b, 0xf3, 0x1f, 0xed, 0x0b, 0x78, 0x08,
+        0xd2, 0x3c, 0x49, 0xf0, 0xdb, 0x4c, 0x95, 0x0f
+    };
+    QJsonArray sha;
+    for (int byte : SYNTONIC_SHA256) {
+        sha.append(byte);
+    }
+
+    const QJsonObject snapshot {
+        { QStringLiteral("schema_version"), 1 },
+        { QStringLiteral("revision"), 1 },
+        { QStringLiteral("effective_sequence"), 1 },
+        { QStringLiteral("definition"), QJsonObject {
+              { QStringLiteral("informative_name"), QStringLiteral("Syntonic") },
+              { QStringLiteral("prime_basis"), QJsonArray { 2, 3, 5, 7, 11 } },
+              { QStringLiteral("period_monzo"), QJsonArray { 1, 0, 0, 0, 0 } },
+              { QStringLiteral("generator_monzo"), QJsonArray { -1, 1, 0, 0, 0 } },
+              { QStringLiteral("comma_monzos"), QJsonArray { QJsonArray { -4, 4, -1, 0, 0 } } },
+              { QStringLiteral("subgroup_basis_monzos"), QJsonArray {} },
+              { QStringLiteral("canonical_mapping"), QStringLiteral("[[1,1,0,-3,11];[0,1,4,10,-13]]") },
+              { QStringLiteral("prime_limit"), 11 },
+          } },
+        { QStringLiteral("tuning"), QJsonObject {
+              { QStringLiteral("period_cents"), metrics.value(QStringLiteral("period_cents")).toDouble() },
+              { QStringLiteral("generator_cents"), metrics.value(QStringLiteral("generator_cents")).toDouble() },
+              { QStringLiteral("reference_tone_hz"), metrics.value(QStringLiteral("reference_frequency_hz")).toDouble() },
+              { QStringLiteral("tone_diamond_x"), 0.0 },
+              { QStringLiteral("tone_diamond_y"), 0.0 },
+          } },
+        { QStringLiteral("fingerprint"), QJsonObject {
+              { QStringLiteral("algorithm_version"), 1 },
+              { QStringLiteral("canonical_identity"),
+                QStringLiteral("melo-dt-definition/v1|basis=2,3,5,7,11|period=1,0,0,0,0|generator=-1,1,0,0,0|"
+                               "commas=-4,4,-1,0,0|subgroup=|mapping=[[1,1,0,-3,11];[0,1,4,10,-13]]|prime_limit=11") },
+              { QStringLiteral("sha256"), sha },
+          } },
+    };
+    const QByteArray compact = QJsonDocument(snapshot).toJson(QJsonDocument::Compact);
+    return muse::String::fromUtf8(compact.constData());
+}
+}
+
+TEST(JammerTransportControllerTests, HandshakeAutoSwitchesNormalAndStepTimeModesToRealtimeOnMeloStaff)
+{
+    ScopedNativeMidiInputEnv env;
+    std::unique_ptr<mu::engraving::MasterScore> score(mu::engraving::ScoreRW::readScore(
+                                                          muse::String::fromUtf8(MELO_UI_TEST_DATA_ROOT)
+                                                          + u"/melostaff_data/native-live-melody-blank.mscx", true));
+    ASSERT_NE(score, nullptr);
+    ASSERT_TRUE(score->staff(0)->staffType(mu::engraving::Fraction(0, 1))->isMelo());
+
+    NativeMidiInputHarness harness(score.get());
+    const muse::String snapshotJson = makeMatchingSnapshotJsonForStaff(score->staff(0));
+
+    // Normal mode (not in note input): handshake must auto-enter real-time note entry and confirm.
+    ASSERT_FALSE(harness.noteInput->isNoteInputMode());
+    muse::String error;
+    ASSERT_TRUE(harness.midiInput->prepareNativeMidiInput(snapshotJson, 1, error)) << error.toStdString();
+    EXPECT_TRUE(error.empty());
+    EXPECT_TRUE(harness.noteInput->isNoteInputMode());
+    EXPECT_TRUE(harness.noteInput->usingNoteInputMethod(NoteInputMethod::REALTIME_AUTO));
+    EXPECT_TRUE(score->inputState().isValid());
+    EXPECT_EQ(score->inputState().staffIdx(), 0u);
+    EXPECT_TRUE(harness.midiInput->nativeMidiInputContextValid(error)) << error.toStdString();
+
+    // Step-time note input (N / BY_NOTE_NAME): handshake must switch to real-time and confirm.
+    harness.noteInput->setNoteInputMethod(NoteInputMethod::BY_NOTE_NAME);
+    ASSERT_TRUE(harness.noteInput->isNoteInputMode());
+    ASSERT_TRUE(harness.noteInput->usingNoteInputMethod(NoteInputMethod::BY_NOTE_NAME));
+    error.clear();
+    ASSERT_TRUE(harness.midiInput->prepareNativeMidiInput(snapshotJson, 2, error)) << error.toStdString();
+    EXPECT_TRUE(harness.noteInput->isNoteInputMode());
+    EXPECT_TRUE(harness.noteInput->usingNoteInputMethod(NoteInputMethod::REALTIME_AUTO));
+    EXPECT_TRUE(harness.midiInput->nativeMidiInputContextValid(error)) << error.toStdString();
+
+    // Already in REALTIME_MANUAL on a MeloPresto staff: preserve REALTIME_MANUAL.
+    harness.noteInput->setNoteInputMethod(NoteInputMethod::REALTIME_MANUAL);
+    error.clear();
+    ASSERT_TRUE(harness.midiInput->prepareNativeMidiInput(snapshotJson, 3, error)) << error.toStdString();
+    EXPECT_TRUE(harness.noteInput->usingNoteInputMethod(NoteInputMethod::REALTIME_MANUAL));
+    EXPECT_TRUE(harness.midiInput->nativeMidiInputContextValid(error)) << error.toStdString();
+}
+
+TEST(JammerTransportControllerTests, HandshakeSelectsFirstMeloStaffWhenCurrentInputIsOnNonMeloStaff)
+{
+    ScopedNativeMidiInputEnv env;
+    std::unique_ptr<mu::engraving::MasterScore> score(mu::engraving::ScoreRW::readScore(
+                                                          muse::String::fromUtf8(MELO_UI_TEST_DATA_ROOT)
+                                                          + u"/note_data/empty.mscx", true));
+    ASSERT_NE(score, nullptr);
+    ASSERT_EQ(score->nstaves(), 1u);
+
+    NativeMidiInputHarness harness(score.get());
+    MasterNotationParts parts(&harness.getScore, harness.interaction, harness.undoStack);
+    PartInstrumentList choices;
+    for (const mu::engraving::Part* part : score->parts()) {
+        PartInstrument existing;
+        existing.isExistingPart = true;
+        existing.partId = part->id();
+        choices.push_back(existing);
+    }
+    PartInstrument second;
+    second.instrumentTemplate.id = u"test-melo-staff";
+    second.instrumentTemplate.trackName = u"Melo Staff";
+    second.instrumentTemplate.staffCount = 1;
+    second.instrumentTemplate.staffGroup = mu::engraving::StaffGroup::STANDARD;
+    second.instrumentTemplate.staffTypePreset = mu::engraving::StaffType::preset(mu::engraving::StaffTypes::STANDARD);
+    choices.push_back(second);
+    parts.setParts(choices, score->scoreOrder());
+    ASSERT_EQ(score->nstaves(), 2u);
+    parts.setStaffType(score->staff(1)->id(), mu::engraving::StaffTypes::MELO_12TET);
+    ASSERT_FALSE(score->staff(0)->staffType(mu::engraving::Fraction(0, 1))->isMelo());
+    ASSERT_TRUE(score->staff(1)->staffType(mu::engraving::Fraction(0, 1))->isMelo());
+
+    // Enter step-time note input on staff 0 (non-Melo).
+    harness.noteInput->startNoteInput(NoteInputMethod::BY_NOTE_NAME, false);
+    ASSERT_TRUE(harness.noteInput->isNoteInputMode());
+    ASSERT_EQ(score->inputState().staffIdx(), 0u);
+
+    const muse::String snapshotJson = makeMatchingSnapshotJsonForStaff(score->staff(1));
+    muse::String error;
+    ASSERT_TRUE(harness.midiInput->prepareNativeMidiInput(snapshotJson, 1, error)) << error.toStdString();
+    EXPECT_TRUE(harness.noteInput->isNoteInputMode());
+    EXPECT_TRUE(harness.noteInput->usingNoteInputMethod(NoteInputMethod::REALTIME_AUTO));
+    EXPECT_EQ(score->inputState().staffIdx(), 1u);
+    EXPECT_TRUE(harness.midiInput->nativeMidiInputContextValid(error)) << error.toStdString();
+}
+
+TEST(JammerTransportControllerTests, HandshakeReportsActionableErrorWithoutMeloStaffOrFixedState)
+{
+    ScopedNativeMidiInputEnv env;
+
+    // No open score.
+    {
+        NativeMidiInputHarness harness(nullptr);
+        muse::String error;
+        EXPECT_FALSE(harness.midiInput->prepareNativeMidiInput(u"{}", 1, error));
+        EXPECT_TRUE(error.contains(u"MeloPresto staff")) << error.toStdString();
+        EXPECT_FALSE(error.contains(u"Select real-time note entry")) << error.toStdString();
+    }
+
+    // Standard score with no MeloPresto staff.
+    {
+        std::unique_ptr<mu::engraving::MasterScore> score(mu::engraving::ScoreRW::readScore(
+                                                              muse::String::fromUtf8(MELO_UI_TEST_DATA_ROOT)
+                                                              + u"/note_data/empty.mscx", true));
+        ASSERT_NE(score, nullptr);
+        NativeMidiInputHarness harness(score.get());
+        muse::String error;
+        EXPECT_FALSE(harness.midiInput->prepareNativeMidiInput(u"{}", 1, error));
+        EXPECT_TRUE(error.contains(u"MeloPresto staff")) << error.toStdString();
+        EXPECT_FALSE(error.contains(u"Select real-time note entry")) << error.toStdString();
+    }
+
+    // MeloPresto staff with tuning trajectories (non-fixed state) is still rejected.
+    {
+        std::unique_ptr<mu::engraving::MasterScore> score(mu::engraving::ScoreRW::readScore(
+                                                              muse::String::fromUtf8(MELO_UI_TEST_DATA_ROOT)
+                                                              + u"/melostaff_data/native-live-melody-blank.mscx", true));
+        ASSERT_NE(score, nullptr);
+        score->staff(0)->addMeloTuningTrajectory(mu::engraving::melo::TuningTrajectory {});
+        NativeMidiInputHarness harness(score.get());
+        muse::String error;
+        EXPECT_FALSE(harness.midiInput->prepareNativeMidiInput(u"{}", 1, error));
+        EXPECT_TRUE(error.contains(u"fixed MeloPresto state")) << error.toStdString();
+    }
 }

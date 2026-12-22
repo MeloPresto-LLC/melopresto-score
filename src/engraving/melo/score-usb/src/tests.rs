@@ -314,3 +314,60 @@ fn releasing_a_socket_handle_that_was_never_opened_is_harmless() {
         json!(true)
     );
 }
+
+#[test]
+fn staff_confirmation_events_drive_the_machine_through_json() {
+    let handle = open_link("Android", "{}");
+    call(json!({"op": "transport_event", "handle": handle, "event": "select_usb"}));
+
+    let pending = call(json!({
+        "op": "transport_event",
+        "handle": handle,
+        "event": "staff_confirmation_pending",
+    }));
+    assert_eq!(pending["ok"], json!(true));
+    assert_eq!(
+        pending["session"]["snapshot"]["state"],
+        json!("USB_CableDetected_ActionRequired")
+    );
+    assert_eq!(pending["session"]["snapshot"]["connecting"], json!(true));
+
+    let failed = call(json!({
+        "op": "transport_event",
+        "handle": handle,
+        "event": "staff_confirmation_failed",
+    }));
+    assert_eq!(failed["ok"], json!(true));
+    assert_eq!(
+        failed["session"]["snapshot"]["state"],
+        json!("USB_CableDetected_ActionRequired")
+    );
+    assert_eq!(failed["session"]["snapshot"]["connecting"], json!(false));
+    assert_eq!(
+        failed["session"]["snapshot"]["diagnostic"]["code"],
+        json!("transport.staff-confirmation-required")
+    );
+
+    let verified = call(json!({
+        "op": "transport_event",
+        "handle": handle,
+        "event": "usb_link_verified",
+    }));
+    assert_eq!(verified["session"]["snapshot"]["state"], json!("USB_Connected"));
+
+    let later_failed = call(json!({
+        "op": "transport_event",
+        "handle": handle,
+        "event": "staff_confirmation_failed",
+    }));
+    assert_eq!(
+        later_failed["session"]["snapshot"]["state"],
+        json!("USB_CableDetected_ActionRequired")
+    );
+    assert_eq!(
+        later_failed["session"]["snapshot"]["active_transport"],
+        json!("None")
+    );
+
+    close_link(handle);
+}

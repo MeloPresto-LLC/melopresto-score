@@ -343,3 +343,19 @@ TEST_F(EventTests, SysExAccumulator_AbortsOnStatusOrOverflow)
     runaway.back() = 0xF7;
     EXPECT_TRUE(acc.pushMidi10Bytes(runaway.data(), runaway.size()).empty());
 }
+
+TEST_F(EventTests, SysExAccumulator_SequentialScoreWireHandshakeAndSnapshotMessages)
+{
+    SysExAccumulator acc;
+    const std::vector<uint8_t> handshake = { 0xF0, 0x7D, 0x4D, 0x50, 0x01, 0x01, 0x00, 0x01, 0xF7 };
+    const std::vector<uint8_t> snapshot = { 0xF0, 0x7D, 0x4D, 0x50, 0x01, 0x02, 0x00, 0x02, 0x10, 0x20, 0xF7 };
+
+    std::vector<uint8_t> combined;
+    combined.insert(combined.end(), handshake.begin(), handshake.end());
+    combined.insert(combined.end(), snapshot.begin(), snapshot.end());
+
+    const auto messages = acc.pushMidi10Bytes(combined.data(), combined.size());
+    ASSERT_EQ(messages.size(), 2u);
+    EXPECT_EQ(messages[0], handshake);
+    EXPECT_EQ(messages[1], snapshot);
+}

@@ -90,6 +90,8 @@ private:
     bool isInputByDuration() const;
 
     bool isNoteInputMode() const;
+    bool resolveNativeMeloTarget(staff_idx_t& staffIdx, Fraction& tick, bool& useCurrentInputState, muse::String& error) const;
+    bool ensureRealtimeNoteInputOnMeloStaff(muse::String& state, muse::String& error);
     bool nativeContextValid(muse::String& error) const;
 
     IGetScore* m_getScore = nullptr;

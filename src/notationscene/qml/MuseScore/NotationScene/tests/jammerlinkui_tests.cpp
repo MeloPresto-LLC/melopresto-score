@@ -416,3 +416,126 @@ TEST_F(JammerLinkUiTests, RendersUsbWifiSegmentedControlSelectedStates)
         saveScreenshot(image, "segmented-control-wifi-selected");
     }
 }
+
+TEST_F(JammerLinkUiTests, PillIsGreenOnlyAfterStaffConfirmationAndLeavesGreenOnFailureOrDisconnect)
+{
+    JammerTransportController* c = testController();
+    const QString pillUrl = QStringLiteral("qrc:/qt/qml/MuseScore/NotationScene/JammerLinkPill.qml");
+
+    // USB selected & handshake/staff confirmation pending: NOT green.
+    c->selectTransport(JammerTransportController::Transport::Usb);
+    c->notifyStaffConfirmationPending();
+    {
+        std::unique_ptr<QQuickWindow> window;
+        QQuickItem* item = nullptr;
+        QImage image = renderComponent(pillUrl, {}, 180, 44, &window, &item, QColor(0xE6, 0xE9, 0xED), true);
+        ASSERT_FALSE(image.isNull());
+        verifyCompactPillGeometryAndContent(item, "USB_Pending",
+                                            QStringLiteral("Jammer · Waiting"),
+                                            QStringLiteral("hollowSlashed"),
+                                            140.0, false);
+    }
+
+    // USB staff confirmation failed: NOT green; shows actionable not-ready warning.
+    c->notifyStaffConfirmationFailed();
+    {
+        std::unique_ptr<QQuickWindow> window;
+        QQuickItem* item = nullptr;
+        QImage image = renderComponent(pillUrl, {}, 180, 44, &window, &item, QColor(0xE6, 0xE9, 0xED), true);
+        ASSERT_FALSE(image.isNull());
+        verifyCompactPillGeometryAndContent(item, "USB_StaffFailed",
+                                            QStringLiteral("Jammer · Check"),
+                                            QStringLiteral("warning"),
+                                            140.0, false);
+    }
+
+    // Staff confirmation succeeds -> pill turns green "Jammer · USB".
+    c->notifyUsbLinkVerified();
+    {
+        std::unique_ptr<QQuickWindow> window;
+        QQuickItem* item = nullptr;
+        QImage image = renderComponent(pillUrl, {}, 180, 44, &window, &item, QColor(0xE6, 0xE9, 0xED), true);
+        ASSERT_FALSE(image.isNull());
+        verifyCompactPillGeometryAndContent(item, "USB_Confirmed",
+                                            QStringLiteral("Jammer · USB"),
+                                            QStringLiteral("solid"),
+                                            140.0, false);
+    }
+
+    // Later staff confirmation / context failure leaves green immediately.
+    c->notifyStaffConfirmationFailed();
+    {
+        std::unique_ptr<QQuickWindow> window;
+        QQuickItem* item = nullptr;
+        QImage image = renderComponent(pillUrl, {}, 180, 44, &window, &item, QColor(0xE6, 0xE9, 0xED), true);
+        ASSERT_FALSE(image.isNull());
+        verifyCompactPillGeometryAndContent(item, "USB_LeftGreenOnFailure",
+                                            QStringLiteral("Jammer · Check"),
+                                            QStringLiteral("warning"),
+                                            140.0, false);
+    }
+
+    // Disconnect leaves green -> "Jammer off".
+    c->notifyUsbLinkVerified();
+    c->disconnect();
+    {
+        std::unique_ptr<QQuickWindow> window;
+        QQuickItem* item = nullptr;
+        QImage image = renderComponent(pillUrl, {}, 180, 44, &window, &item, QColor(0xE6, 0xE9, 0xED), true);
+        ASSERT_FALSE(image.isNull());
+        verifyCompactPillGeometryAndContent(item, "USB_LeftGreenOnDisconnect",
+                                            QStringLiteral("Jammer off"),
+                                            QStringLiteral("hollowSlashed"),
+                                            110.0, true);
+    }
+
+    // Wi-Fi pending -> NOT green; failed -> NOT green; confirmed -> green; later failure -> leaves green.
+    c->selectTransport(JammerTransportController::Transport::Wifi);
+    c->notifyStaffConfirmationPending();
+    {
+        std::unique_ptr<QQuickWindow> window;
+        QQuickItem* item = nullptr;
+        QImage image = renderComponent(pillUrl, {}, 180, 44, &window, &item, QColor(0xE6, 0xE9, 0xED), true);
+        ASSERT_FALSE(image.isNull());
+        verifyCompactPillGeometryAndContent(item, "WiFi_Pending",
+                                            QStringLiteral("Jammer · Waiting"),
+                                            QStringLiteral("hollowSlashed"),
+                                            140.0, false);
+    }
+
+    c->notifyStaffConfirmationFailed();
+    {
+        std::unique_ptr<QQuickWindow> window;
+        QQuickItem* item = nullptr;
+        QImage image = renderComponent(pillUrl, {}, 180, 44, &window, &item, QColor(0xE6, 0xE9, 0xED), true);
+        ASSERT_FALSE(image.isNull());
+        verifyCompactPillGeometryAndContent(item, "WiFi_StaffFailed",
+                                            QStringLiteral("Jammer · Check"),
+                                            QStringLiteral("warning"),
+                                            140.0, false);
+    }
+
+    c->notifyWifiPaired();
+    {
+        std::unique_ptr<QQuickWindow> window;
+        QQuickItem* item = nullptr;
+        QImage image = renderComponent(pillUrl, {}, 180, 44, &window, &item, QColor(0xE6, 0xE9, 0xED), true);
+        ASSERT_FALSE(image.isNull());
+        verifyCompactPillGeometryAndContent(item, "WiFi_Confirmed",
+                                            QStringLiteral("Jammer · Wi-Fi"),
+                                            QStringLiteral("solid"),
+                                            140.0, false);
+    }
+
+    c->notifyStaffConfirmationFailed();
+    {
+        std::unique_ptr<QQuickWindow> window;
+        QQuickItem* item = nullptr;
+        QImage image = renderComponent(pillUrl, {}, 180, 44, &window, &item, QColor(0xE6, 0xE9, 0xED), true);
+        ASSERT_FALSE(image.isNull());
+        verifyCompactPillGeometryAndContent(item, "WiFi_LeftGreenOnFailure",
+                                            QStringLiteral("Jammer · Check"),
+                                            QStringLiteral("warning"),
+                                            140.0, false);
+    }
+}

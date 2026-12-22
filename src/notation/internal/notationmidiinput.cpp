@@ -31,7 +31,9 @@
 #include "engraving/dom/score.h"
 #include "engraving/dom/note.h"
 #include "engraving/dom/factory.h"
+#include "engraving/dom/mscore.h"
 #include "engraving/dom/staff.h"
+#include "engraving/dom/stafftype.h"
 #include "engraving/melo/melobridge.h"
 
 #include "notationtypes.h"
@@ -131,20 +133,133 @@ bool NotationMidiInput::nativeMidiInputContextValid(muse::String& error) const
     return nativeContextValid(error);
 }
 
-bool NotationMidiInput::nativeStaffState(muse::String& state, muse::String& error) const
+bool NotationMidiInput::resolveNativeMeloTarget(staff_idx_t& staffIdx, Fraction& tick,
+                                                bool& useCurrentInputState, muse::String& error) const
 {
     auto* sc = score();
-    if (!sc || !configuration()->isMidiInputEnabled() || !isNoteInputMode() || !isRealtime() || !sc->inputState().isValid()) {
-        error = u"Select real-time note entry on a MeloPresto staff before connecting Jammer.";
+    if (!sc || sc->noStaves()) {
+        error = u"Open a score with a MeloPresto staff before connecting Jammer.";
         return false;
     }
+    if (!configuration()->isMidiInputEnabled()) {
+        // Action-first: Jammer needs MIDI input, so turn it on instead of
+        // asking the user to change a preference.
+        configuration()->setIsMidiInputEnabled(true);
+    }
+
     const auto& input = sc->inputState();
-    auto* staff = sc->staff(input.staffIdx());
-    if (!staff || !staff->staffType(input.tick())->isMelo() || !staff->meloTuningTrajectories().empty()) {
+    if (input.isValid()) {
+        if (const auto* activeStaff = sc->staff(input.staffIdx())) {
+            const auto* activeType = activeStaff->staffType(input.tick());
+            if (activeType && activeType->isMelo()) {
+                if (!activeStaff->meloTuningTrajectories().empty()) {
+                    error = u"The selected staff needs a fixed MeloPresto state for native entry.";
+                    return false;
+                }
+                staffIdx = input.staffIdx();
+                tick = input.tick();
+                useCurrentInputState = true;
+                return true;
+            }
+        }
+    }
+
+    for (staff_idx_t idx = 0; idx < sc->nstaves(); ++idx) {
+        const auto* candidate = sc->staff(idx);
+        const auto* candidateType = candidate ? candidate->staffType(Fraction(0, 1)) : nullptr;
+        if (candidateType && candidateType->isMelo()) {
+            if (!candidate->meloTuningTrajectories().empty()) {
+                error = u"The selected staff needs a fixed MeloPresto state for native entry.";
+                return false;
+            }
+            staffIdx = idx;
+            tick = Fraction(0, 1);
+            useCurrentInputState = false;
+            return true;
+        }
+    }
+
+    error = u"Open a score with a MeloPresto staff before connecting Jammer.";
+    return false;
+}
+
+bool NotationMidiInput::ensureRealtimeNoteInputOnMeloStaff(muse::String& state, muse::String& error)
+{
+    staff_idx_t targetStaffIdx = 0;
+    Fraction targetTick = Fraction(0, 1);
+    bool useCurrentInputState = false;
+    if (!resolveNativeMeloTarget(targetStaffIdx, targetTick, useCurrentInputState, error)) {
+        return false;
+    }
+
+    auto* sc = score();
+    INotationNoteInputPtr noteInput = m_notationInteraction ? m_notationInteraction->noteInput() : nullptr;
+    if (!sc || !noteInput) {
+        error = u"Open a score with a MeloPresto staff before connecting Jammer.";
+        return false;
+    }
+
+    if (useCurrentInputState && isNoteInputMode()) {
+        if (!isRealtime()) {
+            noteInput->setNoteInputMethod(NoteInputMethod::REALTIME_AUTO);
+        }
+    } else {
+        if (isNoteInputMode()) {
+            noteInput->endNoteInput();
+        }
+
+        EngravingItem* selectedEl = sc->selection().element();
+        const bool selectionOnTargetStaff = useCurrentInputState
+                                            && selectedEl
+                                            && (selectedEl->isChordRest() || selectedEl->isNote())
+                                            && selectedEl->staffIdx() == targetStaffIdx;
+        if (!selectionOnTargetStaff) {
+            EngravingItem* startEl = useCurrentInputState ? sc->inputState().cr() : nullptr;
+            if (!startEl || startEl->staffIdx() != targetStaffIdx) {
+                const track_idx_t targetTrack = mu::engraving::staff2track(targetStaffIdx);
+                startEl = sc->searchNote(targetTick, targetTrack);
+                if (!startEl) {
+                    startEl = sc->searchNote(Fraction(0, 1), targetTrack);
+                }
+            }
+            if (!startEl) {
+                error = u"The MeloPresto staff has no measure available for note entry.";
+                return false;
+            }
+            if (sc->selection().element() == startEl && !sc->inputState().isValid()) {
+                m_notationInteraction->clearSelection();
+            }
+            m_notationInteraction->select({ startEl }, SelectType::SINGLE, 0);
+        }
+
+        noteInput->startNoteInput(NoteInputMethod::REALTIME_AUTO, /*focusNotation*/ false);
+    }
+
+    const auto& input = sc->inputState();
+    if (!isNoteInputMode() || !isRealtime() || !input.isValid()) {
+        error = u"Could not enter real-time note entry on the MeloPresto staff.";
+        return false;
+    }
+    const auto* staff = sc->staff(input.staffIdx());
+    const auto* staffType = staff ? staff->staffType(input.tick()) : nullptr;
+    if (!staff || !staffType || !staffType->isMelo() || !staff->meloTuningTrajectories().empty()) {
         error = u"The selected staff needs a fixed MeloPresto state for native entry.";
         return false;
     }
     state = staff->meloStateAt(input.tick());
+    return true;
+}
+
+bool NotationMidiInput::nativeStaffState(muse::String& state, muse::String& error) const
+{
+    staff_idx_t targetStaffIdx = 0;
+    Fraction targetTick = Fraction(0, 1);
+    bool useCurrentInputState = false;
+    if (!resolveNativeMeloTarget(targetStaffIdx, targetTick, useCurrentInputState, error)) {
+        return false;
+    }
+    const auto* staff = score()->staff(targetStaffIdx);
+    state = staff->meloStateAt(targetTick);
     return true;
 }
 
@@ -154,7 +269,7 @@ bool NotationMidiInput::prepareNativeMidiInput(const muse::String& snapshotJson,
     m_eventsQueue.clear();
     m_processTimer.stop();
     muse::String state;
-    if (!nativeStaffState(state, error)) {
+    if (!ensureRealtimeNoteInputOnMeloStaff(state, error)) {
         return false;
     }
     auto* sc = score();

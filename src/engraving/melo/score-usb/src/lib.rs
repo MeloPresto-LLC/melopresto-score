@@ -108,6 +108,8 @@ fn transport_event(request: &Value) -> Result<TransportEvent, String> {
         "select_usb" => TransportEvent::SelectUsb,
         "select_wifi" => TransportEvent::SelectWifi,
         "usb_link_verified" => TransportEvent::UsbLinkVerified,
+        "staff_confirmation_pending" => TransportEvent::StaffConfirmationPending,
+        "staff_confirmation_failed" => TransportEvent::StaffConfirmationFailed,
         "usb_cable_unusable" => TransportEvent::UsbCableUnusable(code()?),
         "usb_no_cable_after_wait" => TransportEvent::UsbNoCableAfterWait(code()?),
         "usb_cable_unplugged" => TransportEvent::UsbCableUnplugged,

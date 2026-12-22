@@ -146,9 +146,17 @@ pub enum TransportEvent {
     SelectUsb,
     /// The user picked the Wi-Fi segment.
     SelectWifi,
-    /// A MIDI-CI exchange completed over USB. Cable presence alone never
-    /// reaches `USB_Connected`.
+    /// A MIDI-CI exchange and Score staff confirmation completed over USB.
+    /// Cable presence or an unconfirmed MIDI-CI packet alone never reaches
+    /// `USB_Connected`.
     UsbLinkVerified,
+    /// A handshake is underway, but Score staff confirmation has not completed
+    /// yet. Keeps the machine out of `USB_Connected` / `WiFi_Connected`.
+    StaffConfirmationPending,
+    /// Score could not confirm a usable MeloPresto staff (either during the
+    /// initial handshake or after the score/input context changed). Moves out
+    /// of `USB_Connected` / `WiFi_Connected` immediately.
+    StaffConfirmationFailed,
     /// A cable or device is attached but the link is not usable, for the
     /// named reason.
     UsbCableUnusable(DiagnosticCode),
@@ -444,9 +452,9 @@ impl TransportMachine {
             E::SelectWifi | E::SwitchToWifi => self.begin_wifi(),
 
             E::UsbLinkVerified => {
-                // Only a MIDI-CI exchange on the selected USB transport
-                // reaches connected. A late reply from a worker started
-                // before the user switched away is ignored.
+                // Only a MIDI-CI exchange plus Score staff confirmation on the
+                // selected USB transport reaches connected. A late reply from a
+                // worker started before the user switched away is ignored.
                 if self.selected == SelectedTransport::Usb {
                     self.state = TransportState::UsbConnected;
                     self.diagnostic = None;
@@ -456,6 +464,41 @@ impl TransportMachine {
                     self.usb_offer = false;
                 }
             }
+
+            E::StaffConfirmationPending => match self.selected {
+                SelectedTransport::Usb if self.state != TransportState::UsbConnected => {
+                    self.state = TransportState::UsbCableDetectedActionRequired;
+                    self.diagnostic = Some(DiagnosticCode::TransportUsbSelectedWaiting);
+                    self.cause = None;
+                    self.connecting = true;
+                    self.usb_offer = false;
+                }
+                SelectedTransport::Wifi if self.state != TransportState::WifiConnected => {
+                    self.state = TransportState::Disconnected;
+                    self.diagnostic = None;
+                    self.cause = None;
+                    self.connecting = true;
+                    self.usb_offer = self.cable_present;
+                }
+                _ => {}
+            },
+
+            E::StaffConfirmationFailed => match self.selected {
+                SelectedTransport::Usb => {
+                    // Staff confirmation failed or active note-entry context
+                    // became invalid: never stay USB_Connected and never fall
+                    // back to Wi-Fi.
+                    self.require_action(DiagnosticCode::TransportStaffConfirmationRequired);
+                }
+                SelectedTransport::Wifi => {
+                    self.state = TransportState::Disconnected;
+                    self.diagnostic = Some(DiagnosticCode::TransportStaffConfirmationRequired);
+                    self.cause = None;
+                    self.connecting = false;
+                    self.usb_offer = self.cable_present;
+                }
+                SelectedTransport::None => {}
+            },
 
             E::UsbCableUnusable(code) | E::UsbNoCableAfterWait(code) => {
                 if self.selected == SelectedTransport::Usb {

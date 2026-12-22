@@ -100,7 +100,8 @@ private:
                                                                                                      midi
                                                                                                      ::
                                                                                                      MidiDeviceID
-                                                                                                     &)>&
+                                                                                                     &)>
+                         &
                          connectCallback);
 
     void onMidiEventReceived(const muse::midi::tick_t tick, const muse::midi::Event& event);
@@ -112,9 +113,13 @@ private:
     void startNativeUsbLink();
     void pollPrivateNativeLink();
     void nativeLinkTick();
+    void closeNativeSessionOnly();
     void resetNativeLink(const QString& reason, bool notify = true);
+    void handleStaffConfirmationFailure(const QString& reason, bool notify = true);
+    void ensureNativeContextTimerRunning();
+    JammerTransportController::Transport activeNativeTransport() const;
     bool ensureNativeSession();
-    bool deliverNativeUmp(const QByteArray& bytes);
+    JammerTransportController::NativeHandshakePhase deliverNativeUmp(const QByteArray& bytes);
     bool deliverNativeSnapshot(const QByteArray& snapshotJson);
     void sendNativeUmp(const QByteArray& bytes);
     void nativeLinkError(const QString& message);
@@ -132,6 +137,8 @@ private:
     ActiveUsbKind m_activeUsbKind = ActiveUsbKind::None;
     quint16 m_usbmuxJammerPort = 0;
     bool m_nativeLinkEnabled = false;
+    bool m_usbListenerActive = false;
+    bool m_nativeStaffConfirmed = false;
     bool m_nativePaired = false;
     bool m_nativeSignalsConnected = false;
 };

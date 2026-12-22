@@ -235,6 +235,7 @@ diagnostic_codes! {
     TransportUsbCableDetectedOffer => "transport.usb-cable-detected",
     TransportWifiDisconnected => "transport.wifi-disconnected",
     TransportUsbSelectedWaiting => "transport.usb-selected-waiting",
+    TransportStaffConfirmationRequired => "transport.staff-confirmation-required",
 }
 
 impl DiagnosticCode {
@@ -265,7 +266,8 @@ impl DiagnosticCode {
             Self::TransportWifiDisconnected => DiagnosticTransport::Wifi,
             Self::TransportUsbDisconnected
             | Self::TransportUsbCableDetectedOffer
-            | Self::TransportUsbSelectedWaiting => DiagnosticTransport::Usbmux,
+            | Self::TransportUsbSelectedWaiting
+            | Self::TransportStaffConfirmationRequired => DiagnosticTransport::Usbmux,
         }
     }
 
@@ -463,6 +465,12 @@ pub fn diagnostic(code: DiagnosticCode, os: HostOs) -> Diagnostic {
         ),
         DiagnosticCode::TransportUsbSelectedWaiting => (
             "Waiting for MeloPresto Jammer over USB.".to_owned(),
+            Remediation::plain(RemediationKind::CheckAgain),
+        ),
+        DiagnosticCode::TransportStaffConfirmationRequired => (
+            "Jammer connected, but Score could not confirm a MeloPresto staff. Open a score with \
+             a MeloPresto staff and try again."
+                .to_owned(),
             Remediation::plain(RemediationKind::CheckAgain),
         ),
     };
@@ -808,6 +816,17 @@ mod tests {
             assert!(!row.state.is_empty());
             assert!(matches!(row.transport, "usbmuxd" | "USB-MIDI" | "Wi-Fi"));
             assert!(matches!(row.os, "macOS" | "Windows" | "Linux"));
+        }
+    }
+
+    #[test]
+    fn staff_confirmation_required_is_action_required_with_check_again() {
+        for os in [HostOs::MacOs, HostOs::Windows, HostOs::Linux] {
+            let row = diagnostic(DiagnosticCode::TransportStaffConfirmationRequired, os);
+            assert_eq!(row.code, "transport.staff-confirmation-required");
+            assert_eq!(row.state, "USB_CableDetected_ActionRequired");
+            assert_eq!(row.remediation.kind, RemediationKind::CheckAgain);
+            assert!(row.message.contains("MeloPresto staff"));
         }
     }
 }
