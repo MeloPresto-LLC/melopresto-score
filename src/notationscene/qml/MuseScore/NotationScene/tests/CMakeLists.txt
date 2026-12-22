@@ -34,6 +34,7 @@ set(MODULE_TEST_SRC
     ${CMAKE_CURRENT_LIST_DIR}/melouimodel_tests.cpp
     ${CMAKE_CURRENT_LIST_DIR}/melosaveas_tests.cpp
     ${CMAKE_CURRENT_LIST_DIR}/jammertransportcontroller_tests.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/jammerlinkui_tests.cpp
 )
 
 find_package(Qt6 REQUIRED COMPONENTS Test)

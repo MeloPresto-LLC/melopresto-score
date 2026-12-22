@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-298 -355.28 596 710.56" width="596" height="710.56" preserveAspectRatio="xMidYMid meet">
+  <title>MeloPresto Jammer note button - canonical filled</title>
+  <desc>Canonical MeloPresto Jammer note-button silhouette (outer radius 290, tip circles r = 86.82 centred at (0, +/-260.46), joined along common tangents), solid filled.</desc>
+  <path d="M 181.4466 -226.2236 A 290.0000 290.0000 0 0 1 181.4466 226.2236 L 54.3214 328.1867 A 86.8200 86.8200 0 0 1 -54.3214 328.1867 L -181.4466 226.2236 A 290.0000 290.0000 0 0 1 -181.4466 -226.2236 L -54.3214 -328.1867 A 86.8200 86.8200 0 0 1 54.3214 -328.1867 L 181.4466 -226.2236 Z" fill="#3FA66B" stroke="none"/>
+</svg>

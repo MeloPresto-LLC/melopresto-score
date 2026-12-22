@@ -23,6 +23,7 @@
 #pragma once
 
 #include <QQuickItem>
+#include <QSet>
 #include <qqmlintegration.h>
 
 #include "async/asyncable.h"
@@ -123,6 +124,7 @@ private:
     void registerDock(DockBase* dock);
 
     void handleUnknownDock(const DockPageView* page, DockBase* unknownDock);
+    void restoreUnknownTopLevelToolBars(const DockPageView* page, QSet<DockBase*>& unknownDocks);
 
     void restoreGeometry();
 

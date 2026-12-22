@@ -28,6 +28,7 @@ import Muse.Ui
 import Muse.UiComponents
 import Muse.Dock
 import MuseScore.AppShell
+import MuseScore.NotationScene
 
 import "./HomePage"
 import "./NotationPage"
@@ -91,6 +92,54 @@ DockWindow {
 
                 Component.onCompleted: {
                     toolBar.focusOnFirst()
+                }
+            }
+        },
+
+        // The MeloPresto™ Jammer link transport pill is pinned to the right
+        // end of this top tab bar: chosen over the bottom status bar because
+        // the top bar is in the user's primary scanning path. A dedicated
+        // right-aligned DockToolBar is required: DockWindow::alignTopLevelToolBars
+        // only pushes toolbars to the window edge when distinct Left/Right
+        // (and, for pages that have one, Center) toolbars exist to stretch
+        // between.
+        DockToolBar {
+            id: jammerLinkToolBar
+
+            objectName: "jammerLinkToolBar"
+            title: qsTrc("appshell", "MeloPresto Jammer link")
+
+            floatable: false
+            closable: false
+            resizable: false
+            separatorsVisible: false
+
+            alignment: DockToolBarAlignment.Right
+
+            navigationSection: topToolbarKeyNavSec
+
+            Item {
+                id: jammerLinkToolBarContent
+
+                implicitWidth: jammerLinkPill.implicitWidth
+                implicitHeight: jammerLinkPill.implicitHeight
+
+                NavigationPanel {
+                    id: jammerLinkNavPanel
+                    name: "JammerLinkToolBar"
+                    section: jammerLinkToolBar.navigationSection
+                    order: 2
+                    enabled: jammerLinkToolBar.visible
+                    accessible.name: qsTrc("appshell", "MeloPresto Jammer link") + " " + jammerLinkNavPanel.directionInfo
+                }
+
+                JammerLinkPill {
+                    id: jammerLinkPill
+
+                    anchors.verticalCenter: parent.verticalCenter
+
+                    navigation.panel: jammerLinkNavPanel
+                    navigation.order: 1
                 }
             }
         }

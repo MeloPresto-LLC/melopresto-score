@@ -30,6 +30,7 @@
 #include "internal/notationsceneconfiguration.h"
 #include "internal/notationactioncontroller.h"
 #include "internal/midiinputoutputcontroller.h"
+#include "imidiinputoutputcontroller.h"
 #include "internal/notationuiactions.h"
 #include "internal/notationactionsshortcutsmigrator.h"
 
@@ -78,6 +79,7 @@ void NotationSceneModule::registerExports()
     m_midiInputOutputController = std::make_shared<MidiInputOutputController>(iocContext());
 
     ioc()->registerExport<INotationSceneConfiguration>(moduleName(), m_configuration);
+    ioc()->registerExport<IMidiInputOutputController>(moduleName(), m_midiInputOutputController);
 }
 
 void NotationSceneModule::resolveImports()
