@@ -101,6 +101,32 @@ modules:
         path: ../../../../melo-kernel
         dest: melo-kernel
       - cargo-sources.json
+      # Dependencies that CMake otherwise downloads at configure time. They are
+      # fetched by flatpak-builder before the offline build starts.
+      - type: file
+        url: https://raw.githubusercontent.com/musescore/muse_deps/legacy/harfbuzz/12.3.0/harfbuzz.cmake
+        sha256: f1de11351f56152993013990f73bab3fb2f3d9ab1ceb8c0ad3342867518bb006
+        dest: flatpak-deps/harfbuzz
+      - type: file
+        url: https://raw.githubusercontent.com/musescore/muse_deps/legacy/harfbuzz/12.3.0/harfbuzz_src.7z
+        sha256: a09fceea714ce3e33972d13634b1726a2ed8558bd136e3ff9ab75ae64758c3b9
+        dest: flatpak-deps/harfbuzz
+      - type: git
+        url: https://github.com/free-audio/clap.git
+        commit: a47f6badb49d948fd009998f28309cdab78979c9
+        dest: flatpak-deps/clap
+      - type: git
+        url: https://github.com/rpatters1/mnxdom.git
+        commit: 488aa8757ec602c20ff8cf599a2c6857339d8e93
+        dest: flatpak-deps/mnxdom
+      - type: archive
+        url: https://github.com/nlohmann/json/releases/download/v3.12.0/json.tar.xz
+        sha256: 42f6e95cad6ec532fd372391373363b62a14af6d771056dbfc86160e6dfff7aa
+        dest: flatpak-deps/nlohmann_json
+      - type: git
+        url: https://github.com/pboettch/json-schema-validator.git
+        commit: 40af3ec39670e768fc3f01f935140af311d71024
+        dest: flatpak-deps/json-schema-validator
     build-commands:
       - |
         set -euo pipefail
@@ -120,6 +146,13 @@ modules:
         directory = "$PWD/cargo/vendor"
         EOF
         python3 tools/kernel/sync-kernel.py verify --root "$MELO_ROOT"
+        # SetupHarfBuzz.cmake skips its download when harfbuzz.cmake and
+        # harfbuzz_src.7z are already in build/_deps/harfbuzz, but then it does
+        # not extract the archive either, so extract it here.
+        mkdir -p build/_deps/harfbuzz
+        cp flatpak-deps/harfbuzz/harfbuzz.cmake flatpak-deps/harfbuzz/harfbuzz_src.7z build/_deps/harfbuzz/
+        (cd build/_deps/harfbuzz && cmake -E tar xf harfbuzz_src.7z)
+        test -f build/_deps/harfbuzz/harfbuzz/CMakeLists.txt
         cmake -S . -B build -G Ninja \
           -DCMAKE_BUILD_TYPE=Release \
           -DCMAKE_C_FLAGS_RELEASE="-O2 -DNDEBUG -g0" \
@@ -130,7 +163,11 @@ modules:
           -DMUE_DOWNLOAD_SOUNDFONT=OFF \
           -DMUSE_ENABLE_UNIT_TESTS=OFF \
           -DMUSE_MODULE_AUDIO_EXPORT=OFF \
-          -DMUSE_APP_INSTALL_SUFFIX=flatpak
+          -DMUSE_APP_INSTALL_SUFFIX=flatpak \
+          -DMUSE_MODULE_CLAP_HEADERS_PATH="$PWD/flatpak-deps/clap" \
+          -DFETCHCONTENT_SOURCE_DIR_MNXDOM="$PWD/flatpak-deps/mnxdom" \
+          -DFETCHCONTENT_SOURCE_DIR_NLOHMANN_JSON="$PWD/flatpak-deps/nlohmann_json/json" \
+          -DFETCHCONTENT_SOURCE_DIR_JSON_SCHEMA_VALIDATOR="$PWD/flatpak-deps/json-schema-validator"
         bash buildscripts/packaging/store/check-store-linkage.sh build
         cmake --build build --parallel 2
         bash tools/check-store-profile.sh build build/src/app/mscoreflatpak
