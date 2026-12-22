@@ -85,7 +85,12 @@ void MidiInputOutputController::init()
     // listener always-on at startup, unauthenticated, on every interface.
     // It now only starts when setNativeLinkEnabled(true) is called, which is
     // off by default and is the hook the "enable Jammer link" setting calls.
-    dispatcher()->reg(this, "melo-start-jammer-input", [this]() { setNativeLinkEnabled(true); });
+    //
+    // One connection surface: Tools > MeloPresto Jammer link > "Pair
+    // MeloPresto Jammer" opens the same top-bar connection popover the pill
+    // opens, rather than auto-starting Wi-Fi. The popover's USB | Wi-Fi
+    // segmented control is what actually starts a transport.
+    dispatcher()->reg(this, "melo-start-jammer-input", [this]() { m_jammerLinkPopoverRequested.notify(); });
     dispatcher()->reg(this, "melo-stop-jammer-input", [this]() { setNativeLinkEnabled(false); });
 
     globalContext()->currentNotationChanged().onNotify(this, [this]() {

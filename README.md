@@ -5,7 +5,7 @@ MeloPresto Score is a desktop notation editor for the MeloPresto Music System, b
 | Start here | Where to go |
 | --- | --- |
 | Build Score and try an import or PDF export | [Developer build and verification guide](docs/SCORE-DEVELOPMENT.md) |
-| Find Jammer, MeloSinger, MeloPresto Synth, or the format converters | [MeloPresto Alpha repository](https://github.com/MeloPresto-LLC/melopresto-alpha) and [Alpha wiki](https://github.com/MeloPresto-LLC/melopresto-alpha/wiki) |
+| Find Jammer, MeloSinger, MeloPresto DT_Synth, or the format converters | [MeloPresto Alpha repository](https://github.com/MeloPresto-LLC/melopresto-alpha) and [Alpha wiki](https://github.com/MeloPresto-LLC/melopresto-alpha/wiki) |
 | Report a Score problem or propose a patch | [Support](SUPPORT.md) and [Contributing](CONTRIBUTING.md) |
 | Report a vulnerability privately | [Security](SECURITY.md) |
 | Branching, signed tags, and release channels | [Release process](docs/RELEASE.md) |

@@ -414,7 +414,7 @@ const UiActionList NotationUiActions::s_actions = {
              mu::context::UiCtxProjectOpened,
              mu::context::CTX_NOTATION_OPENED,
              TranslatableString("action", "Pair MeloPresto™ Jammer"),
-             TranslatableString("action", "Open a one-use private link from your computer to MeloPresto™ Jammer")
+             TranslatableString("action", "Choose how MeloPresto™ Jammer connects to this computer, over USB or Wi-Fi")
              ),
     UiAction("melo-stop-jammer-input",
              mu::context::UiCtxProjectOpened,

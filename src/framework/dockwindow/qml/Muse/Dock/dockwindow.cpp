@@ -556,6 +556,45 @@ void DockWindow::handleUnknownDock(const DockPageView* page, DockBase* unknownDo
     }
 }
 
+void DockWindow::restoreUnknownTopLevelToolBars(const DockPageView* page, QSet<DockBase*>& unknownDocks)
+{
+    // A toolbar added to the top toolbar row by a newer app version is absent from an
+    // older saved layout. KDDockWidgets::LayoutSaver::restoreLayout reacts to that by
+    // floating the toolbar (see its floatUnknownWidgets), since loadTopLevelToolBars
+    // already docked it correctly moments earlier, before the old layout was restored.
+    // Re-dock it into that same spot (honouring its DockToolBarAlignment) instead of
+    // leaving it as handleUnknownDock's generic path would: a separate OS window.
+    DockToolBarView* prevKnownToolBar = nullptr;
+    bool redockedAny = false;
+
+    for (DockToolBarView* toolBar : topLevelToolBars(page)) {
+        if (!unknownDocks.contains(toolBar)) {
+            prevKnownToolBar = toolBar;
+            continue;
+        }
+
+        const Location location = prevKnownToolBar ? Location::Right : Location::Top;
+        addDock(toolBar, location, prevKnownToolBar);
+        redockedAny = true;
+
+        unknownDocks.remove(toolBar);
+        prevKnownToolBar = toolBar;
+    }
+
+    if (redockedAny) {
+        // addDock() moves the toolbar's dock widget into a freshly created Frame, leaving
+        // its previous Frame (the one floatUnknownWidgets wrapped it in) empty. Normally
+        // LayoutSaver sweeps away emptied Frames right after a restore, but that sweep runs
+        // before this re-dock happens, so do the same sweep here, or the floated toolbar's
+        // now-empty window lingers on screen.
+        for (KDDockWidgets::Frame* frame : KDDockWidgets::DockRegistry::self()->frames()) {
+            if (!frame->beingDeletedLater() && frame->isEmpty() && !frame->isCentralFrame()) {
+                delete frame;
+            }
+        }
+    }
+}
+
 DockPageView* DockWindow::pageByUri(const QString& uri) const
 {
     for (DockPageView* page : m_pages.list()) {
@@ -623,9 +662,18 @@ void DockWindow::restorePageState(const DockPageView* page)
     ValNt<QByteArray> pageStateValNt = uiConfiguration()->pageState(pageName);
     const bool layoutIsEmpty = pageStateValNt.val.isEmpty();
 
+    // NOTE: page->allDocks() does not include the DockWindow-level top toolbars
+    // (shared across pages, e.g. the main toolbar and the Jammer link pill's
+    // toolbar); topLevelToolBars(page) fills that gap so a layout saved by a
+    // version that predates one of those toolbars is detected too.
+    QList<DockBase*> docksToCheck = page->allDocks();
+    for (DockToolBarView* toolBar : topLevelToolBars(page)) {
+        docksToCheck << toolBar;
+    }
+
     QSet<DockBase*> unknownDocks;
     if (!layoutIsEmpty) {
-        for (DockBase* dock : page->allDocks()) {
+        for (DockBase* dock : docksToCheck) {
             const KDDockWidgets::DockWidgetBase* dockWidget = dock->dockWidget();
             if (!pageStateValNt.val.contains(dockWidget->uniqueName().toLocal8Bit())) {
                 unknownDocks.insert(dock);
@@ -640,6 +688,8 @@ void DockWindow::restorePageState(const DockPageView* page)
     }
 
     if (!layoutIsEmpty) {
+        restoreUnknownTopLevelToolBars(page, unknownDocks);
+
         for (DockBase* dock : unknownDocks) {
             handleUnknownDock(page, dock);
         }
