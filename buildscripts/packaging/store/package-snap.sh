@@ -41,6 +41,24 @@ cp "$appdir/share/icons/hicolor/128x128/apps/$icon" "$appdir/$icon"
 # self-update. Build runner only: AppImage binaries are not shipped.
 env -u UPDATE_INFORMATION APPIMAGE_EXTRACT_AND_RUN=1 MELO_APPDIR_ONLY=1 \
     bash buildscripts/ci/linux/tools/make_appimage.sh "$appdir" unused.AppImage x86_64
+
+# linuxdeploy omits libasound.so.2 via the AppImage excludelist, and the core22
+# base snap does not provide libasound2 or /usr/share/alsa. Stage both so ALSA
+# MIDI (snd_seq_open) works inside strict confinement when the alsa plug is
+# connected.
+if [[ ! -f "$appdir/lib/libasound.so.2" ]]; then
+    libasound_path="$("$appdir/bin/findlib" libasound.so.2)"
+    test -f "$libasound_path"
+    mkdir -p "$appdir/lib"
+    cp -L "$libasound_path" "$appdir/lib/libasound.so.2"
+fi
+if [[ -d /usr/share/alsa ]]; then
+    mkdir -p "$appdir/share"
+    cp -a /usr/share/alsa "$appdir/share/alsa"
+fi
+test -s "$appdir/lib/libasound.so.2"
+test -s "$appdir/share/alsa/alsa.conf"
+
 rm -f "$appdir/AppRun" "$appdir/bin/portable-utils" "$appdir/usr" "$appdir/$desktop" "$appdir/$icon"
 bash buildscripts/packaging/store/check-staged-package.sh "$appdir"
 mkdir -p "$appdir/meta/gui"
@@ -59,6 +77,13 @@ package="$out/melopresto-score_${version}_amd64.snap"
 test -s "$package"
 manifest="$(unsquashfs -cat "$package" meta/snap.yaml)"
 grep -Fx "confinement: strict" <<< "$manifest"
-grep -Fx "grade: devel" <<< "$manifest"
+grep -Fx "grade: stable" <<< "$manifest"
 grep -Fx "version: '$version'" <<< "$manifest"
+if grep -Eqi "CI candidate|not a store release" <<< "$manifest"; then
+    echo "Snap manifest still contains candidate/non-release description wording" >&2
+    exit 1
+fi
 unsquashfs -cat "$package" score-launcher >/dev/null
+snap_contents="$(unsquashfs -l "$package")"
+grep -Fq "squashfs-root/lib/libasound.so.2" <<< "$snap_contents"
+grep -Fq "squashfs-root/share/alsa/alsa.conf" <<< "$snap_contents"

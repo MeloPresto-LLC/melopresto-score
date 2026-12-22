@@ -38,8 +38,10 @@ if ($version -notmatch '^\d+\.\d+\.\d+$') {
 Write-Log "OS: $([System.Environment]::OSVersion.VersionString)"
 Write-Log "Manifest template: buildscripts/packaging/store/AppxManifest.xml.in"
 
+$ciIdentityName = 'MeloPresto.Score.Candidate'
+$ciPublisher = 'CN=MeloPresto CI Candidate'
 $manifestTemplate = Get-Content buildscripts/packaging/store/AppxManifest.xml.in -Raw
-[xml]$manifestXml = $manifestTemplate.Replace('@VERSION@', "$version.0").Replace('@EXECUTABLE@', 'bin\MsixLoopbackProbe.exe')
+[xml]$manifestXml = $manifestTemplate.Replace('@IDENTITY_NAME@', $ciIdentityName).Replace('@PUBLISHER@', $ciPublisher).Replace('@VERSION@', "$version.0").Replace('@EXECUTABLE@', 'bin\MsixLoopbackProbe.exe')
 $capabilities = @($manifestXml.Package.Capabilities.ChildNodes | ForEach-Object { $_.Name })
 $entryPoint = $manifestXml.Package.Applications.Application.EntryPoint
 $publisher = $manifestXml.Package.Identity.Publisher
@@ -293,7 +295,7 @@ try {
     }
 } finally { $image.Dispose() }
 
-$manifestTemplate.Replace('@VERSION@', "$version.0").Replace('@EXECUTABLE@', 'bin\MsixLoopbackProbe.exe') |
+$manifestTemplate.Replace('@IDENTITY_NAME@', $ciIdentityName).Replace('@PUBLISHER@', $ciPublisher).Replace('@VERSION@', "$version.0").Replace('@EXECUTABLE@', 'bin\MsixLoopbackProbe.exe') |
     Set-Content (Join-Path $stage 'AppxManifest.xml') -Encoding utf8NoBOM
 
 $sdk = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/bin'

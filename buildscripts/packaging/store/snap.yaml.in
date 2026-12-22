@@ -1,16 +1,25 @@
 name: melopresto-score
 version: '@VERSION@'
 summary: MeloPresto Score music notation editor
-description: MeloPresto Score notation editor. CI candidate, not a store release.
+description: |
+  MeloPresto Score is a music notation editor for the MeloPresto Music System,
+  developed by MeloPresto LLC as a fork of MuseScore Studio. It creates and
+  edits native .meloscore scores, reads and writes common notation interchange
+  formats, and exports PDF.
+
+  MeloPresto Score pairs with MeloPresto Jammer over the local network and
+  over USB for note entry.
 base: core22
-grade: devel
+grade: stable
 # Strict confinement is intentionally preserved (do not switch to classic):
-# - Android USB-MIDI (ALSA rawmidi/sequencer) is covered by the existing `alsa`
-#   plug (requires `snap connect melopresto-score:alsa` unless auto-connected).
+# - Android USB-MIDI (ALSA sequencer/rawmidi) is covered by the existing `alsa`
+#   plug (requires `sudo snap connect melopresto-score:alsa` unless
+#   auto-connected) together with staged libasound.so.2 and ALSA config data.
 # - snapd has no built-in `usbmuxd` interface; `usbmuxd-socket` declares the
 #   narrowest store-compliant `system-files` plug for `/var/run/usbmuxd`
-#   (requires Snap Store assertion or manual `snap connect`). When not
-#   connected, Score reports `usbmux.linux-sandbox-blocked` honestly.
+#   (requires Snap Store assertion or manual
+#   `sudo snap connect melopresto-score:usbmuxd-socket`). When not connected,
+#   Score reports `usbmux.linux-sandbox-blocked` honestly.
 confinement: strict
 architectures: [amd64]
 plugs:

@@ -8,6 +8,7 @@
 #include <QDesktopServices>
 #include <QGuiApplication>
 #include <QMetaEnum>
+#include <QtGlobal>
 #include <QUrl>
 
 #include "notationscene/jammertransportcontroller.h"
@@ -246,15 +247,32 @@ void JammerLinkModel::disconnectLink()
 
 QString JammerLinkModel::setupNoteText(const QString& noteId)
 {
+    const bool inSnap = qEnvironmentVariableIsSet("SNAP");
+    if (inSnap) {
+        if (noteId == QStringLiteral("linux-usbmuxd-sandbox")) {
+            return QStringLiteral(
+                "Snap: run \"sudo snap connect melopresto-score:usbmuxd-socket\", then restart MeloPresto Score and "
+                "reconnect the USB cable.");
+        }
+        if (noteId == QStringLiteral("linux-alsa-rawmidi-udev")) {
+            return QStringLiteral(
+                "Snap: run \"sudo snap connect melopresto-score:alsa\", then restart MeloPresto Score and reconnect the "
+                "USB cable. If permission is still denied on Linux, add your user to the \"audio\" group (or add a udev "
+                "rule granting uaccess on /dev/snd/midi* and /dev/snd/seq).");
+        }
+    }
+
     static const QHash<QString, QString> notes {
         { QStringLiteral("linux-usbmuxd-sandbox"),
           QStringLiteral(
               "Flatpak: run \"flatpak override --user --filesystem=/var/run/usbmuxd:ro com.melopresto.score\" so the sandbox can "
-              "reach the host usbmuxd socket. Snap: run \"sudo snap connect melopresto-score:usbmuxd-socket\".") },
+              "reach the host usbmuxd socket. Snap: run \"sudo snap connect melopresto-score:usbmuxd-socket\", then restart "
+              "MeloPresto Score and reconnect the USB cable.") },
         { QStringLiteral("linux-alsa-rawmidi-udev"),
           QStringLiteral(
               "Add your user to the \"audio\" group (or add a udev rule granting uaccess on /dev/snd/midi* and /dev/snd/seq), then "
-              "reconnect the USB cable. On Snap, run \"sudo snap connect melopresto-score:alsa\" if it is not already connected.") },
+              "reconnect the USB cable. On Snap, run \"sudo snap connect melopresto-score:alsa\" if it is not already connected, "
+              "then restart MeloPresto Score.") },
         { QStringLiteral("linux-flatpak-device-access"),
           QStringLiteral(
               "Run \"flatpak override --user --device=all com.melopresto.score\", then restart MeloPresto™ Score.") },

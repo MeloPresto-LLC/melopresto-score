@@ -1,9 +1,91 @@
 # SPDX-License-Identifier: GPL-3.0-only
+# Packages MeloPresto Score for Windows x64 as an unsigned MSIX.
+#
+# By default, builds use the CI test identity (MeloPresto.Score.Candidate /
+# CN=MeloPresto CI Candidate) and package version <MELOPRESTO_VERSION>.0.
+#
+# For Microsoft Store submissions, pass -StoreRelease together with the
+# reserved Partner Center Identity Name and Publisher (or set
+# MELOPRESTO_MSIX_STORE_RELEASE=1, MELOPRESTO_MSIX_IDENTITY_NAME, and
+# MELOPRESTO_MSIX_PUBLISHER). Use -PackageVersion (or
+# MELOPRESTO_MSIX_PACKAGE_VERSION) to supply a 4-part version when uploading a
+# revised package: MSIX requires 4 numeric parts (Major.Minor.Build.Revision),
+# Microsoft Store submissions require Revision to be 0, and every Partner
+# Center upload must strictly increase the package version.
+param(
+    [switch]$StoreRelease,
+    [string]$IdentityName = $env:MELOPRESTO_MSIX_IDENTITY_NAME,
+    [string]$Publisher = $env:MELOPRESTO_MSIX_PUBLISHER,
+    [string]$PackageVersion = $env:MELOPRESTO_MSIX_PACKAGE_VERSION
+)
+
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 
+$ciIdentityName = 'MeloPresto.Score.Candidate'
+$ciPublisher = 'CN=MeloPresto CI Candidate'
+$expectedDisplayName = 'MeloPresto Score'
+
+$isStoreRelease = $StoreRelease.IsPresent -or (
+    $env:MELOPRESTO_MSIX_STORE_RELEASE -and
+    $env:MELOPRESTO_MSIX_STORE_RELEASE.Trim() -match '^(1|true|yes)$'
+)
+
 $version = (Get-Content MELOPRESTO_VERSION -Raw).Trim()
-if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid Score product version' }
+if ($version -notmatch '^(\d+)\.(\d+)\.(\d+)$') {
+    throw "Invalid Score product version in MELOPRESTO_VERSION: '$version'"
+}
+foreach ($part in @([int]$Matches[1], [int]$Matches[2], [int]$Matches[3])) {
+    if ($part -lt 0 -or $part -gt 65535) {
+        throw "Score product version component out of MSIX uint16 range (0..65535): '$version'"
+    }
+}
+
+$effectivePackageVersion = if ([string]::IsNullOrWhiteSpace($PackageVersion)) {
+    "$version.0"
+} else {
+    $PackageVersion.Trim()
+}
+
+if ($effectivePackageVersion -notmatch '^(\d+)\.(\d+)\.(\d+)\.(\d+)$') {
+    throw "Invalid MSIX PackageVersion '$effectivePackageVersion': expected 4 numeric parts (Major.Minor.Build.0)"
+}
+$verParts = @([int]$Matches[1], [int]$Matches[2], [int]$Matches[3], [int]$Matches[4])
+foreach ($part in $verParts) {
+    if ($part -lt 0 -or $part -gt 65535) {
+        throw "MSIX PackageVersion component out of uint16 range (0..65535): '$effectivePackageVersion'"
+    }
+}
+if ($verParts[3] -ne 0) {
+    throw "Invalid MSIX PackageVersion '$effectivePackageVersion': the 4th part (revision) must be 0 for Microsoft Store submissions"
+}
+
+$trimmedIdentityName = if ($null -ne $IdentityName) { $IdentityName.Trim() } else { '' }
+$trimmedPublisher = if ($null -ne $Publisher) { $Publisher.Trim() } else { '' }
+
+if ($isStoreRelease) {
+    if ([string]::IsNullOrWhiteSpace($trimmedIdentityName)) {
+        throw 'StoreRelease mode requires -IdentityName (or MELOPRESTO_MSIX_IDENTITY_NAME) from Partner Center'
+    }
+    if ([string]::IsNullOrWhiteSpace($trimmedPublisher)) {
+        throw 'StoreRelease mode requires -Publisher (or MELOPRESTO_MSIX_PUBLISHER) from Partner Center'
+    }
+    if ($trimmedIdentityName -eq $ciIdentityName -or $trimmedPublisher -eq $ciPublisher) {
+        throw 'StoreRelease mode rejects the CI test identity; supply the reserved Partner Center Identity Name and Publisher'
+    }
+    if ($trimmedIdentityName -match 'Candidate' -or $trimmedPublisher -match 'Candidate') {
+        throw 'StoreRelease mode rejects any Identity Name or Publisher containing "Candidate"'
+    }
+    if ($trimmedPublisher -notmatch '^CN=') {
+        throw "StoreRelease mode requires Publisher in X.500 DN form starting with 'CN=' (got '$trimmedPublisher')"
+    }
+    $effectiveIdentityName = $trimmedIdentityName
+    $effectivePublisher = $trimmedPublisher
+} else {
+    $effectiveIdentityName = if ($trimmedIdentityName) { $trimmedIdentityName } else { $ciIdentityName }
+    $effectivePublisher = if ($trimmedPublisher) { $trimmedPublisher } else { $ciPublisher }
+}
+
 $stage = Join-Path $PWD 'build.store-msix/stage'
 $build = Join-Path $PWD 'build.store-msix'
 $out = Join-Path $PWD 'store-artifacts'
@@ -42,21 +124,57 @@ try {
 } finally { $image.Dispose() }
 
 $template = Get-Content buildscripts/packaging/store/AppxManifest.xml.in -Raw
-$template.Replace('@VERSION@', "$version.0").Replace('@EXECUTABLE@', $relativeExe) | Set-Content (Join-Path $stage 'AppxManifest.xml') -Encoding utf8NoBOM
+$renderedManifest = $template `
+    .Replace('@IDENTITY_NAME@', [System.Security.SecurityElement]::Escape($effectiveIdentityName)) `
+    .Replace('@PUBLISHER@', [System.Security.SecurityElement]::Escape($effectivePublisher)) `
+    .Replace('@VERSION@', [System.Security.SecurityElement]::Escape($effectivePackageVersion)) `
+    .Replace('@EXECUTABLE@', [System.Security.SecurityElement]::Escape($relativeExe))
+if ($renderedManifest -match '@[A-Z0-9_]+@') {
+    throw 'Rendered AppxManifest.xml still contains unreplaced template placeholders'
+}
+$renderedManifest | Set-Content (Join-Path $stage 'AppxManifest.xml') -Encoding utf8NoBOM
+
 $sdk = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/bin'
 $makeappx = Get-ChildItem $sdk -Filter MakeAppx.exe -Recurse |
     Where-Object { $_.Directory.Name -eq 'x64' } |
     Sort-Object { [version]$_.Directory.Parent.Name } -Descending | Select-Object -First 1
 if (-not $makeappx) { throw 'Windows SDK x64 MakeAppx.exe not found' }
-$package = Join-Path $out "MeloPrestoScore-$version-x64-unsigned.msix"
+
+$packageFileName = if ($isStoreRelease) {
+    "MeloPrestoScore-$effectivePackageVersion-x64-store-unsigned.msix"
+} else {
+    "MeloPrestoScore-$version-x64-unsigned.msix"
+}
+$package = Join-Path $out $packageFileName
 & $makeappx.FullName pack /d $stage /p $package
 & $makeappx.FullName unpack /p $package /d (Join-Path $build 'unpacked')
+
 $manifestPath = Join-Path $build 'unpacked/AppxManifest.xml'
 [xml]$manifest = Get-Content $manifestPath -Raw
-if ($manifest.Package.Identity.Version -ne "$version.0" -or
+$visualElements = $manifest.Package.Applications.Application.SelectSingleNode('*[local-name()="VisualElements"]')
+$visualDisplayName = if ($visualElements) { $visualElements.GetAttribute('DisplayName') } else { '' }
+$propertiesDisplayName = [string]$manifest.Package.Properties.DisplayName
+
+if ($manifest.Package.Identity.Name -ne $effectiveIdentityName -or
+    $manifest.Package.Identity.Publisher -ne $effectivePublisher -or
+    $manifest.Package.Identity.Version -ne $effectivePackageVersion -or
     $manifest.Package.Identity.ProcessorArchitecture -ne 'x64' -or
+    $propertiesDisplayName -ne $expectedDisplayName -or
+    $visualDisplayName -ne $expectedDisplayName -or
+    $propertiesDisplayName -match 'candidate' -or
+    $visualDisplayName -match 'candidate' -or
     $manifest.Package.Applications.Application.Executable -ne $relativeExe -or
     (-not (Test-Path (Join-Path (Join-Path $build 'unpacked') $relativeExe))) -or
     (Test-Path (Join-Path $build 'unpacked/AppxSignature.p7x'))) {
-    throw 'Extracted MSIX failed identity, payload, or unsigned-candidate checks'
+    throw 'Extracted MSIX failed identity, display-name, version, payload, or unsigned-package checks'
 }
+
+if ($isStoreRelease -and (
+    $manifest.Package.Identity.Name -eq $ciIdentityName -or
+    $manifest.Package.Identity.Publisher -eq $ciPublisher -or
+    $manifest.Package.Identity.Name -match 'Candidate' -or
+    $manifest.Package.Identity.Publisher -match 'Candidate')) {
+    throw 'Extracted StoreRelease MSIX still carries a CI or Candidate identity'
+}
+
+Write-Host "Packed MSIX: $package (Identity=$($manifest.Package.Identity.Name), Publisher=$($manifest.Package.Identity.Publisher), Version=$($manifest.Package.Identity.Version), StoreRelease=$isStoreRelease)"

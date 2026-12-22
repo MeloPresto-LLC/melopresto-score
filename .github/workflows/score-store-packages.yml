@@ -45,7 +45,7 @@ jobs:
       matrix:
         include:
           - target: msix
-            runner: windows-latest
+            runner: windows-2025
             artifact: score-windows-msix-candidate
           - target: snap
             runner: ubuntu-22.04
@@ -94,6 +94,20 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./buildscripts/packaging/store/package-msix.ps1
+      - name: Run Windows MSIX clean-start and WACK check (informative)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $msix = Get-ChildItem store-artifacts -Filter '*.msix' | Select-Object -First 1
+          if (-not $msix) { throw 'Expected unsigned MSIX artifact in store-artifacts/' }
+          ./buildscripts/packaging/store/verify-msix-package.ps1 -MsixPath $msix.FullName -OutDir store-verification/msix
+      - name: Upload Windows MSIX verification report
+        if: always() && runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: score-windows-msix-verification-report
+          path: store-verification/msix/
+          if-no-files-found: warn
       - name: Build and package Linux Snap
         if: runner.os == 'Linux'
         run: bash buildscripts/packaging/store/package-snap.sh

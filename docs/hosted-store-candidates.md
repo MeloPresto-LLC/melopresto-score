@@ -7,14 +7,20 @@ the checksums. Run it manually after source-only changes; package-related PR
 paths run it automatically. This workflow has no store credentials, signing,
 promotion, or publishing.
 
-* **Windows:** unsigned x64 MSIX, using the Windows SDK. The manifest uses an
-  explicit CI test identity, not a reserved Partner Center identity. The job
-  verifies the unpacked manifest and executable. No MSI/EXE fallback.
-* **Linux:** amd64 core22 Snap, `strict` confinement and `devel` grade.
-  The workflow reuses the existing bundled AppDir layout without creating an
-  AppImage or including its direct updater. It runs the staged app and checks
-  the metadata from the actual Snap. This does **not** prove snapd interface or
-  confinement behavior; that requires an installed-package test.
+* **Windows:** unsigned x64 MSIX, using the Windows SDK. Hosted CI builds
+  default to the CI test identity (`MeloPresto.Score.Candidate` /
+  `CN=MeloPresto CI Candidate`); Store submission builds use `-StoreRelease`
+  with the reserved Partner Center Identity Name and Publisher (see
+  `docs/release/microsoft-store-submission.md`). The job verifies the unpacked
+  manifest, display names, version format, executable, clean startup without
+  Apple Devices, and WACK when available. No MSI/EXE fallback.
+* **Linux:** amd64 core22 Snap, `strict` confinement and `stable` grade, with
+  `libasound.so.2` and `/usr/share/alsa` staged so ALSA MIDI works inside the
+  confined snap. The workflow reuses the existing bundled AppDir layout without
+  creating an AppImage or including its direct updater. It runs the staged app
+  and checks the metadata and ALSA library from the actual Snap. This does
+  **not** prove snapd interface or confinement behavior; that requires an
+  installed-package test.
 
 Download the package and its `SHA256SUMS` and `SOURCES.txt` from the Actions run.
 The build graph, staging checks and linked application gate reject upstream
@@ -33,20 +39,21 @@ Run the Windows App Certification Kit on its **installed** approved-identity
 candidate; run the Linux test inside snapd strict confinement. CI never
 installs a production key or uploads a store release.
 
-## Flatpak candidate (Flathub)
+## Flatpak build (Flathub)
 
-The **Score Flatpak candidate** workflow (`.github/workflows/score-flatpak-candidate.yml`) builds a Flatpak of Score on a public `ubuntu-24.04` runner, from the manifest and metadata under `buildscripts/packaging/store/flatpak/`. It runs on `workflow_dispatch` and on pull requests that touch that directory or the workflow file. Like the Snap and MSIX candidates above, this workflow carries no store credentials, signing keys, or publishing step, and nothing here is submitted to or published on Flathub.
+The **Score Flatpak build** workflow (`.github/workflows/score-flatpak-candidate.yml`) builds an unsigned Flatpak of Score on a public `ubuntu-24.04` runner, from the manifest and metadata under `buildscripts/packaging/store/flatpak/`. It runs on `workflow_dispatch` and on pull requests that touch that directory, the workflow file, `kernel-pin.json`, or the Score Rust `Cargo.lock` files. Like the Snap and MSIX jobs above, this workflow carries no store credentials, signing keys, or publishing step, and nothing here is submitted to or published on Flathub.
 
-The manifest (`com.melopresto.score.yml`) builds Score with `-DMELO_SCORE_STORE_BUILD=ON` and `-DMUSE_MODULE_AUDIO_EXPORT=OFF`, the same store profile the Snap candidate uses, and runs the same `tools/check-store-profile.sh`, `check-store-linkage.sh` and `check-staged-package.sh` checks. It also passes `-DMUSE_ENABLE_UNIT_TESTS=OFF`, appends `-g0` to the Release C/C++ flags to suppress the SDK's default `-g` debug info during compilation, and caps build parallelism at 2 jobs (`CMAKE_BUILD_PARALLEL_LEVEL=2`, `CARGO_BUILD_JOBS=2`, and `cmake --build build --parallel 2`) so the hosted runner does not exhaust memory or disk building unit test targets or running unbounded parallel unity compilations. It targets the `org.kde.Platform`/`org.kde.Sdk` runtime at version `6.10` — the newest Flathub KDE runtime, matching Score's Qt 6.10.2 floor-to-ceiling range and CI's own Qt version. An earlier draft pinned `6.8`; Flathub flags that branch end-of-life, and CI found its Qt6 package does not ship the `Qt6GuiPrivate` CMake config that `src/framework/dockwindow/thirdparty/KDDockWidgets` needs with `KDDockWidgets_QTQUICK=ON` (forced on by `src/framework/dockwindow/CMakeLists.txt`), so the build failed at configure time; `6.10` was the next thing to try. The pinned MeloPresto Kernel is fetched with the same `tools/kernel/sync-kernel.py` tool and pin file CI already uses, and supplied to the sandboxed build as a local directory source, so the Kernel checkout itself needs no network access inside the build sandbox.
+The manifest (`com.melopresto.score.yml`) builds Score offline with `-DMELO_SCORE_STORE_BUILD=ON` and `-DMUSE_MODULE_AUDIO_EXPORT=OFF`, the same store profile the Snap build uses, and runs the same `tools/check-store-profile.sh`, `check-store-linkage.sh` and `check-staged-package.sh` checks. It also passes `-DMUSE_ENABLE_UNIT_TESTS=OFF`, appends `-g0` to the Release C/C++ flags to suppress the SDK's default `-g` debug info during compilation, and caps build parallelism at 2 jobs (`CMAKE_BUILD_PARALLEL_LEVEL=2`, `CARGO_BUILD_JOBS=2`, and `cmake --build build --parallel 2`) so the hosted runner does not exhaust memory or disk building unit test targets or running unbounded parallel unity compilations. It targets the `org.kde.Platform`/`org.kde.Sdk` runtime at version `6.10` — matching Score's Qt 6.10.2 floor-to-ceiling range and CI's own Qt version; confirm `6.10` is still a supported Flathub runtime at submission time.
 
-Two known gaps separate this candidate from a Flathub-ready submission:
+Offline Cargo vendoring: before `flatpak-builder` runs, the workflow fetches the pinned MeloPresto Kernel with `tools/kernel/sync-kernel.py sync` and runs `buildscripts/packaging/store/flatpak/generate-cargo-sources.py` against `melo-kernel/Libraries/melo/Cargo.lock`, `src/engraving/melo/score-link/Cargo.lock`, and `src/engraving/melo/score-usb/Cargo.lock` to generate `cargo-sources.json`. `flatpak-builder` fetches those checksum-verified crates into `cargo/vendor` during its download phase, then runs `build-commands` without build-time `--share=network`, with `CARGO_NET_OFFLINE=true` and `CARGO_HOME/config.toml` replacing `crates-io` with `cargo/vendor` so all `--locked` Cargo builds run completely offline.
 
-- The Rust bridge crates (`melo-musescore-bridge`, `melo-score-link`) still run `cargo build --locked` against crates.io at CMake configure time. This candidate allows network access for that one module's build (`--share=network` in the manifest's `build-options`); an actual submission must vendor those dependencies with `flatpak-cargo-generator` and build fully offline.
-- `finish-args` carry no broad filesystem permission. Score's file open/save dialogs are expected to go through the KDE runtime's `xdg-desktop-portal` integration; installed-package testing should confirm this before relying on it, and should prefer `--filesystem=xdg-documents:rw` / `--filesystem=xdg-download:rw` over `--filesystem=home` if a gap turns up.
+Runtime `finish-args`:
+- `--device=dri` grants GPU rendering access (narrowed from `--device=all`). Score's `src/engraving/melo/score-usb/src/usbmidi.rs` handles only ScoreWire SysEx framing/reassembly; Linux MIDI I/O opens ALSA sequencer through `libasound` (`snd_seq_open` in `src/framework/midi/internal/platform/lin/alsamidiinport.cpp` and `alsamidioutport.cpp`, accessing `/dev/snd/seq`). Flatpak documentation notes that `--socket=pulseaudio` includes access to MIDI and ALSA sound devices in `/dev/snd` where supported by the host runtime; confirm Android USB-MIDI on an installed Flatpak on Linux.
+- `--filesystem=/var/run/usbmuxd:ro` bind-mounts the host `usbmuxd` Unix domain socket so Score's `usbmuxd` client (`src/engraving/melo/score-usb/src/usbmux.rs`) can open an iPhone USB tunnel without granting write access to `/var/run`; when absent or blocked, Score shows its named Linux `usbmuxd` diagnostic.
+- `--share=network` is requested at runtime for local MeloPresto Jammer pairing over the local network, matching the Snap `network`/`network-bind` plugs; Flatpak has no LAN-only permission primitive, and `tools/check-store-profile.sh` verifies the built binary contains no `musescore.com` or `audio.com` endpoint.
+- No broad `--filesystem` permission is granted; Score's Qt file dialogs use the KDE runtime's `xdg-desktop-portal` integration.
 
-`--share=network` is also requested at runtime, matching the Snap candidate's `network`/`network-bind` plugs, for local MeloPresto Jammer device pairing over the LAN; Flatpak has no LAN-only permission primitive, and the store-profile checks above already verify the built binary contains no `musescore.com` or `audio.com` endpoint regardless of this grant.
-
-`buildscripts/packaging/store/flatpak/validate-flatpak-metadata.sh` checks that the manifest parses and that the app ID is consistent across the manifest, the MetaInfo file, and the desktop file; it runs `desktop-file-validate` and `appstreamcli validate` when those tools are installed and skips them with a clear message otherwise. The workflow runs this check, builds and bundles the Flatpak, lints it with `flatpak-builder-lint` (non-fatal for this candidate), installs the bundle and runs an offscreen `--long-version` smoke test, then uploads the bundle with `SHA256SUMS` and `SOURCES.txt` recording the Score and Kernel revisions. None of this proves the app works once actually installed from Flathub, nor exercises the Flathub review process itself; Flathub submission and installed-package testing remain separate, later steps.
+`buildscripts/packaging/store/flatpak/validate-flatpak-metadata.sh` verifies manifest YAML, app-ID consistency, `GPL-3.0-only` licensing, absence of preview/candidate wording, `1.0.0` `type="stable"` release metadata, absence of build-time `--share=network` and runtime `--device=all`, licence installation to `/app/share/licenses/com.melopresto.score/`, and runs `desktop-file-validate`, `appstreamcli validate`, and `flatpak-builder-lint` (`manifest` and `appstream`) when installed. The workflow enforces `flatpak-builder-lint` as a fatal step, builds the bundle offline, installs it, runs an offscreen `--long-version` smoke test, and uploads the unsigned bundle with `SHA256SUMS` and `SOURCES.txt`. Flathub submission, Linux screenshot capture, and installed-package testing on Linux hardware remain separate steps.
 
 ## macOS direct-download package candidate
 

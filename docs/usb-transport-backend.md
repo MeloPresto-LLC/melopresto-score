@@ -151,8 +151,8 @@ All codes are defined in `src/engraving/melo/score-usb/src/diagnostics.rs`.
 ### 5.2 Linux Flatpak (`buildscripts/packaging/store/flatpak/com.melopresto.score.yml`)
 
 - Updated `finish-args` with:
-  - `--device=all` (superseding `--device=dri` so both DRI GPU rendering and `/dev/snd/*` ALSA USB-MIDI devices are reachable for Android phones in USB-MIDI peripheral mode).
-  - `--filesystem=/var/run/usbmuxd:ro` (bind-mounts the host `usbmuxd` Unix domain socket so an iPhone USB tunnel can connect when the host distribution runs `usbmuxd`).
+  - `--device=dri` (narrowed from `--device=all` for GPU rendering without exposing unrelated host device nodes). In Score, `src/engraving/melo/score-usb/src/usbmidi.rs` performs pure ScoreWire SysEx framing/reassembly, while Linux MIDI I/O opens ALSA sequencer via `libasound` (`snd_seq_open` in `src/framework/midi/internal/platform/lin/alsamidiinport.cpp` and `alsamidioutport.cpp`, accessing `/dev/snd/seq`). The manifest already grants `--socket=pulseaudio`, which Flatpak documentation notes includes MIDI and ALSA `/dev/snd` access where supported by the host runtime; if a host sandbox denies `/dev/snd/seq`, Score reports `usbmidi.linux-flatpak-no-device-access` with the `flatpak override --user --device=all com.melopresto.score` fallback note.
+  - `--filesystem=/var/run/usbmuxd:ro` (bind-mounts the host `usbmuxd` Unix domain socket so an iPhone USB tunnel can connect when the host Linux distribution runs `usbmuxd`, without granting write access to `/var/run`; when absent or blocked, Score surfaces its named Linux `usbmuxd` diagnostic).
 - Validated with `buildscripts/packaging/store/flatpak/validate-flatpak-metadata.sh`.
 
 ### 5.3 Linux Snap (`buildscripts/packaging/store/snap.yaml.in`)
