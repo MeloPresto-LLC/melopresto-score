@@ -17,6 +17,8 @@ if (-not (Test-Path $MsixPath)) {
 }
 
 New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
+# appcert.exe rejects a relative /reportoutputpath, so resolve the output directory to an absolute path.
+$OutDir = (Resolve-Path -LiteralPath $OutDir).ProviderPath
 $summaryPath = Join-Path $OutDir 'msix-verification-summary.txt'
 $wackReportPath = Join-Path $OutDir 'wack-report.xml'
 $workDir = Join-Path $PWD 'build.msix-verify'
@@ -201,3 +203,8 @@ try {
 if ($FailOnWackFailure -and $wackFailed) {
     throw "WACK reported failures; inspect $wackReportPath and $summaryPath"
 }
+# This check is informative: do not leak appcert.exe's native exit code to the caller.
+if ($wackFailed) {
+    Write-Warning "WACK did not pass or did not produce a report; inspect $summaryPath"
+}
+exit 0
