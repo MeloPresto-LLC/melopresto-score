@@ -124,11 +124,10 @@ try {
 } finally { $image.Dispose() }
 
 $template = Get-Content buildscripts/packaging/store/AppxManifest.xml.in -Raw
-$renderedManifest = $template `
-    .Replace('@IDENTITY_NAME@', [System.Security.SecurityElement]::Escape($effectiveIdentityName)) `
-    .Replace('@PUBLISHER@', [System.Security.SecurityElement]::Escape($effectivePublisher)) `
-    .Replace('@VERSION@', [System.Security.SecurityElement]::Escape($effectivePackageVersion)) `
-    .Replace('@EXECUTABLE@', [System.Security.SecurityElement]::Escape($relativeExe))
+$renderedManifest = $template.Replace('@IDENTITY_NAME@', [System.Security.SecurityElement]::Escape($effectiveIdentityName))
+$renderedManifest = $renderedManifest.Replace('@PUBLISHER@', [System.Security.SecurityElement]::Escape($effectivePublisher))
+$renderedManifest = $renderedManifest.Replace('@VERSION@', [System.Security.SecurityElement]::Escape($effectivePackageVersion))
+$renderedManifest = $renderedManifest.Replace('@EXECUTABLE@', [System.Security.SecurityElement]::Escape($relativeExe))
 if ($renderedManifest -match '@[A-Z0-9_]+@') {
     throw 'Rendered AppxManifest.xml still contains unreplaced template placeholders'
 }

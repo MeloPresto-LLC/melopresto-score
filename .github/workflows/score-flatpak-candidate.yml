@@ -38,6 +38,17 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Lint manifest and MetaInfo with flatpak-builder-lint
+        run: |
+          # flatpak-builder-lint is not published on PyPI; the supported
+          # distribution is the ghcr.io/flathub/flatpak-builder-lint image.
+          python3 buildscripts/packaging/store/flatpak/generate-cargo-sources.py \
+            --score-only \
+            --output buildscripts/packaging/store/flatpak/cargo-sources.json
+          image=ghcr.io/flathub/flatpak-builder-lint:latest
+          docker pull "$image"
+          docker run --rm -v "$PWD:/mnt" "$image" manifest /mnt/buildscripts/packaging/store/flatpak/com.melopresto.score.yml
+          docker run --rm -v "$PWD:/mnt" "$image" appstream /mnt/buildscripts/packaging/store/flatpak/com.melopresto.score.metainfo.xml
       - name: Validate manifest, MetaInfo and desktop file
         run: bash buildscripts/packaging/store/flatpak/validate-flatpak-metadata.sh
 
@@ -67,19 +78,6 @@ jobs:
           python3 buildscripts/packaging/store/flatpak/generate-cargo-sources.py \
             --kernel-root melo-kernel \
             --output buildscripts/packaging/store/flatpak/cargo-sources.json
-
-      - name: Lint manifest and MetaInfo with flatpak-builder-lint
-        run: |
-          if ! command -v flatpak-builder-lint >/dev/null 2>&1 && ! python3 -c 'import flatpak_builder_lint' >/dev/null 2>&1; then
-            python3 -m pip install --user flatpak-builder-lint
-          fi
-          if command -v flatpak-builder-lint >/dev/null 2>&1; then
-            flatpak-builder-lint manifest buildscripts/packaging/store/flatpak/com.melopresto.score.yml
-            flatpak-builder-lint appstream buildscripts/packaging/store/flatpak/com.melopresto.score.metainfo.xml
-          else
-            python3 -m flatpak_builder_lint manifest buildscripts/packaging/store/flatpak/com.melopresto.score.yml
-            python3 -m flatpak_builder_lint appstream buildscripts/packaging/store/flatpak/com.melopresto.score.metainfo.xml
-          fi
 
       - name: Build and bundle the Flatpak (offline)
         uses: flatpak/flatpak-github-actions/flatpak-builder@v6
