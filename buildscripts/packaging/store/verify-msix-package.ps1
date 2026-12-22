@@ -171,16 +171,25 @@ try {
             $overall = $wackXml.REPORT.OVERALL_RESULT
             Write-Log "WACK OVERALL_RESULT: $overall"
             # WACK reports each test result as a <RESULT> child element, not an attribute.
-            $failedTests = @($wackXml.SelectNodes('//TEST[RESULT="FAIL"]'))
-            Write-Log "WACK failed test count: $($failedTests.Count)"
+            # WACK writes each result as <RESULT><![CDATA[PASS|FAIL]]></RESULT>; compare the
+            # trimmed inner text so CDATA-wrapped results are detected reliably.
+            $failedTests = @($wackXml.SelectNodes('//TEST') | Where-Object { "$($_.RESULT)".Trim() -eq 'FAIL' })
+            # Tests marked OPTIONAL="TRUE" are informative: WACK can still report
+            # OVERALL_RESULT PASS when only optional tests fail.
+            $optionalFailedTests = @($failedTests | Where-Object { "$($_.OPTIONAL)".Trim() -ieq 'TRUE' })
+            $requiredFailedTests = @($failedTests | Where-Object { "$($_.OPTIONAL)".Trim() -ine 'TRUE' })
+            Write-Log "WACK failed test count: $($failedTests.Count) (required: $($requiredFailedTests.Count), optional: $($optionalFailedTests.Count))"
             foreach ($t in $failedTests) {
-                Write-Log "WACK FAIL: $($t.NAME) (ID=$($t.INDEX), OPTIONAL=$($t.OPTIONAL))"
+                $kind = if ("$($t.OPTIONAL)".Trim() -ieq 'TRUE') { 'optional' } else { 'required' }
+                Write-Log "WACK FAIL ($kind): $($t.NAME) (ID=$($t.INDEX), OPTIONAL=$($t.OPTIONAL))"
                 foreach ($m in @($t.SelectNodes('MESSAGES/MESSAGE'))) {
                     Write-Log "WACK FAIL message: $($m.GetAttribute('TEXT'))"
                 }
             }
-            if ($overall -ne 'PASS' -or $failedTests.Count -gt 0) {
+            if ($overall -ne 'PASS' -or $requiredFailedTests.Count -gt 0) {
                 $wackFailed = $true
+            } elseif ($optionalFailedTests.Count -gt 0) {
+                Write-Log "WACK OVERALL_RESULT is PASS; only optional tests failed, recorded as informative findings."
             }
         } else {
             Write-Log 'WACK did not produce an XML report file.'
@@ -210,5 +219,13 @@ if ($FailOnWackFailure -and $wackFailed) {
 # This check is informative: do not leak appcert.exe's native exit code to the caller.
 if ($wackFailed) {
     Write-Warning "WACK did not pass or did not produce a report; inspect $summaryPath"
+} elseif (Test-Path $wackReportPath) {
+    [xml]$finalWackXml = Get-Content $wackReportPath -Raw
+    if ($finalWackXml.REPORT.OVERALL_RESULT -eq 'PASS') {
+        $optionalFailures = @($finalWackXml.SelectNodes('//TEST') | Where-Object { "$($_.RESULT)".Trim() -eq 'FAIL' } | Where-Object { "$($_.OPTIONAL)".Trim() -ieq 'TRUE' })
+        if ($optionalFailures.Count -gt 0) {
+            Write-Host "WACK passed (OVERALL_RESULT PASS) with $($optionalFailures.Count) optional test finding(s); see $summaryPath"
+        }
+    }
 }
 exit 0
