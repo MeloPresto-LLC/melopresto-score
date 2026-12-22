@@ -4,10 +4,12 @@
 # By default, builds use the CI test identity (MeloPresto.Score.Candidate /
 # CN=MeloPresto CI Candidate) and package version <MELOPRESTO_VERSION>.0.
 #
-# For Microsoft Store submissions, pass -StoreRelease together with the
-# reserved Partner Center Identity Name and Publisher (or set
-# MELOPRESTO_MSIX_STORE_RELEASE=1, MELOPRESTO_MSIX_IDENTITY_NAME, and
-# MELOPRESTO_MSIX_PUBLISHER). Use -PackageVersion (or
+# For Microsoft Store submissions, pass -StoreRelease (or set
+# MELOPRESTO_MSIX_STORE_RELEASE=1). -StoreRelease uses the reserved Partner
+# Center identity by default (Identity Name MeloPrestoLLC.MeloPrestoScore,
+# Publisher CN=435FA384-C3AB-4BF0-8C19-C9EBC389E2F6); -IdentityName and
+# -Publisher (or MELOPRESTO_MSIX_IDENTITY_NAME and MELOPRESTO_MSIX_PUBLISHER)
+# override those defaults. Use -PackageVersion (or
 # MELOPRESTO_MSIX_PACKAGE_VERSION) to supply a 4-part version when uploading a
 # revised package: MSIX requires 4 numeric parts (Major.Minor.Build.Revision),
 # Microsoft Store submissions require Revision to be 0, and every Partner
@@ -24,7 +26,10 @@ $PSNativeCommandUseErrorActionPreference = $true
 
 $ciIdentityName = 'MeloPresto.Score.Candidate'
 $ciPublisher = 'CN=MeloPresto CI Candidate'
+$storeIdentityName = 'MeloPrestoLLC.MeloPrestoScore'
+$storePublisher = 'CN=435FA384-C3AB-4BF0-8C19-C9EBC389E2F6'
 $expectedDisplayName = 'MeloPresto Score'
+$expectedPublisherDisplayName = 'MeloPresto LLC'
 
 $isStoreRelease = $StoreRelease.IsPresent -or (
     $env:MELOPRESTO_MSIX_STORE_RELEASE -and
@@ -65,10 +70,10 @@ $trimmedPublisher = if ($null -ne $Publisher) { $Publisher.Trim() } else { '' }
 
 if ($isStoreRelease) {
     if ([string]::IsNullOrWhiteSpace($trimmedIdentityName)) {
-        throw 'StoreRelease mode requires -IdentityName (or MELOPRESTO_MSIX_IDENTITY_NAME) from Partner Center'
+        $trimmedIdentityName = $storeIdentityName
     }
     if ([string]::IsNullOrWhiteSpace($trimmedPublisher)) {
-        throw 'StoreRelease mode requires -Publisher (or MELOPRESTO_MSIX_PUBLISHER) from Partner Center'
+        $trimmedPublisher = $storePublisher
     }
     if ($trimmedIdentityName -eq $ciIdentityName -or $trimmedPublisher -eq $ciPublisher) {
         throw 'StoreRelease mode rejects the CI test identity; supply the reserved Partner Center Identity Name and Publisher'
@@ -153,19 +158,21 @@ $manifestPath = Join-Path $build 'unpacked/AppxManifest.xml'
 $visualElements = $manifest.Package.Applications.Application.SelectSingleNode('*[local-name()="VisualElements"]')
 $visualDisplayName = if ($visualElements) { $visualElements.GetAttribute('DisplayName') } else { '' }
 $propertiesDisplayName = [string]$manifest.Package.Properties.DisplayName
+$publisherDisplayName = [string]$manifest.Package.Properties.PublisherDisplayName
 
 if ($manifest.Package.Identity.Name -ne $effectiveIdentityName -or
     $manifest.Package.Identity.Publisher -ne $effectivePublisher -or
     $manifest.Package.Identity.Version -ne $effectivePackageVersion -or
     $manifest.Package.Identity.ProcessorArchitecture -ne 'x64' -or
     $propertiesDisplayName -ne $expectedDisplayName -or
+    $publisherDisplayName -ne $expectedPublisherDisplayName -or
     $visualDisplayName -ne $expectedDisplayName -or
     $propertiesDisplayName -match 'candidate' -or
     $visualDisplayName -match 'candidate' -or
     $manifest.Package.Applications.Application.Executable -ne $relativeExe -or
     (-not (Test-Path (Join-Path (Join-Path $build 'unpacked') $relativeExe))) -or
     (Test-Path (Join-Path $build 'unpacked/AppxSignature.p7x'))) {
-    throw 'Extracted MSIX failed identity, display-name, version, payload, or unsigned-package checks'
+    throw 'Extracted MSIX failed identity, display-name, publisher display-name, version, payload, or unsigned-package checks'
 }
 
 if ($isStoreRelease -and (
@@ -176,4 +183,4 @@ if ($isStoreRelease -and (
     throw 'Extracted StoreRelease MSIX still carries a CI or Candidate identity'
 }
 
-Write-Host "Packed MSIX: $package (Identity=$($manifest.Package.Identity.Name), Publisher=$($manifest.Package.Identity.Publisher), Version=$($manifest.Package.Identity.Version), StoreRelease=$isStoreRelease)"
+Write-Host "Packed MSIX: $package (Identity=$($manifest.Package.Identity.Name), Publisher=$($manifest.Package.Identity.Publisher), PublisherDisplayName=$publisherDisplayName, Version=$($manifest.Package.Identity.Version), StoreRelease=$isStoreRelease)"

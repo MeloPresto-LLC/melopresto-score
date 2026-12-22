@@ -18,26 +18,35 @@ placeholders, and sets both `Properties/DisplayName` and
   populates the CI test identity (`MeloPresto.Score.Candidate` /
   `CN=MeloPresto CI Candidate`). Never submit a package built with the CI test
   identity to Partner Center.
-- **Microsoft Store submission builds:** once the MeloPresto LLC Partner Center
-  company account is verified and the app name `MeloPresto Score` is reserved,
-  copy the assigned **Identity Name** and **Publisher** (`CN=...`) from
-  Partner Center (**Product management -> Product Identity**) and pass them to
-  `package-msix.ps1` in `-StoreRelease` mode:
+- **Microsoft Store submission builds:** run `package-msix.ps1` with
+  `-StoreRelease`. It uses the reserved Partner Center identity by default:
+
+| Partner Center field | Value |
+| --- | --- |
+| `Package/Identity/Name` | `MeloPrestoLLC.MeloPrestoScore` |
+| `Package/Identity/Publisher` | `CN=435FA384-C3AB-4BF0-8C19-C9EBC389E2F6` |
+| `Package/Properties/PublisherDisplayName` | `MeloPresto LLC` |
+| Package Family Name | `MeloPrestoLLC.MeloPrestoScore_fdj562q59kfhg` |
+| Store ID | `9NP5V5WM273T` |
+| Store URL (once published) | `https://apps.microsoft.com/detail/9NP5V5WM273T` |
 
 ```powershell
-./buildscripts/packaging/store/package-msix.ps1 `
-    -StoreRelease `
-    -IdentityName "<Partner Center Identity Name>" `
-    -Publisher "<Partner Center Publisher DN>" `
-    -PackageVersion "1.0.0.0"
+./buildscripts/packaging/store/package-msix.ps1 -StoreRelease -PackageVersion "1.0.0.0"
 ```
+
+  This produces the unsigned Store-upload package
+  `store-artifacts/MeloPrestoScore-1.0.0.0-x64-store-unsigned.msix`.
+  `-IdentityName` and `-Publisher` override the defaults if Partner Center ever
+  reassigns the identity. The manifest template sets
+  `Properties/PublisherDisplayName` to `MeloPresto LLC`, and `package-msix.ps1`
+  verifies it in the unpacked package.
 
 The same values can be supplied via environment variables:
 `MELOPRESTO_MSIX_STORE_RELEASE=1`, `MELOPRESTO_MSIX_IDENTITY_NAME`,
 `MELOPRESTO_MSIX_PUBLISHER`, and `MELOPRESTO_MSIX_PACKAGE_VERSION`.
 
-In `-StoreRelease` mode, `package-msix.ps1` fails if either identity field is
-missing, matches the CI test identity, or contains `Candidate`, and verifies
+In `-StoreRelease` mode, `package-msix.ps1` fails if either identity field
+matches the CI test identity or contains `Candidate`, and verifies
 the unpacked `AppxManifest.xml` inside the finished MSIX matches the supplied
 values. Confirm that the reserved Microsoft Store display name matches
 `MeloPresto Score` in the manifest.
@@ -157,7 +166,7 @@ $report = '.\wack-report.xml'
 
 [xml]$xml = Get-Content $report -Raw
 Write-Host "OVERALL_RESULT: $($xml.REPORT.OVERALL_RESULT)"
-$failures = @($xml.SelectNodes('//TEST[@RESULT="FAIL"]'))
+$failures = @($xml.SelectNodes('//TEST[RESULT="FAIL"]'))
 foreach ($test in $failures) {
     Write-Host "FAIL: $($test.NAME) (INDEX=$($test.INDEX))"
 }

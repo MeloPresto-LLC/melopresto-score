@@ -9,8 +9,8 @@ promotion, or publishing.
 
 * **Windows:** unsigned x64 MSIX, using the Windows SDK. Hosted CI builds
   default to the CI test identity (`MeloPresto.Score.Candidate` /
-  `CN=MeloPresto CI Candidate`); Store submission builds use `-StoreRelease`
-  with the reserved Partner Center Identity Name and Publisher (see
+  `CN=MeloPresto CI Candidate`); Store submission builds use `-StoreRelease`,
+  which defaults to the reserved Partner Center identity (see
   `docs/release/microsoft-store-submission.md`). The job verifies the unpacked
   manifest, display names, version format, executable, clean startup without
   Apple Devices, and WACK when available. No MSI/EXE fallback.

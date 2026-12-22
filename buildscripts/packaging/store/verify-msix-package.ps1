@@ -170,10 +170,14 @@ try {
             [xml]$wackXml = Get-Content $wackReportPath -Raw
             $overall = $wackXml.REPORT.OVERALL_RESULT
             Write-Log "WACK OVERALL_RESULT: $overall"
-            $failedTests = @($wackXml.SelectNodes('//TEST[@RESULT="FAIL"]'))
+            # WACK reports each test result as a <RESULT> child element, not an attribute.
+            $failedTests = @($wackXml.SelectNodes('//TEST[RESULT="FAIL"]'))
             Write-Log "WACK failed test count: $($failedTests.Count)"
             foreach ($t in $failedTests) {
-                Write-Log "WACK FAIL: $($t.NAME) (ID=$($t.INDEX))"
+                Write-Log "WACK FAIL: $($t.NAME) (ID=$($t.INDEX), OPTIONAL=$($t.OPTIONAL))"
+                foreach ($m in @($t.SelectNodes('MESSAGES/MESSAGE'))) {
+                    Write-Log "WACK FAIL message: $($m.GetAttribute('TEXT'))"
+                }
             }
             if ($overall -ne 'PASS' -or $failedTests.Count -gt 0) {
                 $wackFailed = $true
