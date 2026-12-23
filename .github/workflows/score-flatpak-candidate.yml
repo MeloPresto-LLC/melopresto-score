@@ -21,6 +21,7 @@ on:
     paths:
       - '.github/workflows/score-flatpak-candidate.yml'
       - 'buildscripts/packaging/store/flatpak/**'
+      - 'src/framework/uicomponents/qml/Muse/UiComponents/LegacyTreeView/**'
       - 'kernel-pin.json'
       - 'src/engraving/melo/score-link/Cargo.lock'
       - 'src/engraving/melo/score-usb/Cargo.lock'
@@ -94,6 +95,19 @@ jobs:
           flatpak install --user --bundle --noninteractive com.melopresto.score.flatpak
           timeout 120 flatpak run --user --env=QT_QPA_PLATFORM=offscreen \
             com.melopresto.score --long-version
+
+      - name: Verify that the installed Flatpak paints the main window
+        run: |
+          # A QML load error can leave the splash screen running indefinitely.
+          # Require the paint notification from AppWindow's GraphicsTestObject.
+          status=0
+          timeout -k 5 30 flatpak run --user --env=MU_QT_QPA_PLATFORM=offscreen \
+            --env=QT_QPA_PLATFORM=offscreen --env=QT_QUICK_BACKEND=software \
+            com.melopresto.score >flatpak-gui.log 2>&1 || status=$?
+          cat flatpak-gui.log
+          # The GUI stays open until timeout stops it.
+          test "$status" -eq 124
+          grep -F 'No problems detected with graphics api' flatpak-gui.log
 
       - name: Write build provenance and checksums
         run: |

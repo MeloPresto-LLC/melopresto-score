@@ -393,7 +393,9 @@ FocusScope {
     readonly property bool __isTreeView: __viewTypeName === "TreeView"
 
     /*! \internal */
-    default property alias __columns: root.data
+    // Keep column declarations separate from the view's visual children.
+    // Qt 6.10.3 can resolve the default data alias to a read-only row alias.
+    default property list<QtObject> __columns
 
     /*! \internal */
     property alias __currentRowItem: listView.currentItem
