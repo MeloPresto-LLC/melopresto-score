@@ -576,7 +576,7 @@ fn the_client_speaks_the_same_protocol_over_a_unix_domain_socket() {
 // --- Policy -------------------------------------------------------------
 
 #[test]
-fn iphone_over_usb_on_linux_says_so_plainly_until_it_ships() {
+fn iphone_over_usb_on_linux_says_so_plainly_when_explicitly_disabled() {
     // No mock daemon: the gate answers before any socket is opened, which is
     // itself part of what this test asserts.
     let mut probe_options = options(UsbmuxEndpoint::Tcp(SocketAddr::from((
@@ -599,7 +599,7 @@ fn the_linux_client_works_when_it_is_enabled() {
     probe_options.linux_iphone_enabled = true;
     assert!(
         matches!(probe(&probe_options), ProbeOutcome::Connected { .. }),
-        "the Linux path is implemented and tested, only gated"
+        "the Linux path is implemented and connects when enabled"
     );
 }
 
@@ -609,5 +609,5 @@ fn the_defaults_pick_this_operating_systems_endpoint_and_a_bounded_timeout() {
     assert_eq!(defaults.endpoint, default_endpoint());
     assert_eq!(defaults.os, HostOs::current());
     assert!(defaults.timeout <= Duration::from_secs(5));
-    assert!(!defaults.linux_iphone_enabled);
+    assert!(defaults.linux_iphone_enabled);
 }

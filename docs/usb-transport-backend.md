@@ -11,7 +11,7 @@ This document describes the backend transport architecture, Qt ViewModel interfa
 |---|---|---|---|---|
 | iOS | macOS | `usbmuxd` TCP tunnel | `/var/run/usbmuxd` (built into macOS) | Shipping TLS 1.3 (`melopresto-score/2`) + 32-byte pairing secret + MIDI-CI / UMP / SysEx8 |
 | iOS | Windows | `usbmuxd` TCP tunnel | `127.0.0.1:27015` (Apple Mobile Device Service via Microsoft Store "Apple Devices" app) | Same shipping TLS 1.3 + MIDI-CI / UMP / SysEx8 |
-| iOS | Linux | `usbmuxd` TCP tunnel (gated off by default until Phase 5 ships) | `/var/run/usbmuxd` (distro `usbmuxd` package) | Same shipping TLS 1.3 + MIDI-CI / UMP / SysEx8 |
+| iOS | Linux | `usbmuxd` TCP tunnel (on by default; needs the distro `usbmuxd` service) | `/var/run/usbmuxd` (distro `usbmuxd` package) | Same shipping TLS 1.3 + MIDI-CI / UMP / SysEx8 |
 | Android | macOS | Class-compliant USB-MIDI | CoreMIDI (`CoreMidiInPort::sysExReceived()`) | ScoreWire 7-bit SysEx framing ([`docs/usb-midi-scorewire-framing.md`](usb-midi-scorewire-framing.md)) |
 | Android | Windows | Class-compliant USB-MIDI | WinMM (`WinMidiInPort::sysExReceived()`) | Same ScoreWire 7-bit SysEx framing |
 | Android | Linux | Class-compliant USB-MIDI | ALSA sequencer (`AlsaMidiInPort::sysExReceived()`) | Same ScoreWire 7-bit SysEx framing |
