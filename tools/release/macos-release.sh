@@ -289,6 +289,19 @@ is_macho() {
     file -b "$1" 2>/dev/null | grep -q 'Mach-O'
 }
 
+# True for the main executable of an app, appex or XPC bundle
+# (Contents/MacOS/<name>). On macOS 26, codesign treats such a path as the
+# enclosing bundle and validates every nested code item, so signing it before
+# the nested frameworks and plugins have been re-signed fails with
+# "code object is not signed at all" when those items still carry only the
+# linker's ad-hoc signature (for example Qt frameworks and plugins deployed by
+# macdeployqt). Bundle executables are signed when their bundle is signed.
+is_bundle_main_executable() {
+    local dir
+    dir="$(dirname "$1")"
+    [[ "$(basename "$dir")" == "MacOS" && "$(basename "$(dirname "$dir")")" == "Contents" ]]
+}
+
 # Limit the credential lifetime to the submission. Keep it out of filenames
 # and discard unfiltered diagnostics, which may contain credential values.
 submit_notary() (
@@ -439,6 +452,9 @@ while IFS= read -r -d '' candidate; do
         continue
         ;;
     esac
+    if is_bundle_main_executable "$candidate"; then
+      continue
+    fi
     if is_macho "$candidate"; then
       sign_code "$candidate"
     fi
