@@ -206,7 +206,7 @@ public:
     /// Probes usbmuxd for a cabled, trusted iPhone listening on `jammerPort`.
     /// Returns the raw JSON reply from `melo-score-usb` (`ok`, `socket`,
     /// `is_unix_socket`, `device`, or `code` + `diagnostic`).
-    QJsonObject probeUsbmux(quint16 jammerPort, int timeoutMs = 3000, bool linuxIphoneEnabled = false,
+    QJsonObject probeUsbmux(quint16 jammerPort, int timeoutMs = 3000, bool linuxIphoneEnabled = true,
                             const QString& tcpEndpointOverride = QString()) const;
     static void releaseUsbmuxSocket(qint64 socketHandle);
 

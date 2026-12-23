@@ -612,10 +612,9 @@ pub struct ProbeOptions {
     pub port: u16,
     pub timeout: Duration,
     pub os: HostOs,
-    /// iPhone over USB on Linux is the lowest-priority cell in the approved
-    /// plan and is not claimed as shipping. The client below is complete and
-    /// tested; this flag is what decides whether Score offers it or tells
-    /// the user plainly that it is not supported yet.
+    /// iPhone over USB on Linux is on by default (issue #150). Setting this
+    /// to false makes `probe()` answer plainly that iPhone over USB is not
+    /// enabled on Linux, without contacting `usbmuxd`.
     pub linux_iphone_enabled: bool,
 }
 
@@ -626,7 +625,7 @@ impl Default for ProbeOptions {
             port: 0,
             timeout: Duration::from_secs(3),
             os: HostOs::current(),
-            linux_iphone_enabled: false,
+            linux_iphone_enabled: true,
         }
     }
 }
