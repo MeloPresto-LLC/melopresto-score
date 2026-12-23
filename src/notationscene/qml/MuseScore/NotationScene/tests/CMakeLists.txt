@@ -50,8 +50,10 @@ set(MODULE_TEST_LINK
     context
     notationscene
     notationscene_qml
+    Qt::Network
     Qt::Quick
     Qt::Test
+    Qt::Widgets
 )
 
 set(MODULE_TEST_DATA_ROOT ${CMAKE_CURRENT_LIST_DIR})
@@ -71,6 +73,7 @@ target_compile_definitions(${MODULE_TEST} PRIVATE MELO_UI_TEST_DATA_ROOT="${PROJ
 
 target_include_directories(${MODULE_TEST} PRIVATE ${PROJECT_SOURCE_DIR}/src/inspector)
 target_include_directories(${MODULE_TEST} PRIVATE ${PROJECT_SOURCE_DIR}/src/notation)
+target_include_directories(${MODULE_TEST} PRIVATE ${PROJECT_SOURCE_DIR}/src/notationscene)
 target_include_directories(${MODULE_TEST} PRIVATE ${PROJECT_SOURCE_DIR}/src/project)
 target_include_directories(${MODULE_TEST} PRIVATE ${PROJECT_SOURCE_DIR}/src/framework/ui)
 target_include_directories(${MODULE_TEST} PRIVATE ${PROJECT_SOURCE_DIR}/src/inspector/qml/MuseScore/Inspector)

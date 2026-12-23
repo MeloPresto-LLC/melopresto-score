@@ -43,6 +43,16 @@ using namespace mu::notation;
 using namespace muse;
 using namespace muse::midi;
 
+MidiInputOutputController::~MidiInputOutputController()
+{
+    stopUsbmuxRetryTimer();
+    m_nativeTimer.stop();
+    if (m_nativeTransportHandle) {
+        melo_score_link_close(m_nativeTransportHandle);
+        m_nativeTransportHandle = 0;
+    }
+}
+
 void MidiInputOutputController::init()
 {
     m_transportController = std::make_unique<JammerTransportController>();
@@ -58,10 +68,6 @@ void MidiInputOutputController::init()
         {
             QSettings settings;
             settings.setValue(QStringLiteral("jammer/explicitlyDisconnected"), false);
-        }
-        if (m_nativeLinkEnabled && m_usbListenerActive && !m_nativeHandle && !m_nativeTransportHandle
-            && m_usbmuxJammerPort == 0) {
-            return;
         }
         resetNativeLink(QString(), /*notify*/ false);
         m_nativeLinkEnabled = true;
@@ -101,20 +107,29 @@ void MidiInputOutputController::init()
     // MeloPresto Jammer" opens the same top-bar connection popover the pill
     // opens, rather than auto-starting Wi-Fi. The popover's USB | Wi-Fi
     // segmented control is what actually starts a transport.
-    dispatcher()->reg(this, "melo-start-jammer-input", [this]() { m_jammerLinkPopoverRequested.notify(); });
-    dispatcher()->reg(this, "melo-stop-jammer-input", [this]() { setNativeLinkEnabled(false); });
+    if (dispatcher()) {
+        dispatcher()->reg(this, "melo-start-jammer-input", [this]() { m_jammerLinkPopoverRequested.notify(); });
+        dispatcher()->reg(this, "melo-stop-jammer-input", [this]() { setNativeLinkEnabled(false); });
+    }
 
-    globalContext()->currentNotationChanged().onNotify(this, [this]() {
-        if (!globalContext()->currentNotation()) {
-            if (m_nativeNotationInput) {
-                handleStaffConfirmationFailure(QString(), /*notify*/ false);
-            } else if (m_nativeTimer.isActive()) {
-                setNativeLinkEnabled(false);
+    if (globalContext()) {
+        globalContext()->currentNotationChanged().onNotify(this, [this]() {
+            if (!globalContext()->currentNotation()) {
+                if (m_nativeNotationInput) {
+                    handleStaffConfirmationFailure(QString(), /*notify*/ false);
+                } else if (m_nativeTimer.isActive()) {
+                    setNativeLinkEnabled(false);
+                }
+            } else if (m_nativeLinkEnabled && m_transportController
+                       && m_transportController->usbListenerPermitted()
+                       && m_activeUsbKind == ActiveUsbKind::None
+                       && m_nativeTransportHandle == 0) {
+                startNativeUsbLink();
             }
-        }
-    });
+        });
+    }
 
-    if (midiConfiguration()->midiPortIsAvalaible()) {
+    if (midiConfiguration() && midiConfiguration()->midiPortIsAvalaible()) {
         midiInPort()->availableDevicesChanged().onNotify(this, [this]() {
             const bool wasConnected = midiInPort()->isConnected();
             checkInputConnection();
@@ -290,6 +305,7 @@ void MidiInputOutputController::onMidiSysExReceived(const muse::midi::tick_t tic
     }
 
     m_activeUsbKind = ActiveUsbKind::UsbMidi;
+    stopUsbmuxRetryTimer();
     if (kind == QStringLiteral("UmpStream")) {
         if (ensureNativeSession()) {
             deliverNativeUmp(payload);
@@ -371,6 +387,7 @@ void MidiInputOutputController::setNativeLinkEnabled(bool enabled)
         } else {
             resetNativeLink(QString(), /*notify*/ false);
         }
+        stopUsbmuxRetryTimer();
         m_nativeTimer.stop();
         m_nativeLinkEnabled = false;
         LOGI() << "Native Jammer-to-Score link disabled; no longer listening.";
@@ -380,7 +397,7 @@ void MidiInputOutputController::setNativeLinkEnabled(bool enabled)
 bool MidiInputOutputController::readCurrentStaffTuning(double& generatorCents, double& periodCents,
                                                        double& referenceFrequencyHz, QString& errorMessage)
 {
-    if (!globalContext()->currentNotation()) {
+    if (!globalContext() || !globalContext()->currentNotation()) {
         return false;
     }
     muse::String state, error;
@@ -398,9 +415,53 @@ bool MidiInputOutputController::readCurrentStaffTuning(double& generatorCents, d
     return true;
 }
 
+bool MidiInputOutputController::shouldRetryUsbmuxProbeCode(const QString& code)
+{
+    return code == QStringLiteral("usbmux.jammer-not-ready")
+           || code == QStringLiteral("usbmux.jammer-not-listening")
+           || code == QStringLiteral("usbmux.cable-not-detected")
+           || code == QStringLiteral("usbmux.device-not-trusted")
+           || code == QStringLiteral("transport.usb-selected-waiting");
+}
+
+void MidiInputOutputController::scheduleUsbmuxRetry()
+{
+    if (!m_nativeLinkEnabled || !m_transportController || !m_transportController->usbListenerPermitted()) {
+        stopUsbmuxRetryTimer();
+        return;
+    }
+    if (m_activeUsbKind != ActiveUsbKind::None || m_nativeTransportHandle != 0
+        || m_transportController->state() == JammerTransportController::State::USB_Connected) {
+        stopUsbmuxRetryTimer();
+        return;
+    }
+    if (!m_usbmuxRetrySignalsConnected) {
+        QObject::connect(&m_usbmuxRetryTimer, &QTimer::timeout, &m_usbmuxRetryTimer, [this]() {
+            if (!m_nativeLinkEnabled || !m_transportController || !m_transportController->usbListenerPermitted()
+                || m_activeUsbKind != ActiveUsbKind::None || m_nativeTransportHandle != 0
+                || m_transportController->state() == JammerTransportController::State::USB_Connected) {
+                stopUsbmuxRetryTimer();
+                return;
+            }
+            const quint16 port = (m_usbmuxJammerPort != 0) ? m_usbmuxJammerPort : DEFAULT_USBMUX_JAMMER_PORT;
+            startNativeUsbmuxLink(port);
+        });
+        m_usbmuxRetrySignalsConnected = true;
+    }
+    if (!m_usbmuxRetryTimer.isActive()) {
+        m_usbmuxRetryTimer.start(m_usbmuxRetryIntervalMs);
+    }
+}
+
+void MidiInputOutputController::stopUsbmuxRetryTimer()
+{
+    m_usbmuxRetryTimer.stop();
+}
+
 void MidiInputOutputController::startNativeUsbLink()
 {
     if (!m_transportController || !m_transportController->usbListenerPermitted()) {
+        stopUsbmuxRetryTimer();
         return;
     }
     m_usbListenerActive = true;
@@ -408,38 +469,41 @@ void MidiInputOutputController::startNativeUsbLink()
         m_usbMidiOutboundRouter->reset();
     }
     m_transportController->resetUsbMidiReassembler();
-    if (midiConfiguration()->midiPortIsAvalaible()) {
+    if (midiConfiguration() && midiConfiguration()->midiPortIsAvalaible()) {
         checkInputConnection();
     }
-    if (m_usbmuxJammerPort != 0 && !(m_activeUsbKind == ActiveUsbKind::Usbmux && m_nativeTransportHandle != 0)) {
-        startNativeUsbmuxLink(m_usbmuxJammerPort);
+    if (m_transportController->phoneKind() != JammerTransportController::PhoneKind::Android
+        && m_activeUsbKind == ActiveUsbKind::None
+        && m_nativeTransportHandle == 0) {
+        const quint16 port = (m_usbmuxJammerPort != 0) ? m_usbmuxJammerPort : DEFAULT_USBMUX_JAMMER_PORT;
+        startNativeUsbmuxLink(port);
     }
 }
 
 bool MidiInputOutputController::startNativeUsbmuxLink(quint16 jammerPort)
 {
     if (!m_transportController || !m_transportController->usbListenerPermitted()) {
+        stopUsbmuxRetryTimer();
         return false;
     }
-    m_usbmuxJammerPort = jammerPort;
+    const quint16 effectivePort = (jammerPort != 0) ? jammerPort : DEFAULT_USBMUX_JAMMER_PORT;
+    m_usbmuxJammerPort = effectivePort;
 
-    double generatorCents = 0.0;
-    double periodCents = 0.0;
-    double referenceFrequencyHz = 0.0;
-    QString tuningError;
-    if (!readCurrentStaffTuning(generatorCents, periodCents, referenceFrequencyHz, tuningError)) {
-        if (!tuningError.isEmpty()) {
-            nativeLinkError(tuningError);
-        }
-        m_transportController->notifyStaffConfirmationFailed();
-        return false;
-    }
-
-    const QJsonObject probeReply = m_transportController->probeUsbmux(jammerPort);
+    const QJsonObject probeReply = m_usbmuxProbeFn
+        ? m_usbmuxProbeFn(effectivePort)
+        : m_transportController->probeUsbmux(effectivePort);
     if (!probeReply.value(QStringLiteral("ok")).toBool()) {
         const QString code = probeReply.value(QStringLiteral("code")).toString();
         if (!code.isEmpty()) {
-            m_transportController->notifyUsbCableUnusable(code);
+            const QString diagnosticCode = (code == QStringLiteral("usbmux.jammer-not-ready"))
+                ? QStringLiteral("usbmux.jammer-not-listening")
+                : code;
+            m_transportController->notifyUsbCableUnusable(diagnosticCode);
+        }
+        if (shouldRetryUsbmuxProbeCode(code)) {
+            scheduleUsbmuxRetry();
+        } else {
+            stopUsbmuxRetryTimer();
         }
         return false;
     }
@@ -447,27 +511,46 @@ bool MidiInputOutputController::startNativeUsbmuxLink(quint16 jammerPort)
     const qint64 rawSocket = probeReply.value(QStringLiteral("socket")).toInteger(-1);
     const std::uint8_t isUnix = probeReply.value(QStringLiteral("is_unix_socket")).toBool() ? 1 : 0;
     if (rawSocket < 0) {
+        stopUsbmuxRetryTimer();
         return false;
     }
 
-    char* raw = melo_score_link_usb_arm(rawSocket, isUnix, jammerPort,
+    double generatorCents = 0.0;
+    double periodCents = 0.0;
+    double referenceFrequencyHz = 0.0;
+    QString tuningError;
+    if (!readCurrentStaffTuning(generatorCents, periodCents, referenceFrequencyHz, tuningError)) {
+        JammerTransportController::releaseUsbmuxSocket(rawSocket);
+        stopUsbmuxRetryTimer();
+        if (!tuningError.isEmpty()) {
+            nativeLinkError(tuningError);
+        }
+        m_transportController->notifyStaffConfirmationFailed();
+        return false;
+    }
+
+    char* raw = melo_score_link_usb_arm(rawSocket, isUnix, effectivePort,
                                         generatorCents, periodCents, referenceFrequencyHz);
     if (!raw) {
+        stopUsbmuxRetryTimer();
         return false;
     }
     const QByteArray response(raw);
     melo_score_link_free(raw);
     const QJsonObject reply = QJsonDocument::fromJson(response).object();
     if (!reply.value(QStringLiteral("ok")).toBool()) {
+        stopUsbmuxRetryTimer();
         m_transportController->notifyUsbTransportError(QStringLiteral("usbmux.daemon-not-reachable"));
         return false;
     }
 
     m_nativeTransportHandle = reply.value(QStringLiteral("handle")).toVariant().toULongLong();
     if (!m_nativeTransportHandle) {
+        stopUsbmuxRetryTimer();
         m_transportController->notifyUsbTransportError(QStringLiteral("usbmux.daemon-not-reachable"));
         return false;
     }
+    stopUsbmuxRetryTimer();
     m_activeUsbKind = ActiveUsbKind::Usbmux;
     if (!m_nativeSignalsConnected) {
         QObject::connect(&m_nativeTimer, &QTimer::timeout, &m_nativeTimer, [this]() { nativeLinkTick(); });
@@ -490,8 +573,10 @@ void MidiInputOutputController::startNativeLink()
         m_nativeLinkEnabled = false;
         return;
     }
-    if (!globalContext()->currentNotation()) {
-        nativeLinkError(QStringLiteral("Open a score with a MeloPresto staff before connecting Jammer."));
+    if (!globalContext() || !globalContext()->currentNotation()) {
+        if (globalContext()) {
+            nativeLinkError(QStringLiteral("Open a score with a MeloPresto staff before connecting Jammer."));
+        }
         if (m_transportController) {
             m_transportController->notifyStaffConfirmationFailed();
         }
@@ -775,6 +860,7 @@ void MidiInputOutputController::closeNativeSessionOnly()
 
 void MidiInputOutputController::resetNativeLink(const QString& reason, bool notify)
 {
+    stopUsbmuxRetryTimer();
     closeNativeSessionOnly();
     if (m_nativeTransportHandle) {
         melo_score_link_close(m_nativeTransportHandle);

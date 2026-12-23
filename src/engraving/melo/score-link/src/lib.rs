@@ -31,6 +31,12 @@ pub const LINK_PROTOCOL_VERSION: u16 = 1;
 const ALPN: &[u8] = b"melopresto-score/2";
 const TLS_NAME: &str = "score-pairing.invalid";
 const SECRET_BYTES: usize = 32;
+/// Wire magic prefix for the plaintext USB invitation preamble sent on the
+/// `usbmuxd` stream immediately before the TLS 1.3 server handshake.
+const USB_INVITATION_PREAMBLE_MAGIC: [u8; 4] = *b"MPUI";
+const USB_INVITATION_PREAMBLE_VERSION: u8 = 0x01;
+const USB_INVITATION_PREAMBLE_HEADER_LEN: usize = 9;
+const USB_INVITATION_PREAMBLE_MAX_LEN: usize = 65_536;
 const MAX_FRAME: usize = 16 * 1024;
 // Match the UMP command limit enforced by the controller and Jammer.
 const MAX_COMMAND: usize = 256;
@@ -391,6 +397,10 @@ struct Host {
     /// and the pairing secret, even though over USB it is Score that dialled
     /// the phone rather than the other way round.
     pending_socket: Option<LinkStream>,
+    /// Length-prefixed `MPUI` v1 preamble carrying Score's freshly generated
+    /// USB invitation JSON, written on the `usbmuxd` stream immediately
+    /// before the TLS 1.3 server handshake begins.
+    usb_invitation_preamble: Option<Zeroizing<Vec<u8>>>,
     config: Arc<ServerConfig>,
     secret: Zeroizing<[u8; SECRET_BYTES]>,
     expires: Instant,
@@ -436,6 +446,18 @@ fn make_identity() -> Result<(ServerConfig, Zeroizing<[u8; SECRET_BYTES]>, Vec<u
     Ok((config, secret, certificate))
 }
 
+fn encode_usb_invitation_preamble(payload: &[u8]) -> Result<Vec<u8>, String> {
+    if payload.is_empty() || payload.len() > USB_INVITATION_PREAMBLE_MAX_LEN {
+        return Err("USB invitation preamble payload length is out of range".into());
+    }
+    let mut framed = Vec::with_capacity(USB_INVITATION_PREAMBLE_HEADER_LEN + payload.len());
+    framed.extend_from_slice(&USB_INVITATION_PREAMBLE_MAGIC);
+    framed.push(USB_INVITATION_PREAMBLE_VERSION);
+    framed.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+    framed.extend_from_slice(payload);
+    Ok(framed)
+}
+
 fn make_host(address: SocketAddr) -> Result<(Host, Value), String> {
     if address.ip().is_unspecified() || address.ip().is_multicast() || address.port() != 0 {
         return Err("Score must bind to one selected interface with an ephemeral port".into());
@@ -461,6 +483,7 @@ fn make_host(address: SocketAddr) -> Result<(Host, Value), String> {
             transport: LinkTransport::Wifi,
             listener: Some(listener),
             pending_socket: None,
+            usb_invitation_preamble: None,
             config: Arc::new(config),
             secret,
             expires,
@@ -487,7 +510,13 @@ fn make_host(address: SocketAddr) -> Result<(Host, Value), String> {
 /// single application byte is accepted. There is no Bonjour advertisement,
 /// because usbmuxd's own device enumeration is the discovery, and no
 /// listener, because nothing may dial Score over USB.
-fn make_usb_host(socket: LinkStream, jammer_port: u16) -> Result<(Host, Value), String> {
+fn make_usb_host(
+    socket: LinkStream,
+    jammer_port: u16,
+    generator_cents: f64,
+    period_cents: f64,
+    reference_frequency_hz: f64,
+) -> Result<(Host, Value), String> {
     if jammer_port == 0 {
         return Err("Score needs the Jammer loopback port for the USB tunnel".into());
     }
@@ -498,6 +527,24 @@ fn make_usb_host(socket: LinkStream, jammer_port: u16) -> Result<(Host, Value), 
     let bound = socket.local_addr_or_loopback();
     let expires = Instant::now() + PAIRING_WINDOW;
     let code = pairing_code(&certificate);
+    let staff_tuning = json!({
+        "generator_cents": generator_cents,
+        "period_cents": period_cents,
+        "reference_frequency_hz": reference_frequency_hz,
+    });
+    // Exact schema parsed by Jammer's `Destination::from_usb_invitation_json`:
+    // version, certificate_der, pairing_secret, pairing_code, and staff_tuning
+    // (no LAN `host` or `transport` keys).
+    let wire_invitation = json!({
+        "version": LINK_PROTOCOL_VERSION,
+        "certificate_der": certificate,
+        "pairing_secret": secret.as_ref().to_vec(),
+        "pairing_code": code,
+        "staff_tuning": staff_tuning,
+    });
+    let wire_payload = serde_json::to_vec(&wire_invitation)
+        .map_err(|error| format!("USB invitation encode: {error}"))?;
+    let preamble = Zeroizing::new(encode_usb_invitation_preamble(&wire_payload)?);
     let invitation = json!({
         "version": LINK_PROTOCOL_VERSION,
         "transport": "usb",
@@ -507,12 +554,14 @@ fn make_usb_host(socket: LinkStream, jammer_port: u16) -> Result<(Host, Value), 
         "certificate_der": certificate,
         "pairing_secret": secret.as_ref().to_vec(),
         "pairing_code": code,
+        "staff_tuning": staff_tuning,
     });
     Ok((
         Host {
             transport: LinkTransport::Usb,
             listener: None,
             pending_socket: Some(socket),
+            usb_invitation_preamble: Some(preamble),
             config: Arc::new(config),
             secret,
             expires,
@@ -635,15 +684,27 @@ fn accept_session(
     config: Arc<ServerConfig>,
     secret: [u8; SECRET_BYTES],
     expires: Instant,
+    usb_preamble: Option<Zeroizing<Vec<u8>>>,
 ) -> Result<Session, String> {
     socket
         .set_nodelay_if_tcp()
         .map_err(|error| format!("socket nodelay: {error}"))?;
-    let deadline = expires.min(Instant::now() + Duration::from_secs(3));
+    let handshake_timeout = if usb_preamble.is_some() {
+        Duration::from_secs(5)
+    } else {
+        Duration::from_secs(3)
+    };
+    let deadline = expires.min(Instant::now() + handshake_timeout);
     let mut io = PairingIo {
         socket: &mut socket,
         deadline,
     };
+    if let Some(preamble) = usb_preamble {
+        io.write_all(&preamble)
+            .map_err(|error| format!("USB invitation preamble write: {error}"))?;
+        io.flush()
+            .map_err(|error| format!("USB invitation preamble flush: {error}"))?;
+    }
     let mut tls = ServerConnection::new(config).map_err(|error| format!("TLS setup: {error}"))?;
     while tls.is_handshaking() {
         if Instant::now() >= deadline {
@@ -758,9 +819,10 @@ impl Host {
         let config = Arc::clone(&self.config);
         let secret = *self.secret;
         let expires = self.expires;
+        let usb_preamble = self.usb_invitation_preamble.take();
         let worker = thread::Builder::new()
             .name("melo-score-link-handshake".into())
-            .spawn(move || accept_session(socket, config, secret, expires))
+            .spawn(move || accept_session(socket, config, secret, expires, usb_preamble))
             .map_err(|error| error.to_string());
         match worker {
             Ok(worker) => self.attempt = Some(Attempt { worker }),
@@ -928,12 +990,13 @@ fn usb_arm(
         {
             return Err("Score could not read the selected staff’s tuning.".into());
         }
-        let (host, mut invitation) = make_usb_host(socket, jammer_port)?;
-        invitation["staff_tuning"] = json!({
-            "generator_cents": generator_cents,
-            "period_cents": period_cents,
-            "reference_frequency_hz": reference_frequency_hz,
-        });
+        let (host, invitation) = make_usb_host(
+            socket,
+            jammer_port,
+            generator_cents,
+            period_cents,
+            reference_frequency_hz,
+        )?;
         let handle = next_handle();
         hosts()
             .lock()
@@ -1017,6 +1080,7 @@ fn close(handle: u64) {
             host.closed = true;
             host.listener = None;
             host.pending_socket = None;
+            host.usb_invitation_preamble = None;
             host.session = None;
         }
     }
@@ -1219,10 +1283,35 @@ mod tests {
         receive_from_jammer(&mut host, &mut jammer, b"ping");
     }
 
+    fn read_usb_invitation_preamble<R: Read>(reader: &mut R) -> Value {
+        let mut header = [0u8; USB_INVITATION_PREAMBLE_HEADER_LEN];
+        reader.read_exact(&mut header).unwrap();
+        assert_eq!(&header[0..4], b"MPUI");
+        assert_eq!(header[4], 0x01);
+        let len = u32::from_be_bytes([header[5], header[6], header[7], header[8]]) as usize;
+        assert!((1..=USB_INVITATION_PREAMBLE_MAX_LEN).contains(&len));
+        let mut payload = vec![0u8; len];
+        reader.read_exact(&mut payload).unwrap();
+        let text = String::from_utf8(payload).unwrap();
+        let parsed: Value = serde_json::from_str(&text).unwrap();
+        let object = parsed.as_object().unwrap();
+        // Exact 5-field USB invitation schema expected by Jammer's
+        // Destination::from_usb_invitation_json (no host/transport fields).
+        assert_eq!(object.len(), 5, "unexpected USB wire invitation keys: {object:?}");
+        assert_eq!(parsed["version"], json!(1));
+        assert!(!object.contains_key("host"));
+        assert!(!object.contains_key("transport"));
+        assert!(object.contains_key("certificate_der"));
+        assert!(object.contains_key("pairing_secret"));
+        assert!(object.contains_key("pairing_code"));
+        assert!(object.contains_key("staff_tuning"));
+        parsed
+    }
+
     fn pair_usb_client_over_stream<S: Read + Write>(
         mut stream: S,
-        invitation: &Value,
-    ) -> rustls::StreamOwned<ClientConnection, S> {
+    ) -> (rustls::StreamOwned<ClientConnection, S>, Value) {
+        let invitation = read_usb_invitation_preamble(&mut stream);
         let certificate: Vec<u8> = invitation["certificate_der"]
             .as_array()
             .unwrap()
@@ -1235,6 +1324,10 @@ mod tests {
             .iter()
             .map(|value| value.as_u64().unwrap() as u8)
             .collect();
+        assert_eq!(
+            invitation["pairing_code"].as_str(),
+            Some(pairing_code(&certificate).as_str())
+        );
         let mut roots = RootCertStore::empty();
         roots.add(CertificateDer::from(certificate)).unwrap();
         let mut config = ClientConfig::builder_with_provider(crypto_provider())
@@ -1256,7 +1349,22 @@ mod tests {
             plain.read_exact(&mut ack).unwrap();
             assert_eq!(ack, [1]);
         }
-        rustls::StreamOwned::new(tls, stream)
+        (rustls::StreamOwned::new(tls, stream), invitation)
+    }
+
+    #[test]
+    fn usb_invitation_preamble_matches_mpui_v1_wire_format_and_bounds() {
+        let sample = br#"{"version":1}"#;
+        let framed = encode_usb_invitation_preamble(sample).unwrap();
+        assert_eq!(&framed[0..4], &[0x4D, 0x50, 0x55, 0x49]);
+        assert_eq!(framed[4], 0x01);
+        assert_eq!(
+            u32::from_be_bytes([framed[5], framed[6], framed[7], framed[8]]) as usize,
+            sample.len()
+        );
+        assert_eq!(&framed[9..], sample);
+        assert!(encode_usb_invitation_preamble(&[]).is_err());
+        assert!(encode_usb_invitation_preamble(&vec![b'x'; USB_INVITATION_PREAMBLE_MAX_LEN + 1]).is_err());
     }
 
     #[test]
@@ -1281,19 +1389,19 @@ mod tests {
         };
 
         let raw = unsafe {
-            melo_score_link_usb_arm(raw_handle, 0, 41234, 700.0, 1200.0, 440.0)
+            melo_score_link_usb_arm(raw_handle, 0, 49283, 700.0, 1200.0, 440.0)
         };
         let response: Value = serde_json::from_str(&input_text(raw).unwrap()).unwrap();
         unsafe { melo_score_link_free(raw) };
         assert_eq!(response["ok"], json!(true), "{response}");
         assert_eq!(response["invitation"]["transport"], json!("usb"));
-        assert_eq!(response["invitation"]["host"], json!("127.0.0.1:41234"));
+        assert_eq!(response["invitation"]["host"], json!("127.0.0.1:49283"));
         assert_eq!(
             response["invitation"]["staff_tuning"],
             json!({"generator_cents":700.0,"period_cents":1200.0,"reference_frequency_hz":440.0})
         );
         let handle = response["handle"].as_u64().unwrap();
-        let invitation = response["invitation"].clone();
+        let expected_code = response["invitation"]["pairing_code"].as_str().unwrap().to_owned();
 
         // USB links must never advertise over Bonjour.
         let name = CString::new("Score Host").unwrap();
@@ -1303,7 +1411,12 @@ mod tests {
         assert_eq!(adv["ok"], json!(false));
 
         let client = thread::spawn(move || {
-            let mut jammer = pair_usb_client_over_stream(phone_side, &invitation);
+            let (mut jammer, wire_invitation) = pair_usb_client_over_stream(phone_side);
+            assert_eq!(wire_invitation["pairing_code"].as_str(), Some(expected_code.as_str()));
+            assert_eq!(
+                wire_invitation["staff_tuning"],
+                json!({"generator_cents":700.0,"period_cents":1200.0,"reference_frequency_hz":440.0})
+            );
             let payload = b"usb-tcp-frame";
             jammer
                 .write_all(&(payload.len() as u16).to_be_bytes())
@@ -1351,16 +1464,19 @@ mod tests {
         let raw_handle = i64::from(score_side.into_raw_fd());
 
         let raw = unsafe {
-            melo_score_link_usb_arm(raw_handle, 1, 41235, 694.736842, 1200.0, 301.25)
+            melo_score_link_usb_arm(raw_handle, 1, 49283, 694.736842, 1200.0, 301.25)
         };
         let response: Value = serde_json::from_str(&input_text(raw).unwrap()).unwrap();
         unsafe { melo_score_link_free(raw) };
         assert_eq!(response["ok"], json!(true), "{response}");
         let handle = response["handle"].as_u64().unwrap();
-        let invitation = response["invitation"].clone();
 
         let client = thread::spawn(move || {
-            let mut jammer = pair_usb_client_over_stream(phone_side, &invitation);
+            let (mut jammer, wire_invitation) = pair_usb_client_over_stream(phone_side);
+            assert_eq!(
+                wire_invitation["staff_tuning"],
+                json!({"generator_cents":694.736842,"period_cents":1200.0,"reference_frequency_hz":301.25})
+            );
             let payload = b"usb-unix-frame";
             jammer
                 .write_all(&(payload.len() as u16).to_be_bytes())
