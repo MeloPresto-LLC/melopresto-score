@@ -40,6 +40,7 @@
 #include <QHostAddress>
 #include <QPointer>
 #include <QTimer>
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -57,10 +58,16 @@ class MidiInputOutputController : public IMidiInputOutputController, public muse
 
 public:
 
+    static constexpr quint16 DEFAULT_USBMUX_JAMMER_PORT = 49283;
+    static constexpr int USBMUX_RETRY_INTERVAL_MS = 1500;
+
+    using UsbmuxProbeFn = std::function<QJsonObject(quint16 jammerPort)>;
+
     MidiInputOutputController(const muse::modularity::ContextPtr& iocCtx)
         : muse::Contextable(iocCtx)
     {
     }
+    ~MidiInputOutputController() override;
 
     void init();
 
@@ -80,7 +87,12 @@ public:
 
     /// Starts the usbmuxd tunnel path for an iPhone listening on `jammerPort`
     /// while USB is selected. Never opens a Wi-Fi socket.
-    bool startNativeUsbmuxLink(quint16 jammerPort);
+    bool startNativeUsbmuxLink(quint16 jammerPort = DEFAULT_USBMUX_JAMMER_PORT);
+
+    // Test seams for deterministic usbmuxd probe and retry verification.
+    void setUsbmuxProbeForTest(UsbmuxProbeFn probeFn) { m_usbmuxProbeFn = std::move(probeFn); }
+    void setUsbmuxRetryIntervalForTest(int intervalMs) { m_usbmuxRetryIntervalMs = intervalMs; }
+    bool isUsbmuxRetryScheduled() const { return m_usbmuxRetryTimer.isActive(); }
 
 private:
     enum class ActiveUsbKind {
@@ -111,6 +123,9 @@ private:
 
     void startNativeLink();
     void startNativeUsbLink();
+    static bool shouldRetryUsbmuxProbeCode(const QString& code);
+    void scheduleUsbmuxRetry();
+    void stopUsbmuxRetryTimer();
     void pollPrivateNativeLink();
     void nativeLinkTick();
     void closeNativeSessionOnly();
@@ -129,17 +144,21 @@ private:
     std::unique_ptr<UsbMidiOutboundRouter> m_usbMidiOutboundRouter;
     muse::async::Notification m_jammerLinkPopoverRequested;
     QTimer m_nativeTimer;
+    QTimer m_usbmuxRetryTimer;
+    UsbmuxProbeFn m_usbmuxProbeFn;
     quint64 m_nativeGeneration = 0;
     quint64 m_nativeHandle = 0;
     quint64 m_nativeTransportHandle = 0;
     INotationMidiInputPtr m_nativeNotationInput;
     QPointer<QDialog> m_nativePairingDialog;
     ActiveUsbKind m_activeUsbKind = ActiveUsbKind::None;
-    quint16 m_usbmuxJammerPort = 0;
+    quint16 m_usbmuxJammerPort = DEFAULT_USBMUX_JAMMER_PORT;
+    int m_usbmuxRetryIntervalMs = USBMUX_RETRY_INTERVAL_MS;
     bool m_nativeLinkEnabled = false;
     bool m_usbListenerActive = false;
     bool m_nativeStaffConfirmed = false;
     bool m_nativePaired = false;
     bool m_nativeSignalsConnected = false;
+    bool m_usbmuxRetrySignalsConnected = false;
 };
 }

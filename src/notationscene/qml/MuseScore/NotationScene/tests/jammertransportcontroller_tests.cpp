@@ -23,6 +23,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QMetaEnum>
+#include <QSettings>
 #include <QSignalSpy>
 #include <QtTest/QTest>
 
@@ -49,6 +50,7 @@
 #include "notation/internal/notationundostack.h"
 #include "notation/tests/mocks/notationconfigurationmock.h"
 #include "notation/tests/mocks/notationinteractionmock.h"
+#include "notationscene/internal/midiinputoutputcontroller.h"
 #include "notationscene/jammertransportcontroller.h"
 #include "notationscene/usbmidioutboundrouter.h"
 
@@ -1071,4 +1073,112 @@ TEST(JammerTransportControllerTests, HandshakeReportsActionableErrorWithoutMeloS
         EXPECT_FALSE(harness.midiInput->prepareNativeMidiInput(u"{}", 1, error));
         EXPECT_TRUE(error.contains(u"fixed MeloPresto state")) << error.toStdString();
     }
+}
+
+namespace {
+struct ScopedJammerSettingsGuard {
+    ScopedJammerSettingsGuard()
+    {
+        QSettings settings;
+        hasPrefs = settings.contains(QStringLiteral("jammer/transportPreferences"));
+        savedPrefs = settings.value(QStringLiteral("jammer/transportPreferences"));
+        hasDisconnected = settings.contains(QStringLiteral("jammer/explicitlyDisconnected"));
+        savedDisconnected = settings.value(QStringLiteral("jammer/explicitlyDisconnected"));
+    }
+
+    ~ScopedJammerSettingsGuard()
+    {
+        QSettings settings;
+        if (hasPrefs) {
+            settings.setValue(QStringLiteral("jammer/transportPreferences"), savedPrefs);
+        } else {
+            settings.remove(QStringLiteral("jammer/transportPreferences"));
+        }
+        if (hasDisconnected) {
+            settings.setValue(QStringLiteral("jammer/explicitlyDisconnected"), savedDisconnected);
+        } else {
+            settings.remove(QStringLiteral("jammer/explicitlyDisconnected"));
+        }
+    }
+
+    bool hasPrefs = false;
+    QVariant savedPrefs;
+    bool hasDisconnected = false;
+    QVariant savedDisconnected;
+};
+}
+
+TEST(JammerTransportControllerTests, SelectingUsbForIphoneProbesPort49283AndRetriesOnJammerNotReady)
+{
+    ScopedJammerSettingsGuard settingsGuard;
+
+    MidiInputOutputController controller(muse::modularity::globalCtx());
+    std::vector<quint16> probedPorts;
+    QString nextCode = QStringLiteral("usbmux.jammer-not-ready");
+
+    controller.setUsbmuxRetryIntervalForTest(25);
+    controller.setUsbmuxProbeForTest([&probedPorts, &nextCode](quint16 port) {
+        probedPorts.push_back(port);
+        return QJsonObject {
+            { QStringLiteral("ok"), false },
+            { QStringLiteral("code"), nextCode },
+        };
+    });
+    controller.init();
+
+    ASSERT_NE(controller.transportController(), nullptr);
+    controller.transportController()->initializeSession(QStringLiteral("iphone-usb-probe-test"),
+                                                        JammerTransportController::PhoneKind::Iphone,
+                                                        QStringLiteral("{}"),
+                                                        QStringLiteral("macOS"),
+                                                        /*autoStartSavedUsb*/ false);
+    probedPorts.clear();
+
+    // Selecting USB must immediately probe usbmuxd on port 49283 without any
+    // prior call to startNativeUsbmuxLink().
+    controller.transportController()->selectTransport(JammerTransportController::Transport::Usb);
+    ASSERT_EQ(probedPorts.size(), 1u);
+    EXPECT_EQ(probedPorts[0], MidiInputOutputController::DEFAULT_USBMUX_JAMMER_PORT);
+    EXPECT_EQ(MidiInputOutputController::DEFAULT_USBMUX_JAMMER_PORT, 49283);
+    EXPECT_TRUE(controller.isUsbmuxRetryScheduled());
+    EXPECT_EQ(controller.transportController()->state(),
+              JammerTransportController::State::USB_CableDetected_ActionRequired);
+    EXPECT_EQ(controller.transportController()->diagnosticCode(),
+              QStringLiteral("usbmux.jammer-not-listening"));
+    EXPECT_FALSE(controller.transportController()->wifiSocketPermitted());
+
+    // Periodic retry timer must invoke additional probes on port 49283.
+    for (int attempt = 0; attempt < 40 && probedPorts.size() < 3; ++attempt) {
+        QTest::qWait(15);
+    }
+    EXPECT_GE(probedPorts.size(), 3u);
+    for (quint16 port : probedPorts) {
+        EXPECT_EQ(port, 49283);
+    }
+
+    // Switching away from USB stops the retry timer cleanly.
+    controller.transportController()->selectTransport(JammerTransportController::Transport::Wifi);
+    EXPECT_FALSE(controller.isUsbmuxRetryScheduled());
+    const std::size_t probesAfterWifiSwitch = probedPorts.size();
+    QTest::qWait(70);
+    EXPECT_EQ(probedPorts.size(), probesAfterWifiSwitch);
+
+    // Retry USB / Check again re-triggers probing on port 49283, and a
+    // non-transient failure stops periodic retries instead of spinning.
+    nextCode = QStringLiteral("usbmux.linux-iphone-not-supported-yet");
+    controller.transportController()->retryUsb();
+    EXPECT_EQ(probedPorts.size(), probesAfterWifiSwitch + 1);
+    EXPECT_EQ(probedPorts.back(), 49283);
+    EXPECT_FALSE(controller.isUsbmuxRetryScheduled());
+
+    // Android USB-MIDI must coexist without invoking usbmuxd probing.
+    controller.transportController()->initializeSession(QStringLiteral("android-usb-test"),
+                                                        JammerTransportController::PhoneKind::Android,
+                                                        QStringLiteral("{}"),
+                                                        QStringLiteral("macOS"),
+                                                        /*autoStartSavedUsb*/ false);
+    const std::size_t probesBeforeAndroid = probedPorts.size();
+    controller.transportController()->selectTransport(JammerTransportController::Transport::Usb);
+    EXPECT_EQ(probedPorts.size(), probesBeforeAndroid);
+    EXPECT_FALSE(controller.isUsbmuxRetryScheduled());
 }
