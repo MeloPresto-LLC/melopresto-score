@@ -30,5 +30,4 @@ plugs:
 apps:
   melopresto-score:
     command: score-launcher
-    desktop: meta/gui/score.desktop
     plugs: [desktop, desktop-legacy, x11, wayland, opengl, audio-playback, alsa, home, network, network-bind, usbmuxd-socket]
