@@ -72,6 +72,20 @@ sed "s/@VERSION@/$version/g" buildscripts/packaging/store/snap.yaml.in > "$appdi
 # validates bundled runtime loading but does not exercise snapd confinement.
 SNAP="$appdir" SNAP_USER_DATA="$build" QT_QPA_PLATFORM=offscreen "$appdir/score-launcher" --long-version
 
+# Check the entire payload, including symlinks copied in by linuxdeploy and ALSA.
+python3 - "$appdir" <<'PY'
+import sys
+from pathlib import Path
+
+root = Path(sys.argv[1]).resolve(strict=True)
+for link in root.rglob("*"):
+    if not link.is_symlink():
+        continue
+    target = link.readlink()
+    if target.is_absolute() or not link.exists() or not link.resolve().is_relative_to(root):
+        sys.exit(f"Invalid snap symlink: {link.relative_to(root)} -> {target}")
+PY
+
 snap pack "$appdir" "$out"
 package="$out/melopresto-score_${version}_amd64.snap"
 test -s "$package"
@@ -79,6 +93,13 @@ manifest="$(unsquashfs -cat "$package" meta/snap.yaml)"
 grep -Fx "confinement: strict" <<< "$manifest"
 grep -Fx "grade: stable" <<< "$manifest"
 grep -Fx "version: '$version'" <<< "$manifest"
+# The store reads desktop entries from meta/gui. Only snapcraft.yaml accepts
+# an app-level desktop key, which snap pack silently passes through.
+if grep -Eq '^[[:space:]]*desktop[[:space:]]*:' <<< "$manifest"; then
+    echo "Unexpected desktop key in meta/snap.yaml" >&2
+    exit 1
+fi
+unsquashfs -cat "$package" meta/gui/score.desktop >/dev/null
 if grep -Eqi "CI candidate|not a store release" <<< "$manifest"; then
     echo "Snap manifest still contains candidate/non-release description wording" >&2
     exit 1
