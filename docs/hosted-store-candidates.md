@@ -16,11 +16,13 @@ promotion, or publishing.
   Apple Devices, and WACK when available. No MSI/EXE fallback.
 * **Linux:** amd64 core22 Snap, `strict` confinement and `stable` grade, with
   `libasound.so.2` and `/usr/share/alsa` staged so ALSA MIDI works inside the
-  confined snap. The workflow reuses the existing bundled AppDir layout without
-  creating an AppImage or including its direct updater. It runs the staged app
-  and checks the metadata and ALSA library from the actual Snap. This does
-  **not** prove snapd interface or confinement behavior; that requires an
-  installed-package test.
+  confined snap. The AppDir supplies Qt. The `gnome-42-2204` content plug
+  supplies the graphics and desktop libraries that linuxdeploy expects on a
+  desktop system. On systems without a GPU device, Score defaults to Qt Quick
+  software rendering unless the user selected a backend.
+  The workflow checks the staged app, inspects the packed metadata and ALSA
+  library, then installs the local Snap and runs `--long-version` under snapd
+  confinement. A desktop smoke test and hardware checks are still needed.
 
 Download the package and its `SHA256SUMS` and `SOURCES.txt` from the Actions run.
 The build graph, staging checks and linked application gate reject upstream

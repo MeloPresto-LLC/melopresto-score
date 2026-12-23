@@ -61,7 +61,7 @@ test -s "$appdir/share/alsa/alsa.conf"
 
 rm -f "$appdir/AppRun" "$appdir/bin/portable-utils" "$appdir/usr" "$appdir/$desktop" "$appdir/$icon"
 bash buildscripts/packaging/store/check-staged-package.sh "$appdir"
-mkdir -p "$appdir/meta/gui"
+mkdir -p "$appdir/meta/gui" "$appdir/gnome-platform"
 cp LICENSE.txt "$appdir/LICENSE.txt"
 cp share/icons/melopresto/MeloPrestoScore.png "$appdir/meta/gui/icon.png"
 cp buildscripts/packaging/store/score.desktop "$appdir/meta/gui/score.desktop"

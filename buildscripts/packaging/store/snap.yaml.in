@@ -23,6 +23,11 @@ grade: stable
 confinement: strict
 architectures: [amd64]
 plugs:
+  gnome-42-2204:
+    interface: content
+    content: gnome-42-2204
+    default-provider: gnome-42-2204
+    target: $SNAP/gnome-platform
   usbmuxd-socket:
     interface: system-files
     write:
@@ -30,4 +35,4 @@ plugs:
 apps:
   melopresto-score:
     command: score-launcher
-    plugs: [desktop, desktop-legacy, x11, wayland, opengl, audio-playback, alsa, home, network, network-bind, usbmuxd-socket]
+    plugs: [gnome-42-2204, desktop, desktop-legacy, x11, wayland, opengl, audio-playback, alsa, home, network, network-bind, usbmuxd-socket]

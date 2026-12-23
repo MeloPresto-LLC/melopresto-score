@@ -129,6 +129,15 @@ jobs:
       - name: Build and package Linux Snap
         if: runner.os == 'Linux'
         run: bash buildscripts/packaging/store/package-snap.sh
+      - name: Check the installed Snap under strict confinement
+        if: runner.os == 'Linux'
+        timeout-minutes: 10
+        run: |
+          sudo snap install gnome-42-2204
+          sudo snap install --dangerous store-artifacts/melopresto-score_*_amd64.snap
+          trap 'sudo snap remove --purge melopresto-score' EXIT
+          snap connections melopresto-score
+          QT_QPA_PLATFORM=offscreen timeout 120 snap run melopresto-score --long-version
       - name: Write build provenance and checksums
         shell: bash
         env:
