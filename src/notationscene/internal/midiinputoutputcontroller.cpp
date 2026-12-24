@@ -342,6 +342,13 @@ void MidiInputOutputController::onMidiSysExReceived(const muse::midi::tick_t tic
         return;
     }
 
+    // Jammer retries discovery until we reply. During startup the MIDI port
+    // can be ready before the score. Replying then would invite a snapshot
+    // that we cannot apply and leave a warning over the newly opened staff.
+    if (!m_nativeHandle && (!globalContext() || !globalContext()->currentNotation())) {
+        return;
+    }
+
     m_usbMidiSource = midiInPort()->deviceID();
     m_activeUsbKind = ActiveUsbKind::UsbMidi;
     stopUsbmuxRetryTimer();
