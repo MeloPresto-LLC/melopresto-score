@@ -371,3 +371,38 @@ fn staff_confirmation_events_drive_the_machine_through_json() {
 
     close_link(handle);
 }
+
+#[test]
+fn transport_set_phone_switches_platform_and_clears_apple_devices_copy_through_json() {
+    let reply = call(json!({
+        "op": "transport_new",
+        "phone": "iPhone",
+        "device_key": "win-android-test",
+        "preferences": "{}",
+        "os": "Windows",
+    }));
+    assert_eq!(reply["ok"], json!(true), "{reply}");
+    let handle = reply["handle"].as_u64().unwrap();
+
+    call(json!({"op": "transport_event", "handle": handle, "event": "select_usb"}));
+    call(json!({
+        "op": "transport_event",
+        "handle": handle,
+        "event": "usb_cable_unusable",
+        "code": "usbmux.windows-apple-devices-missing",
+    }));
+
+    let updated = call(json!({
+        "op": "transport_set_phone",
+        "handle": handle,
+        "phone": "Android",
+    }));
+    assert_eq!(updated["ok"], json!(true), "{updated}");
+    assert_eq!(updated["changed"], json!(true));
+    assert_eq!(updated["session"]["snapshot"]["phone"], json!("Android"));
+    assert_eq!(
+        updated["session"]["snapshot"]["diagnostic"]["code"],
+        json!("transport.usb-selected-waiting")
+    );
+    close_link(handle);
+}

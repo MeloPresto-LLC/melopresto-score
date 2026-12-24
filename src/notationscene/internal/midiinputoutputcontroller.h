@@ -73,9 +73,17 @@ public:
 
     void init();
 
+    // Recognizes class-compliant Android USB-MIDI ports across macOS, Linux, and Windows.
+    static bool isAndroidUsbMidiPortName(const std::string& deviceName);
+
     // A virtual loopback can precede the phone in the ALSA enumeration.
     static muse::midi::MidiDeviceID automaticAndroidInput(const muse::midi::MidiDeviceList& devices,
                                                         const muse::midi::MidiDeviceID& current);
+
+    // Selects the USB phone platform from the connected MIDI input ports.
+    static JammerTransportController::PhoneKind detectConnectedPhoneKind(
+        const muse::midi::MidiDeviceList& devices, const muse::midi::MidiDeviceID& currentDeviceId,
+        const muse::midi::MidiDeviceID& preferredDeviceId = {});
 
     /// Opt-in only: nothing listens for Jammer until
     /// this is explicitly turned on, and it is off by default. Safe to call
@@ -135,6 +143,7 @@ private:
     static bool shouldRetryUsbmuxProbeCode(const QString& code);
     void scheduleUsbmuxRetry();
     void stopUsbmuxRetryTimer();
+    void updateDetectedPhoneKind();
     void pollPrivateNativeLink();
     void nativeLinkTick();
     void closeNativeSessionOnly();
