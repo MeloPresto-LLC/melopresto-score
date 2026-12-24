@@ -139,6 +139,7 @@ public:
     void initializeSession(const QString& deviceKey, PhoneKind phone = PhoneKind::Iphone,
                            const QString& persistedPreferencesJson = QString(), const QString& hostOsOverride = QString(),
                            bool autoStartSavedUsb = true);
+    void setPhoneKind(PhoneKind phone);
 
     State state() const { return m_state; }
     QString stateName() const { return m_stateName; }
@@ -241,6 +242,7 @@ private:
 
     static State parseState(const QString& value);
     static Transport parseTransport(const QString& value);
+    static PhoneKind parsePhoneKind(const QString& value);
     static RemediationKind parseRemediationKind(const QString& value);
     static QString phoneKindString(PhoneKind phone);
     static QString actionName(Action action);

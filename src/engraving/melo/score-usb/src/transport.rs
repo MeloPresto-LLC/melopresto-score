@@ -434,6 +434,41 @@ impl TransportMachine {
         self.usb_offer = false;
     }
 
+    /// Updates the detected mobile platform (Android USB-MIDI vs. iPhone)
+    /// without resetting the selected transport or persisted preferences.
+    /// Clears any stale diagnostic belonging exclusively to the other platform
+    /// (such as Windows "Apple Devices" copy once an Android USB-MIDI device
+    /// is detected).
+    pub fn set_phone(&mut self, phone: PhoneKind) -> bool {
+        let before = self.snapshot();
+        self.phone = phone;
+        match phone {
+            PhoneKind::Android => {
+                if self.diagnostic.is_some_and(DiagnosticCode::is_usbmux)
+                    && self.state == TransportState::UsbCableDetectedActionRequired
+                {
+                    self.diagnostic = Some(DiagnosticCode::TransportUsbSelectedWaiting);
+                    self.connecting = true;
+                }
+                if self.cause.is_some_and(DiagnosticCode::is_usbmux) {
+                    self.cause = None;
+                }
+            }
+            PhoneKind::Iphone => {
+                if self.diagnostic.is_some_and(DiagnosticCode::is_usbmidi)
+                    && self.state == TransportState::UsbCableDetectedActionRequired
+                {
+                    self.diagnostic = Some(DiagnosticCode::TransportUsbSelectedWaiting);
+                    self.connecting = true;
+                }
+                if self.cause.is_some_and(DiagnosticCode::is_usbmidi) {
+                    self.cause = None;
+                }
+            }
+        }
+        self.snapshot() != before
+    }
+
     /// Applies one event. Returns true when anything the view binds to moved.
     pub fn apply(&mut self, event: TransportEvent) -> bool {
         let before = self.snapshot();
@@ -502,13 +537,26 @@ impl TransportMachine {
 
             E::UsbCableUnusable(code) | E::UsbNoCableAfterWait(code) => {
                 if self.selected == SelectedTransport::Usb {
-                    self.cable_present = matches!(event, E::UsbCableUnusable(_));
-                    self.require_action(code);
+                    if self.phone == PhoneKind::Android && code.is_usbmux() {
+                        // Never surface iPhone/usbmuxd diagnostics (such as the
+                        // Windows "Apple Devices" prompt) for an Android device.
+                        self.state = TransportState::UsbCableDetectedActionRequired;
+                        self.diagnostic = Some(DiagnosticCode::TransportUsbSelectedWaiting);
+                        self.cause = None;
+                        self.connecting = true;
+                        self.usb_offer = false;
+                    } else {
+                        self.cable_present = matches!(event, E::UsbCableUnusable(_));
+                        self.require_action(code);
+                    }
                 }
             }
 
             E::UsbTransportError(code) => {
                 if self.selected != SelectedTransport::Usb {
+                    return;
+                }
+                if self.phone == PhoneKind::Android && code.is_usbmux() {
                     return;
                 }
                 match self.state {

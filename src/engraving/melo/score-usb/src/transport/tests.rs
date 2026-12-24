@@ -716,3 +716,47 @@ fn staff_confirmation_pending_and_failed_keep_pill_out_of_connected_and_leave_co
         Some(DiagnosticCode::TransportStaffConfirmationRequired)
     );
 }
+
+#[test]
+fn android_never_shows_apple_devices_copy_and_set_phone_clears_stale_usbmux_diagnostic() {
+    let mut machine = TransportMachine::new(HostOs::Windows, PhoneKind::Iphone, "win-usb");
+    machine.apply(TransportEvent::SelectUsb);
+    machine.apply(TransportEvent::UsbCableUnusable(
+        DiagnosticCode::UsbmuxWindowsAppleDevicesMissing,
+    ));
+    assert_eq!(
+        machine.diagnostic_code(),
+        Some(DiagnosticCode::UsbmuxWindowsAppleDevicesMissing)
+    );
+
+    // Switching the detected platform to Android clears stale iPhone/Apple Devices copy.
+    assert!(machine.set_phone(PhoneKind::Android));
+    let snapshot = machine.snapshot();
+    assert_eq!(snapshot.phone, "Android");
+    assert_eq!(
+        machine.diagnostic_code(),
+        Some(DiagnosticCode::TransportUsbSelectedWaiting)
+    );
+    assert!(machine.connecting());
+    assert!(
+        !snapshot
+            .diagnostic
+            .as_ref()
+            .unwrap()
+            .message
+            .contains("Apple Devices")
+    );
+
+    // An Android session must never accept an iPhone/usbmux diagnostic.
+    machine.apply(TransportEvent::UsbCableUnusable(
+        DiagnosticCode::UsbmuxWindowsAppleDevicesMissing,
+    ));
+    assert_eq!(
+        machine.diagnostic_code(),
+        Some(DiagnosticCode::TransportUsbSelectedWaiting)
+    );
+    assert_ne!(
+        machine.snapshot().diagnostic.unwrap().remediation.kind,
+        RemediationKind::OpenMicrosoftStore
+    );
+}

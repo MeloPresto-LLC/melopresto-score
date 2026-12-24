@@ -199,6 +199,18 @@ fn handle_request(request: &Value) -> Result<Value, String> {
             })
         }
 
+        "transport_set_phone" => {
+            let phone = request
+                .get("phone")
+                .and_then(Value::as_str)
+                .and_then(PhoneKind::parse)
+                .ok_or_else(|| "transport_set_phone needs phone to be iPhone or Android".to_owned())?;
+            with_session(request, |session| {
+                let changed = session.machine.set_phone(phone);
+                Ok(json!({"ok": true, "changed": changed, "session": session_value(session)}))
+            })
+        }
+
         "transport_snapshot" => with_session(request, |session| {
             Ok(json!({"ok": true, "session": session_value(session)}))
         }),

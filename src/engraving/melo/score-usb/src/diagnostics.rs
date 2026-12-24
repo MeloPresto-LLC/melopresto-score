@@ -239,6 +239,41 @@ diagnostic_codes! {
 }
 
 impl DiagnosticCode {
+    /// True for diagnostics that describe the iPhone usbmuxd tunnel and must
+    /// never be shown for an Android USB-MIDI session.
+    pub const fn is_usbmux(self) -> bool {
+        matches!(
+            self,
+            Self::UsbmuxCableNotDetected
+                | Self::UsbmuxChargeOnlyCable
+                | Self::UsbmuxDeviceNotTrusted
+                | Self::UsbmuxDaemonNotReachable
+                | Self::UsbmuxJammerNotListening
+                | Self::UsbmuxSandboxBlocked
+                | Self::UsbmuxWindowsAppleDevicesMissing
+                | Self::UsbmuxLinuxServiceNotRunning
+                | Self::UsbmuxLinuxSandboxBlocked
+                | Self::UsbmuxLinuxIphoneNotSupportedYet
+                | Self::UsbmuxProtocolVersionRefused
+        )
+    }
+
+    /// True for diagnostics that describe Android USB-MIDI.
+    pub const fn is_usbmidi(self) -> bool {
+        matches!(
+            self,
+            Self::UsbMidiAndroidUsbModeCharging
+                | Self::UsbMidiAndroidPermissionPending
+                | Self::UsbMidiCableNotDetected
+                | Self::UsbMidiChargeOnlyCable
+                | Self::UsbMidiWindowsPortNotListed
+                | Self::UsbMidiLinuxAlsaPermission
+                | Self::UsbMidiLinuxFlatpakNoDeviceAccess
+                | Self::UsbMidiLinuxSnapAlsaDenied
+                | Self::UsbMidiFrameRejected
+        )
+    }
+
     /// Which transport the code belongs to, derived from the code itself so
     /// the two can never disagree.
     pub const fn transport(self) -> DiagnosticTransport {

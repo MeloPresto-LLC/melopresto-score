@@ -41,6 +41,8 @@
 #include "engraving/melo/melointerchange.h"
 #include "engraving/tests/utils/scorerw.h"
 #include "framework/accessibility/iaccessibilitycontroller.h"
+#include "midi/imidiconfiguration.h"
+#include "midi/imidiinport.h"
 #include "midi/imidioutport.h"
 #include "midi/midierrors.h"
 #include "modularity/ioc.h"
@@ -1225,4 +1227,222 @@ TEST(JammerTransportControllerTests, SelectingUsbForIphoneProbesPort49283AndRetr
     controller.transportController()->selectTransport(JammerTransportController::Transport::Usb);
     EXPECT_EQ(probedPorts.size(), probesBeforeAndroid);
     EXPECT_FALSE(controller.isUsbmuxRetryScheduled());
+}
+
+namespace {
+class PlatformTestMidiConfiguration : public muse::midi::IMidiConfiguration
+{
+public:
+    bool midiPortIsAvalaible() const override { return true; }
+    bool useRemoteControl() const override { return false; }
+    void setUseRemoteControl(bool) override {}
+    muse::async::Channel<bool> useRemoteControlChanged() const override { return m_useRemoteControlChanged; }
+    muse::midi::MidiDeviceID midiInputDeviceId() const override { return m_inputDeviceId; }
+    void setMidiInputDeviceId(const muse::midi::MidiDeviceID& id) override
+    {
+        m_inputDeviceId = id;
+        m_inputDeviceIdChanged.notify();
+    }
+
+    muse::async::Notification midiInputDeviceIdChanged() const override { return m_inputDeviceIdChanged; }
+    muse::midi::MidiDeviceID midiOutputDeviceId() const override { return m_outputDeviceId; }
+    void setMidiOutputDeviceId(const muse::midi::MidiDeviceID& id) override
+    {
+        m_outputDeviceId = id;
+        m_outputDeviceIdChanged.notify();
+    }
+
+    muse::async::Notification midiOutputDeviceIdChanged() const override { return m_outputDeviceIdChanged; }
+    bool useMIDI20Output() const override { return false; }
+    void setUseMIDI20Output(bool) override {}
+    muse::async::Channel<bool> useMIDI20OutputChanged() const override { return m_useMidi20Changed; }
+
+    muse::midi::MidiDeviceID m_inputDeviceId;
+    muse::midi::MidiDeviceID m_outputDeviceId = muse::midi::NONE_DEVICE_ID;
+    muse::async::Channel<bool> m_useRemoteControlChanged;
+    muse::async::Notification m_inputDeviceIdChanged;
+    muse::async::Notification m_outputDeviceIdChanged;
+    muse::async::Channel<bool> m_useMidi20Changed;
+};
+
+class PlatformTestMidiInPort : public muse::midi::IMidiInPort
+{
+public:
+    explicit PlatformTestMidiInPort(muse::midi::MidiDeviceList devices = {})
+        : m_devices(std::move(devices))
+    {
+    }
+
+    muse::midi::MidiDeviceList availableDevices() const override { return m_devices; }
+    muse::async::Notification availableDevicesChanged() const override { return m_availableDevicesChanged; }
+
+    muse::Ret connect(const muse::midi::MidiDeviceID& deviceID) override
+    {
+        m_deviceID = deviceID;
+        m_connected = !deviceID.empty() && deviceID != muse::midi::NONE_DEVICE_ID;
+        m_deviceChanged.notify();
+        return muse::Ret(true);
+    }
+
+    void disconnect() override
+    {
+        m_connected = false;
+        m_deviceID.clear();
+    }
+
+    bool isConnected() const override { return m_connected; }
+    muse::midi::MidiDeviceID deviceID() const override { return m_deviceID; }
+    muse::async::Notification deviceChanged() const override { return m_deviceChanged; }
+    muse::async::Channel<muse::midi::tick_t, muse::midi::Event> eventReceived() const override { return m_eventReceived; }
+    muse::async::Channel<muse::midi::tick_t, std::vector<uint8_t> > sysExReceived() const override { return m_sysExReceived; }
+
+    void setDevicesAndNotify(muse::midi::MidiDeviceList devices)
+    {
+        m_devices = std::move(devices);
+        bool connectedStillPresent = false;
+        for (const auto& device : m_devices) {
+            if (device.id == m_deviceID) {
+                connectedStillPresent = true;
+                break;
+            }
+        }
+        if (!connectedStillPresent && m_connected) {
+            disconnect();
+        }
+        m_availableDevicesChanged.notify();
+    }
+
+private:
+    muse::midi::MidiDeviceList m_devices;
+    muse::midi::MidiDeviceID m_deviceID;
+    bool m_connected = false;
+    muse::async::Notification m_availableDevicesChanged;
+    muse::async::Notification m_deviceChanged;
+    muse::async::Channel<muse::midi::tick_t, muse::midi::Event> m_eventReceived;
+    muse::async::Channel<muse::midi::tick_t, std::vector<uint8_t> > m_sysExReceived;
+};
+
+struct ScopedPlatformTestMidiEnv {
+    ScopedPlatformTestMidiEnv(muse::midi::MidiDeviceList initialIn, muse::midi::MidiDeviceList initialOut)
+        : config(std::make_shared<PlatformTestMidiConfiguration>())
+        , inPort(std::make_shared<PlatformTestMidiInPort>(std::move(initialIn)))
+        , outPort(std::make_shared<SpyMidiOutPort>(std::move(initialOut)))
+    {
+        muse::modularity::globalIoc()->registerExport<muse::midi::IMidiConfiguration>("jammer_platform_test_cfg", config);
+        muse::modularity::ioc(muse::modularity::globalCtx())
+        ->registerExport<muse::midi::IMidiInPort>("jammer_platform_test_in", inPort);
+        muse::modularity::ioc(muse::modularity::globalCtx())
+        ->registerExport<muse::midi::IMidiOutPort>("jammer_platform_test_out", outPort);
+    }
+
+    ~ScopedPlatformTestMidiEnv()
+    {
+        muse::modularity::ioc(muse::modularity::globalCtx())->unregister<muse::midi::IMidiOutPort>("jammer_platform_test_out");
+        muse::modularity::ioc(muse::modularity::globalCtx())->unregister<muse::midi::IMidiInPort>("jammer_platform_test_in");
+        muse::modularity::globalIoc()->unregister<muse::midi::IMidiConfiguration>("jammer_platform_test_cfg");
+    }
+
+    std::shared_ptr<PlatformTestMidiConfiguration> config;
+    std::shared_ptr<PlatformTestMidiInPort> inPort;
+    std::shared_ptr<SpyMidiOutPort> outPort;
+};
+}
+
+TEST(JammerTransportControllerTests, DetectsAndroidUsbMidiAcrossPlatformsAndNeverShowsAppleDevicesForAndroid)
+{
+    using namespace muse::midi;
+
+    // Platform detection recognizes Android USB-MIDI ports on Windows ("MIDI function"),
+    // Linux ("SAMSUNG_Android"), and macOS ("Android USB Peripheral Port"), while keeping
+    // non-Android hardware MIDI keyboards and empty setups on iPhone/usbmuxd.
+    EXPECT_TRUE(MidiInputOutputController::isAndroidUsbMidiPortName("MIDI function"));
+    EXPECT_TRUE(MidiInputOutputController::isAndroidUsbMidiPortName("SAMSUNG_Android"));
+    EXPECT_TRUE(MidiInputOutputController::isAndroidUsbMidiPortName("Android USB Peripheral Port"));
+    EXPECT_FALSE(MidiInputOutputController::isAndroidUsbMidiPortName("Keystation 49"));
+    EXPECT_FALSE(MidiInputOutputController::isAndroidUsbMidiPortName("MIDI Through"));
+
+    const MidiDeviceList winAndroid { { NONE_DEVICE_ID, "No device" }, { "0:1:103", "MIDI function" } };
+    const MidiDeviceList keyboardOnly { { NONE_DEVICE_ID, "No device" }, { "0:1:200", "Keystation 49" } };
+    EXPECT_EQ(MidiInputOutputController::detectConnectedPhoneKind(winAndroid, "0:1:103"),
+              JammerTransportController::PhoneKind::Android);
+    EXPECT_EQ(MidiInputOutputController::detectConnectedPhoneKind(keyboardOnly, "0:1:200"),
+              JammerTransportController::PhoneKind::Iphone);
+
+    // End-to-end: Android USB-MIDI device connected at startup on Windows must never
+    // probe usbmuxd or surface Apple Devices copy.
+    ScopedJammerSettingsGuard settingsGuard;
+    {
+        QSettings settings;
+        settings.setValue(QStringLiteral("jammer/transportPreferences"),
+                          QStringLiteral("{\"last_selected\":{\"default\":\"Usb\"}}"));
+        settings.setValue(QStringLiteral("jammer/explicitlyDisconnected"), false);
+
+        ScopedPlatformTestMidiEnv env(winAndroid, { { NONE_DEVICE_ID, "No device" }, { "1:1:102", "MIDI function" } });
+        MidiInputOutputController controller(muse::modularity::globalCtx());
+        int usbmuxProbeCount = 0;
+        controller.setUsbmuxProbeForTest([&usbmuxProbeCount](quint16) {
+            ++usbmuxProbeCount;
+            return QJsonObject {
+                { QStringLiteral("ok"), false },
+                { QStringLiteral("code"), QStringLiteral("usbmux.windows-apple-devices-missing") },
+            };
+        });
+        controller.init();
+
+        ASSERT_NE(controller.transportController(), nullptr);
+        EXPECT_EQ(controller.transportController()->phoneKind(), JammerTransportController::PhoneKind::Android);
+        EXPECT_EQ(usbmuxProbeCount, 0);
+        EXPECT_NE(controller.transportController()->diagnosticCode(),
+                  QStringLiteral("usbmux.windows-apple-devices-missing"));
+        EXPECT_FALSE(controller.transportController()->diagnosticMessage().contains(QStringLiteral("Apple Devices")));
+        EXPECT_NE(controller.transportController()->remediationKind(),
+                  JammerTransportController::RemediationKind::OpenMicrosoftStore);
+    }
+
+    // End-to-end: If Score started without an Android phone on Windows (showing Apple Devices
+    // for iPhone), plugging in an Android USB-MIDI phone immediately switches to Android
+    // and clears the Apple Devices prompt.
+    {
+        QSettings settings;
+        settings.setValue(QStringLiteral("jammer/transportPreferences"), QStringLiteral("{}"));
+        settings.setValue(QStringLiteral("jammer/explicitlyDisconnected"), true);
+
+        ScopedPlatformTestMidiEnv env({ { NONE_DEVICE_ID, "No device" } }, { { NONE_DEVICE_ID, "No device" } });
+        MidiInputOutputController controller(muse::modularity::globalCtx());
+        int usbmuxProbeCount = 0;
+        controller.setUsbmuxProbeForTest([&usbmuxProbeCount](quint16) {
+            ++usbmuxProbeCount;
+            return QJsonObject {
+                { QStringLiteral("ok"), false },
+                { QStringLiteral("code"), QStringLiteral("usbmux.windows-apple-devices-missing") },
+            };
+        });
+        controller.init();
+
+        controller.transportController()->initializeSession(QStringLiteral("win-hotplug-test"),
+                                                            JammerTransportController::PhoneKind::Iphone,
+                                                            QStringLiteral("{}"),
+                                                            QStringLiteral("Windows"),
+                                                            /*autoStartSavedUsb*/ false);
+        controller.transportController()->selectTransport(JammerTransportController::Transport::Usb);
+        EXPECT_EQ(usbmuxProbeCount, 1);
+        EXPECT_EQ(controller.transportController()->diagnosticCode(),
+                  QStringLiteral("usbmux.windows-apple-devices-missing"));
+        EXPECT_EQ(controller.transportController()->remediationKind(),
+                  JammerTransportController::RemediationKind::OpenMicrosoftStore);
+
+        // Connect Android phone in USB-MIDI mode -> Apple Devices prompt clears immediately.
+        env.inPort->setDevicesAndNotify(winAndroid);
+        EXPECT_EQ(controller.transportController()->phoneKind(), JammerTransportController::PhoneKind::Android);
+        EXPECT_EQ(controller.transportController()->diagnosticCode(),
+                  QStringLiteral("transport.usb-selected-waiting"));
+        EXPECT_FALSE(controller.transportController()->diagnosticMessage().contains(QStringLiteral("Apple Devices")));
+        EXPECT_NE(controller.transportController()->remediationKind(),
+                  JammerTransportController::RemediationKind::OpenMicrosoftStore);
+
+        // Rechecking USB while Android is connected must not re-trigger Apple Devices.
+        controller.transportController()->checkAgain();
+        EXPECT_EQ(usbmuxProbeCount, 1);
+        EXPECT_EQ(controller.transportController()->phoneKind(), JammerTransportController::PhoneKind::Android);
+    }
 }
