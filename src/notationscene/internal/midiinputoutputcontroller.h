@@ -42,6 +42,8 @@
 #include <QTimer>
 #include <functional>
 #include <memory>
+#include <optional>
+#include <string>
 #include <vector>
 
 namespace mu::notation {
@@ -98,6 +100,11 @@ public:
     void setUsbmuxRetryIntervalForTest(int intervalMs) { m_usbmuxRetryIntervalMs = intervalMs; }
     bool isUsbmuxRetryScheduled() const { return m_usbmuxRetryTimer.isActive(); }
 
+    static muse::midi::MidiDeviceID findDeviceIdByName(const muse::midi::MidiDeviceList& devices, const std::string& deviceName);
+    static std::optional<muse::midi::MidiDeviceID> selectConnectionDeviceId(
+        const muse::midi::MidiDeviceID& preferredDeviceId, const muse::midi::MidiDeviceID& currentDeviceId,
+        const muse::midi::MidiDeviceList& availableDevices);
+
 private:
     enum class ActiveUsbKind {
         None,
@@ -122,8 +129,6 @@ private:
 
     void onMidiEventReceived(const muse::midi::tick_t tick, const muse::midi::Event& event);
     void onMidiSysExReceived(const muse::midi::tick_t tick, const std::vector<uint8_t>& sysex);
-
-    muse::midi::MidiDeviceID firstAvailableDeviceId(const muse::midi::MidiDeviceList& devices) const;
 
     void startNativeLink();
     void startNativeUsbLink();
@@ -156,6 +161,7 @@ private:
     INotationMidiInputPtr m_nativeNotationInput;
     QPointer<QDialog> m_nativePairingDialog;
     muse::midi::MidiDeviceID m_usbMidiSource;
+    std::string m_lastUsbMidiPortName;
     ActiveUsbKind m_activeUsbKind = ActiveUsbKind::None;
     quint16 m_usbmuxJammerPort = DEFAULT_USBMUX_JAMMER_PORT;
     int m_usbmuxRetryIntervalMs = USBMUX_RETRY_INTERVAL_MS;

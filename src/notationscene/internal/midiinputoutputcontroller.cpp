@@ -94,6 +94,7 @@ void MidiInputOutputController::init()
             QSettings settings;
             settings.setValue(QStringLiteral("jammer/explicitlyDisconnected"), false);
         }
+        m_lastUsbMidiPortName.clear();
         resetNativeLink(QString(), /*notify*/ false);
         m_nativeLinkEnabled = true;
         startNativeLink();
@@ -104,6 +105,7 @@ void MidiInputOutputController::init()
             QSettings settings;
             settings.setValue(QStringLiteral("jammer/explicitlyDisconnected"), true);
         }
+        m_lastUsbMidiPortName.clear();
         resetNativeLink(QString(), /*notify*/ false);
     });
 
@@ -151,6 +153,7 @@ void MidiInputOutputController::init()
         });
 
         midiConfiguration()->midiInputDeviceIdChanged().onNotify(this, [this]() {
+            m_lastUsbMidiPortName.clear();
             if (m_usbMidiOutboundRouter) {
                 m_usbMidiOutboundRouter->reset();
             }
@@ -234,16 +237,105 @@ MidiDeviceID MidiInputOutputController::automaticAndroidInput(const MidiDeviceLi
     return candidate;
 }
 
+MidiDeviceID MidiInputOutputController::findDeviceIdByName(const MidiDeviceList& devices, const std::string& deviceName)
+{
+    if (deviceName.empty()) {
+        return {};
+    }
+
+    for (const MidiDevice& device : devices) {
+        if (device.id.empty() || device.id == NONE_DEVICE_ID) {
+            continue;
+        }
+        if (device.name == deviceName) {
+            return device.id;
+        }
+    }
+
+    return {};
+}
+
+std::optional<MidiDeviceID> MidiInputOutputController::selectConnectionDeviceId(
+    const MidiDeviceID& preferredDeviceId,
+    const MidiDeviceID& currentDeviceId,
+    const MidiDeviceList& availableDevices)
+{
+    auto containsDevice = [](const MidiDeviceList& devices, const MidiDeviceID& deviceId) {
+        for (const MidiDevice& device : devices) {
+            if (device.id == deviceId) {
+                return true;
+            }
+        }
+
+        return false;
+    };
+
+    if (!preferredDeviceId.empty() && containsDevice(availableDevices, preferredDeviceId)) {
+        if (preferredDeviceId == currentDeviceId) {
+            return std::nullopt;
+        }
+        return preferredDeviceId;
+    }
+
+    if (preferredDeviceId == NONE_DEVICE_ID) {
+        if (currentDeviceId == NONE_DEVICE_ID) {
+            return std::nullopt;
+        }
+        return MidiDeviceID(NONE_DEVICE_ID);
+    }
+
+    if (!currentDeviceId.empty() && currentDeviceId != NONE_DEVICE_ID && containsDevice(availableDevices, currentDeviceId)) {
+        return std::nullopt;
+    }
+
+    MidiDeviceID deviceId;
+    for (const MidiDevice& device : availableDevices) {
+        if (device.id.empty() || device.id == NONE_DEVICE_ID) {
+            continue;
+        }
+        deviceId = device.id;
+        break;
+    }
+    if (deviceId.empty()) {
+        deviceId = NONE_DEVICE_ID;
+    }
+
+    if (deviceId == currentDeviceId) {
+        return std::nullopt;
+    }
+
+    return deviceId;
+}
+
 void MidiInputOutputController::checkInputConnection()
 {
     auto preferred = midiConfiguration()->midiInputDeviceId();
     const auto current = midiInPort()->deviceID();
     const auto devices = midiInPort()->availableDevices();
+
+    auto containsDevice = [&devices](const MidiDeviceID& deviceId) {
+        for (const MidiDevice& device : devices) {
+            if (device.id == deviceId) {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    if ((preferred.empty() || (preferred != NONE_DEVICE_ID && !containsDevice(preferred)))
+        && m_usbListenerActive && m_activeUsbKind == ActiveUsbKind::None) {
+        if (!m_lastUsbMidiPortName.empty()) {
+            const auto byName = findDeviceIdByName(devices, m_lastUsbMidiPortName);
+            if (!byName.empty()) {
+                preferred = byName;
+            }
+        }
 #ifdef Q_OS_LINUX
-    if (preferred.empty() && m_usbListenerActive && m_activeUsbKind == ActiveUsbKind::None) {
-        preferred = automaticAndroidInput(devices, current);
-    }
+        if (preferred.empty()) {
+            preferred = automaticAndroidInput(devices, current);
+        }
 #endif
+    }
     checkConnection(preferred, current, devices,
                     [this](const muse::midi::MidiDeviceID& deviceId) {
         return midiInPort()->connect(deviceId);
@@ -265,37 +357,14 @@ void MidiInputOutputController::checkConnection(const muse::midi::MidiDeviceID& 
                                                 const muse::midi::MidiDeviceList& availableDevices,
                                                 const std::function<Ret(const muse::midi::MidiDeviceID&)>& connectCallback)
 {
-    auto containsDevice = [](const MidiDeviceList& devices, const MidiDeviceID& deviceId) {
-        for (const MidiDevice& device : devices) {
-            if (device.id == deviceId) {
-                return true;
-            }
-        }
-
-        return false;
-    };
-
-    if (!preferredDeviceId.empty() && preferredDeviceId != currentDeviceId && containsDevice(availableDevices, preferredDeviceId)) {
-        Ret ret = connectCallback(preferredDeviceId);
-        if (!ret) {
-            LOGW() << "failed connect to device, deviceID: " << preferredDeviceId << ", err: " << ret.text();
-        }
-
+    const std::optional<MidiDeviceID> target = selectConnectionDeviceId(preferredDeviceId, currentDeviceId, availableDevices);
+    if (!target.has_value()) {
         return;
     }
 
-    if (containsDevice(availableDevices, currentDeviceId)) {
-        return;
-    }
-
-    MidiDeviceID deviceId = firstAvailableDeviceId(availableDevices);
-    if (deviceId.empty()) {
-        deviceId = NONE_DEVICE_ID;
-    }
-
-    Ret ret = connectCallback(deviceId);
+    Ret ret = connectCallback(*target);
     if (!ret) {
-        LOGW() << "failed connect to device, deviceID: " << deviceId << ", err: " << ret.text();
+        LOGW() << "failed connect to device, deviceID: " << *target << ", err: " << ret.text();
     }
 }
 
@@ -350,6 +419,14 @@ void MidiInputOutputController::onMidiSysExReceived(const muse::midi::tick_t tic
         return;
     }
 
+    const MidiDeviceID currentSourceId = midiInPort()->deviceID();
+    for (const MidiDevice& device : midiInPort()->availableDevices()) {
+        if (device.id == currentSourceId && !device.name.empty() && device.id != NONE_DEVICE_ID) {
+            m_lastUsbMidiPortName = device.name;
+            break;
+        }
+    }
+
     // Jammer retries discovery until we reply. During startup the MIDI port
     // can be ready before the score. Replying then would invite a snapshot
     // that we cannot apply and leave a warning over the newly opened staff.
@@ -375,19 +452,6 @@ void MidiInputOutputController::onMidiSysExReceived(const muse::midi::tick_t tic
             m_transportController->notifyUsbCableUnplugged();
         }
     }
-}
-
-muse::midi::MidiDeviceID MidiInputOutputController::firstAvailableDeviceId(const muse::midi::MidiDeviceList& devices) const
-{
-    for (const muse::midi::MidiDevice& device : devices) {
-        if (device.id == muse::midi::NONE_DEVICE_ID) {
-            continue;
-        }
-
-        return device.id;
-    }
-
-    return muse::midi::MidiDeviceID();
 }
 
 namespace {
