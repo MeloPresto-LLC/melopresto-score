@@ -96,6 +96,25 @@ fn pairing_io_refuses_an_expired_attempt() {
 }
 
 #[test]
+fn dropping_a_paired_stream_reports_a_peer_disconnect() {
+    let (mut host, jammer) = paired_link();
+    drop(jammer);
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        assert!(Instant::now() < deadline);
+        let reply = host.poll();
+        if reply["state"] == "waiting" {
+            thread::yield_now();
+            continue;
+        }
+        assert_eq!(reply["state"], "error");
+        assert_eq!(reply["peer_disconnected"], true);
+        assert!(host.session.is_none());
+        break;
+    }
+}
+
+#[test]
 fn coalesced_commands_are_delivered_in_order_before_a_size_error() {
     let (mut host, mut jammer) = paired_link();
     jammer.write_all(&[0, 1, 7, 0, 0, 0, 1, 9, 1, 1]).unwrap();
@@ -110,6 +129,7 @@ fn coalesced_commands_are_delivered_in_order_before_a_size_error() {
             "frame" => frames.push(reply["bytes"].clone()),
             "error" => {
                 assert!(reply["message"].as_str().unwrap().contains("oversized"));
+                assert_eq!(reply["peer_disconnected"], false);
                 break;
             }
             _ => panic!("unexpected link state"),

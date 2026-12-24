@@ -777,7 +777,16 @@ impl Host {
                 Err(error) => {
                     session.failed = true;
                     self.session = None;
-                    return json!({"state":"error","message":error.to_string(),"protocol_version":LINK_PROTOCOL_VERSION});
+                    // Keep a peer disconnect distinct from protocol, idle and pairing failures.
+                    let peer_disconnected = matches!(&error, LinkError::Io(e) if matches!(
+                        e.kind(),
+                        io::ErrorKind::UnexpectedEof
+                            | io::ErrorKind::ConnectionReset
+                            | io::ErrorKind::ConnectionAborted
+                            | io::ErrorKind::BrokenPipe
+                    ));
+                    return json!({"state":"error","message":error.to_string(),
+                        "peer_disconnected":peer_disconnected,"protocol_version":LINK_PROTOCOL_VERSION});
                 }
             }
         }

@@ -759,10 +759,21 @@ void MidiInputOutputController::pollPrivateNativeLink()
         }
         if (state == QStringLiteral("error")) {
             const bool wasUsb = (m_activeUsbKind == ActiveUsbKind::Usbmux);
+            // Reselecting USB in Jammer replaces its loopback listener. Only
+            // retry a dropped, verified stream, never a rejected handshake.
+            const bool retryUsb = wasUsb && m_nativeStaffConfirmed && m_nativeLinkEnabled
+                                  && reply.value(QStringLiteral("peer_disconnected")).toBool();
             const QString msg = reply.value("message").toString(QStringLiteral("The private Jammer link stopped."));
             resetNativeLink(msg, /*notify*/ !wasUsb);
             if (m_transportController) {
-                if (wasUsb) {
+                if (retryUsb) {
+                    m_transportController->notifyUsbCableUnplugged();
+                    if (m_transportController->usbListenerPermitted()) {
+                        m_nativeLinkEnabled = true;
+                        m_usbListenerActive = true;
+                        scheduleUsbmuxRetry();
+                    }
+                } else if (wasUsb) {
                     m_transportController->notifyUsbTransportError(QStringLiteral("usbmux.daemon-not-reachable"));
                 } else {
                     m_transportController->notifyWifiDropped();
