@@ -94,6 +94,9 @@ public:
     /// any output device that is no longer present.
     void handleOutputDevicesChanged(const muse::midi::MidiDeviceList& availableOutputDevices);
 
+    /// Best effort at clean teardown. Never acquire a new port or queue a late write.
+    bool sendGoodbye(JammerTransportController& transport);
+
     /// Clears all pending outbound chunks, stops the pacing timer, and
     /// disconnects any dedicated output port.
     void reset();
@@ -117,6 +120,7 @@ private:
     muse::midi::IMidiOutPort* m_activeSharedOutPort = nullptr;
     std::deque<PendingSysEx> m_pendingQueue;
     QTimer m_paceTimer;
+    muse::midi::MidiDeviceID m_lastReplyDevice;
     bool m_hasSentOnce = false;
     Clock::time_point m_lastSendTime {};
 };

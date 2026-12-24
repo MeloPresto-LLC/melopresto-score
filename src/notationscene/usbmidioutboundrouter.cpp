@@ -167,11 +167,36 @@ void UsbMidiOutboundRouter::handleOutputDevicesChanged(const muse::midi::MidiDev
     }
 }
 
+bool UsbMidiOutboundRouter::sendGoodbye(JammerTransportController& transport)
+{
+    // A timer cannot flush after the application event loop exits. Only send on
+    // the established route, between messages and outside the minimum gap.
+    if (m_lastReplyDevice.empty() || !m_pendingQueue.empty()
+        || m_nowFn() - m_lastSendTime < std::chrono::milliseconds(MIN_INTER_MESSAGE_GAP_MS)) {
+        return false;
+    }
+    auto* port = m_dedicatedOutPort && m_dedicatedOutPort->isConnected()
+                 ? m_dedicatedOutPort.get() : m_activeSharedOutPort;
+    if (!port || !port->isConnected() || port->deviceID() != m_lastReplyDevice) {
+        return false;
+    }
+    const auto frames = transport.encodeUsbMidiSysEx(QStringLiteral("Control"), QByteArrayLiteral("bye"));
+    if (frames.size() != 1 || frames.first().isEmpty()) {
+        return false;
+    }
+    const auto& frame = frames.first();
+    const auto* begin = reinterpret_cast<const uint8_t*>(frame.constData());
+    m_lastReplyDevice.clear();
+    m_lastSendTime = m_nowFn();
+    return static_cast<bool>(port->sendSysEx(std::vector<uint8_t>(begin, begin + frame.size())));
+}
+
 void UsbMidiOutboundRouter::reset()
 {
     m_paceTimer.stop();
     m_pendingQueue.clear();
     m_activeSharedOutPort = nullptr;
+    m_lastReplyDevice.clear();
     m_hasSentOnce = false;
     if (m_dedicatedOutPort) {
         if (m_dedicatedOutPort->isConnected()) {
@@ -283,6 +308,7 @@ void UsbMidiOutboundRouter::drainQueue(bool* outImmediateSendFailed)
     }
 
     const muse::Ret ret = targetPort->sendSysEx(item.bytes);
+    m_lastReplyDevice = ret ? item.targetDeviceId : muse::midi::MidiDeviceID();
     m_hasSentOnce = true;
     m_lastSendTime = m_nowFn();
     if (!ret) {

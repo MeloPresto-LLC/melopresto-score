@@ -441,6 +441,34 @@ TEST(JammerTransportControllerTests, RoutesOutboundHelloAckToMatchedOutputByName
     EXPECT_EQ(reassembled, helloAck);
 }
 
+TEST(JammerTransportControllerTests, CleanUsbCloseSendsOneControlGoodbyeOnTheVerifiedRoute)
+{
+    using namespace muse::midi;
+    JammerTransportController controller;
+    controller.initializeSession(QStringLiteral("android-end"), JammerTransportController::PhoneKind::Android);
+    controller.selectTransport(JammerTransportController::Transport::Usb);
+    const MidiDeviceList ports { { "16:0", "SAMSUNG_Android" } };
+    SpyMidiOutPort shared(ports);
+    ASSERT_TRUE(shared.connect("16:0"));
+    auto now = UsbMidiOutboundRouter::Clock::now();
+    UsbMidiOutboundRouter router({}, [&now]() { return now; });
+    EXPECT_FALSE(router.sendGoodbye(controller));
+    ASSERT_EQ(router.sendUmpReply(controller, QByteArray::fromHex("30007E7F"), "16:0", ports, &shared),
+              UsbMidiOutboundRouter::RouteOutcome::SentOrQueued);
+    EXPECT_FALSE(router.sendGoodbye(controller));
+    now += std::chrono::milliseconds(UsbMidiOutboundRouter::MIN_INTER_MESSAGE_GAP_MS);
+    ASSERT_TRUE(router.sendGoodbye(controller));
+    EXPECT_FALSE(router.sendGoodbye(controller));
+    ASSERT_EQ(shared.sentSysEx.size(), 2u);
+    const auto& data = shared.sentSysEx.back().bytes;
+    const QByteArray wire(reinterpret_cast<const char*>(data.data()), static_cast<qsizetype>(data.size()));
+    QString kind;
+    QByteArray payload;
+    ASSERT_TRUE(controller.pushUsbMidiSysEx(wire, &kind, &payload));
+    EXPECT_EQ(kind, QStringLiteral("Control"));
+    EXPECT_EQ(payload, QByteArrayLiteral("bye"));
+}
+
 TEST(JammerTransportControllerTests, DoesNotHijackSharedOutputConnectedToUnrelatedSynth)
 {
     using namespace muse::midi;
