@@ -41,6 +41,8 @@
 #include "engraving/melo/melointerchange.h"
 #include "engraving/tests/utils/scorerw.h"
 #include "framework/accessibility/iaccessibilitycontroller.h"
+#include "midi/imidiconfiguration.h"
+#include "midi/imidiinport.h"
 #include "midi/imidioutport.h"
 #include "midi/midierrors.h"
 #include "modularity/ioc.h"
@@ -398,6 +400,237 @@ TEST(JammerTransportControllerTests, AndroidInputReplacesOnlyAnAutomaticLoopback
     ports.push_back({ "3:32:0", "Android USB Peripheral Port" });
     EXPECT_TRUE(choose(ports, "0:14:0").empty());
     EXPECT_TRUE(choose({}, "").empty());
+}
+
+namespace {
+class FakeMidiConfiguration : public muse::midi::IMidiConfiguration
+{
+public:
+    bool midiPortIsAvalaible() const override { return true; }
+    bool useRemoteControl() const override { return false; }
+    void setUseRemoteControl(bool) override {}
+    muse::async::Channel<bool> useRemoteControlChanged() const override { return m_useRemoteControlChanged; }
+    muse::midi::MidiDeviceID midiInputDeviceId() const override { return m_inputDeviceId; }
+    void setMidiInputDeviceId(const muse::midi::MidiDeviceID& id) override
+    {
+        m_inputDeviceId = id;
+        m_inputDeviceIdChanged.notify();
+    }
+
+    muse::async::Notification midiInputDeviceIdChanged() const override { return m_inputDeviceIdChanged; }
+    muse::midi::MidiDeviceID midiOutputDeviceId() const override { return m_outputDeviceId; }
+    void setMidiOutputDeviceId(const muse::midi::MidiDeviceID& id) override
+    {
+        m_outputDeviceId = id;
+        m_outputDeviceIdChanged.notify();
+    }
+
+    muse::async::Notification midiOutputDeviceIdChanged() const override { return m_outputDeviceIdChanged; }
+    bool useMIDI20Output() const override { return false; }
+    void setUseMIDI20Output(bool) override {}
+    muse::async::Channel<bool> useMIDI20OutputChanged() const override { return m_useMidi20Changed; }
+
+    muse::midi::MidiDeviceID m_inputDeviceId;
+    muse::midi::MidiDeviceID m_outputDeviceId = muse::midi::NONE_DEVICE_ID;
+    muse::async::Channel<bool> m_useRemoteControlChanged;
+    muse::async::Notification m_inputDeviceIdChanged;
+    muse::async::Notification m_outputDeviceIdChanged;
+    muse::async::Channel<bool> m_useMidi20Changed;
+};
+
+class FakeMidiInPort : public muse::midi::IMidiInPort
+{
+public:
+    explicit FakeMidiInPort(muse::midi::MidiDeviceList devices = {})
+        : m_devices(std::move(devices))
+    {
+    }
+
+    muse::midi::MidiDeviceList availableDevices() const override { return m_devices; }
+    muse::async::Notification availableDevicesChanged() const override { return m_availableDevicesChanged; }
+
+    muse::Ret connect(const muse::midi::MidiDeviceID& deviceID) override
+    {
+        connectCalls.push_back(deviceID);
+        m_deviceID = deviceID;
+        m_connected = !deviceID.empty() && deviceID != muse::midi::NONE_DEVICE_ID;
+        m_deviceChanged.notify();
+        return muse::Ret(true);
+    }
+
+    void disconnect() override
+    {
+        m_connected = false;
+        m_deviceID.clear();
+    }
+
+    bool isConnected() const override { return m_connected; }
+    muse::midi::MidiDeviceID deviceID() const override { return m_deviceID; }
+    muse::async::Notification deviceChanged() const override { return m_deviceChanged; }
+    muse::async::Channel<muse::midi::tick_t, muse::midi::Event> eventReceived() const override { return m_eventReceived; }
+    muse::async::Channel<muse::midi::tick_t, std::vector<uint8_t> > sysExReceived() const override { return m_sysExReceived; }
+
+    void setDevicesAndNotify(muse::midi::MidiDeviceList devices)
+    {
+        m_devices = std::move(devices);
+        bool connectedStillPresent = false;
+        for (const auto& device : m_devices) {
+            if (device.id == m_deviceID) {
+                connectedStillPresent = true;
+                break;
+            }
+        }
+        if (!connectedStillPresent && m_connected) {
+            disconnect();
+        }
+        m_availableDevicesChanged.notify();
+    }
+
+    void emitSysEx(const QByteArray& bytes)
+    {
+        const auto* begin = reinterpret_cast<const uint8_t*>(bytes.constData());
+        m_sysExReceived.send(0, std::vector<uint8_t>(begin, begin + bytes.size()));
+    }
+
+    std::vector<muse::midi::MidiDeviceID> connectCalls;
+
+private:
+    muse::midi::MidiDeviceList m_devices;
+    muse::midi::MidiDeviceID m_deviceID;
+    bool m_connected = false;
+    muse::async::Notification m_availableDevicesChanged;
+    muse::async::Notification m_deviceChanged;
+    muse::async::Channel<muse::midi::tick_t, muse::midi::Event> m_eventReceived;
+    muse::async::Channel<muse::midi::tick_t, std::vector<uint8_t> > m_sysExReceived;
+};
+
+struct ScopedReplugMidiEnv {
+    ScopedReplugMidiEnv(muse::midi::MidiDeviceList initialIn, muse::midi::MidiDeviceList initialOut)
+        : config(std::make_shared<FakeMidiConfiguration>())
+        , inPort(std::make_shared<FakeMidiInPort>(std::move(initialIn)))
+        , outPort(std::make_shared<SpyMidiOutPort>(std::move(initialOut)))
+    {
+        muse::modularity::globalIoc()->registerExport<muse::midi::IMidiConfiguration>("jammer_replug_test_cfg", config);
+        muse::modularity::ioc(muse::modularity::globalCtx())
+        ->registerExport<muse::midi::IMidiInPort>("jammer_replug_test_in", inPort);
+        muse::modularity::ioc(muse::modularity::globalCtx())
+        ->registerExport<muse::midi::IMidiOutPort>("jammer_replug_test_out", outPort);
+    }
+
+    ~ScopedReplugMidiEnv()
+    {
+        muse::modularity::ioc(muse::modularity::globalCtx())->unregister<muse::midi::IMidiOutPort>("jammer_replug_test_out");
+        muse::modularity::ioc(muse::modularity::globalCtx())->unregister<muse::midi::IMidiInPort>("jammer_replug_test_in");
+        muse::modularity::globalIoc()->unregister<muse::midi::IMidiConfiguration>("jammer_replug_test_cfg");
+    }
+
+    std::shared_ptr<FakeMidiConfiguration> config;
+    std::shared_ptr<FakeMidiInPort> inPort;
+    std::shared_ptr<SpyMidiOutPort> outPort;
+};
+}
+
+TEST(JammerTransportControllerTests, SelectConnectionDeviceIdRecoversFromNoneDeviceAndRespectsExplicitNoDevice)
+{
+    using namespace muse::midi;
+    const MidiDeviceList onlyNone { { NONE_DEVICE_ID, "No device" } };
+    const MidiDeviceList withPhone { { NONE_DEVICE_ID, "No device" }, { "0:1:103", "MIDI function" } };
+
+    // Default preference (""): after unplug fell back to NONE_DEVICE_ID ("-1"),
+    // replug must connect to the newly enumerated port instead of staying stuck on "-1".
+    EXPECT_EQ(MidiInputOutputController::selectConnectionDeviceId("", NONE_DEVICE_ID, withPhone),
+              std::optional<MidiDeviceID>("0:1:103"));
+    EXPECT_EQ(MidiInputOutputController::selectConnectionDeviceId("", NONE_DEVICE_ID, onlyNone),
+              std::nullopt);
+
+    // Explicit "No device" preference must never be overridden on replug.
+    EXPECT_EQ(MidiInputOutputController::selectConnectionDeviceId(NONE_DEVICE_ID, NONE_DEVICE_ID, withPhone),
+              std::nullopt);
+
+    // Active real device stays connected when still present.
+    EXPECT_EQ(MidiInputOutputController::selectConnectionDeviceId("", "0:1:103", withPhone),
+              std::nullopt);
+}
+
+TEST(JammerTransportControllerTests, WinMmReplugReopensJammerPortByNameAfterNoneDeviceFallback)
+{
+    using namespace muse::midi;
+    QSettings settings;
+    const bool hadPrefs = settings.contains(QStringLiteral("jammer/transportPreferences"));
+    const QVariant prevPrefs = settings.value(QStringLiteral("jammer/transportPreferences"));
+    const bool hadDisconnected = settings.contains(QStringLiteral("jammer/explicitlyDisconnected"));
+    const QVariant prevDisconnected = settings.value(QStringLiteral("jammer/explicitlyDisconnected"));
+    settings.setValue(QStringLiteral("jammer/transportPreferences"), QStringLiteral("{}"));
+    settings.setValue(QStringLiteral("jammer/explicitlyDisconnected"), true);
+
+    ScopedReplugMidiEnv env(
+        { { NONE_DEVICE_ID, "No device" }, { "0:1:103", "MIDI function" } },
+        { { NONE_DEVICE_ID, "No device" }, { "1:1:102", "MIDI function" } });
+
+    {
+        MidiInputOutputController controller(muse::modularity::globalCtx());
+        controller.setUsbmuxProbeForTest([](quint16) {
+            return QJsonObject {
+                { QStringLiteral("ok"), false },
+                { QStringLiteral("code"), QStringLiteral("usbmux.cable-not-detected") },
+            };
+        });
+        controller.init();
+
+        ASSERT_EQ(env.inPort->deviceID(), "0:1:103");
+        ASSERT_TRUE(env.inPort->isConnected());
+
+        controller.transportController()->initializeSession(QStringLiteral("win-replug-test"),
+                                                            JammerTransportController::PhoneKind::Android,
+                                                            QStringLiteral("{}"),
+                                                            QStringLiteral("Windows"),
+                                                            /*autoStartSavedUsb*/ false);
+        controller.transportController()->selectTransport(JammerTransportController::Transport::Usb);
+
+        // A ScoreWire SysEx frame identifies "MIDI function" as the Jammer port.
+        const QList<QByteArray> frames = encodeScoreWireSysEx(QStringLiteral("UmpStream"), 1, QByteArray::fromHex("30007E7F"));
+        ASSERT_EQ(frames.size(), 1);
+        env.inPort->emitSysEx(frames[0]);
+
+        // Unplug: only NONE_DEVICE_ID remains, so WinMM falls back to "-1".
+        env.inPort->setDevicesAndNotify({ { NONE_DEVICE_ID, "No device" } });
+        EXPECT_EQ(env.inPort->deviceID(), NONE_DEVICE_ID);
+        EXPECT_FALSE(env.inPort->isConnected());
+
+        // Replug: port re-enumerates alone as 0:1:103 -> must recover from "-1".
+        env.inPort->setDevicesAndNotify({ { NONE_DEVICE_ID, "No device" }, { "0:1:103", "MIDI function" } });
+        EXPECT_EQ(env.inPort->deviceID(), "0:1:103");
+        EXPECT_TRUE(env.inPort->isConnected());
+
+        // Unplug again while another MIDI keyboard remains attached, then replug
+        // Jammer under a different WinMM device index -> must reopen "MIDI function" by name.
+        env.inPort->setDevicesAndNotify({ { NONE_DEVICE_ID, "No device" }, { "0:1:200", "USB MIDI Keyboard" } });
+        EXPECT_EQ(env.inPort->deviceID(), "0:1:200");
+        EXPECT_TRUE(env.inPort->isConnected());
+
+        env.inPort->setDevicesAndNotify({ { NONE_DEVICE_ID, "No device" },
+                                            { "0:1:200", "USB MIDI Keyboard" },
+                                            { "1:1:103", "MIDI function" } });
+        EXPECT_EQ(env.inPort->deviceID(), "1:1:103");
+        EXPECT_TRUE(env.inPort->isConnected());
+
+        // Explicit "No device" preference is respected on replug.
+        env.config->setMidiInputDeviceId(NONE_DEVICE_ID);
+        EXPECT_EQ(env.inPort->deviceID(), NONE_DEVICE_ID);
+        env.inPort->setDevicesAndNotify({ { NONE_DEVICE_ID, "No device" }, { "2:1:103", "MIDI function" } });
+        EXPECT_EQ(env.inPort->deviceID(), NONE_DEVICE_ID);
+    }
+
+    if (hadPrefs) {
+        settings.setValue(QStringLiteral("jammer/transportPreferences"), prevPrefs);
+    } else {
+        settings.remove(QStringLiteral("jammer/transportPreferences"));
+    }
+    if (hadDisconnected) {
+        settings.setValue(QStringLiteral("jammer/explicitlyDisconnected"), prevDisconnected);
+    } else {
+        settings.remove(QStringLiteral("jammer/explicitlyDisconnected"));
+    }
 }
 
 TEST(JammerTransportControllerTests, RoutesOutboundHelloAckToMatchedOutputByNameWithDifferentIds)

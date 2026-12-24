@@ -36,9 +36,9 @@
 #include "log.h"
 
 struct muse::midi::WinMidiInPort::Win {
-    HMIDIIN midiIn;
+    HMIDIIN midiIn = nullptr;
     int deviceID = -1;
-    MIDIHDR header;
+    MIDIHDR header {};
     std::vector<uint8_t> buffer;
     std::mutex sysExMutex;
     SysExAccumulator sysEx;
@@ -202,7 +202,9 @@ Ret WinMidiInPort::connect(const MidiDeviceID& deviceID)
                                       CALLBACK_FUNCTION | MIDI_IO_STATUS);
 
         if (openRes != MMSYSERR_NOERROR) {
-            return make_ret(Err::MidiFailedConnect, "failed open port, error: " + wmidi_prv::errorString(ret));
+            m_win->midiIn = nullptr;
+            m_win->deviceID = -1;
+            return make_ret(Err::MidiFailedConnect, "failed open port, error: " + wmidi_prv::errorString(openRes));
         }
 
         m_deviceID = deviceID;
@@ -246,7 +248,7 @@ void WinMidiInPort::disconnect()
 
 bool WinMidiInPort::isConnected() const
 {
-    return !m_deviceID.empty();
+    return m_win && m_win->midiIn != nullptr && !m_deviceID.empty() && m_deviceID != NONE_DEVICE_ID;
 }
 
 MidiDeviceID WinMidiInPort::deviceID() const
