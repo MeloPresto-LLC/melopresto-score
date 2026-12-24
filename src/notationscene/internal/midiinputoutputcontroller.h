@@ -71,6 +71,10 @@ public:
 
     void init();
 
+    // A virtual loopback can precede the phone in the ALSA enumeration.
+    static muse::midi::MidiDeviceID automaticAndroidInput(const muse::midi::MidiDeviceList& devices,
+                                                        const muse::midi::MidiDeviceID& current);
+
     /// Opt-in only: nothing listens for Jammer until
     /// this is explicitly turned on, and it is off by default. Safe to call
     /// repeatedly with the same value.
@@ -151,6 +155,7 @@ private:
     quint64 m_nativeTransportHandle = 0;
     INotationMidiInputPtr m_nativeNotationInput;
     QPointer<QDialog> m_nativePairingDialog;
+    muse::midi::MidiDeviceID m_usbMidiSource;
     ActiveUsbKind m_activeUsbKind = ActiveUsbKind::None;
     quint16 m_usbmuxJammerPort = DEFAULT_USBMUX_JAMMER_PORT;
     int m_usbmuxRetryIntervalMs = USBMUX_RETRY_INTERVAL_MS;

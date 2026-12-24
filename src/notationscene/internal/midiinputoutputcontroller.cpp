@@ -139,9 +139,11 @@ void MidiInputOutputController::init()
 
     if (midiConfiguration() && midiConfiguration()->midiPortIsAvalaible()) {
         midiInPort()->availableDevicesChanged().onNotify(this, [this]() {
-            const bool wasConnected = midiInPort()->isConnected();
+            // ALSA can already have disconnected the vanished port before notifying us.
+            // A fallback connection must not inherit the old phone's verified state.
             checkInputConnection();
-            if (m_transportController && m_activeUsbKind == ActiveUsbKind::UsbMidi && wasConnected && !midiInPort()->isConnected()) {
+            if (m_transportController && m_activeUsbKind == ActiveUsbKind::UsbMidi
+                && (!midiInPort()->isConnected() || midiInPort()->deviceID() != m_usbMidiSource)) {
                 closeNativeSessionOnly();
                 m_transportController->resetUsbMidiReassembler();
                 m_transportController->notifyUsbCableUnplugged();
@@ -194,19 +196,55 @@ void MidiInputOutputController::init()
         QSettings settings;
         const QString savedPrefs = settings.value(QStringLiteral("jammer/transportPreferences"), QStringLiteral("{}")).toString();
         const bool explicitlyDisconnected = settings.value(QStringLiteral("jammer/explicitlyDisconnected"), false).toBool();
+        auto phone = JammerTransportController::PhoneKind::Iphone;
+#ifdef Q_OS_LINUX
+        if (midiConfiguration() && midiConfiguration()->midiPortIsAvalaible() && midiInPort()) {
+            const auto devices = midiInPort()->availableDevices();
+            const auto candidate = automaticAndroidInput(devices, midiInPort()->deviceID());
+            const auto preferred = midiConfiguration()->midiInputDeviceId();
+            if (!candidate.empty() && (preferred.empty() || preferred == candidate)) {
+                phone = JammerTransportController::PhoneKind::Android;
+            }
+        }
+#endif
         m_transportController->initializeSession(QStringLiteral("default"),
-                                                 JammerTransportController::PhoneKind::Iphone,
+                                                 phone,
                                                  savedPrefs,
                                                  QString(),
                                                  /*autoStartSavedUsb*/ !explicitlyDisconnected);
     }
 }
 
+MidiDeviceID MidiInputOutputController::automaticAndroidInput(const MidiDeviceList& devices, const MidiDeviceID& current)
+{
+    MidiDeviceID candidate;
+    for (const auto& device : devices) {
+        if (device.id.empty() || device.id == NONE_DEVICE_ID) {
+            continue;
+        }
+        if (device.name.find("Android") != std::string::npos) {
+            if (!candidate.empty()) {
+                return {}; // Never guess between phones.
+            }
+            candidate = device.id;
+        } else if (device.id == current && device.name != "Midi Through" && device.name != "MIDI Through") {
+            return {}; // Preserve an active instrument.
+        }
+    }
+    return candidate;
+}
+
 void MidiInputOutputController::checkInputConnection()
 {
-    checkConnection(midiConfiguration()->midiInputDeviceId(),
-                    midiInPort()->deviceID(),
-                    midiInPort()->availableDevices(),
+    auto preferred = midiConfiguration()->midiInputDeviceId();
+    const auto current = midiInPort()->deviceID();
+    const auto devices = midiInPort()->availableDevices();
+#ifdef Q_OS_LINUX
+    if (preferred.empty() && m_usbListenerActive && m_activeUsbKind == ActiveUsbKind::None) {
+        preferred = automaticAndroidInput(devices, current);
+    }
+#endif
+    checkConnection(preferred, current, devices,
                     [this](const muse::midi::MidiDeviceID& deviceId) {
         return midiInPort()->connect(deviceId);
     });
@@ -312,6 +350,14 @@ void MidiInputOutputController::onMidiSysExReceived(const muse::midi::tick_t tic
         return;
     }
 
+    // Jammer retries discovery until we reply. During startup the MIDI port
+    // can be ready before the score. Replying then would invite a snapshot
+    // that we cannot apply and leave a warning over the newly opened staff.
+    if (!m_nativeHandle && (!globalContext() || !globalContext()->currentNotation())) {
+        return;
+    }
+
+    m_usbMidiSource = midiInPort()->deviceID();
     m_activeUsbKind = ActiveUsbKind::UsbMidi;
     stopUsbmuxRetryTimer();
     if (kind == QStringLiteral("UmpStream")) {
@@ -728,10 +774,21 @@ void MidiInputOutputController::pollPrivateNativeLink()
         }
         if (state == QStringLiteral("error")) {
             const bool wasUsb = (m_activeUsbKind == ActiveUsbKind::Usbmux);
+            // Reselecting USB in Jammer replaces its loopback listener. Only
+            // retry a dropped, verified stream, never a rejected handshake.
+            const bool retryUsb = wasUsb && m_nativeStaffConfirmed && m_nativeLinkEnabled
+                                  && reply.value(QStringLiteral("peer_disconnected")).toBool();
             const QString msg = reply.value("message").toString(QStringLiteral("The private Jammer link stopped."));
             resetNativeLink(msg, /*notify*/ !wasUsb);
             if (m_transportController) {
-                if (wasUsb) {
+                if (retryUsb) {
+                    m_transportController->notifyUsbCableUnplugged();
+                    if (m_transportController->usbListenerPermitted()) {
+                        m_nativeLinkEnabled = true;
+                        m_usbListenerActive = true;
+                        scheduleUsbmuxRetry();
+                    }
+                } else if (wasUsb) {
                     m_transportController->notifyUsbTransportError(QStringLiteral("usbmux.daemon-not-reachable"));
                 } else {
                     m_transportController->notifyWifiDropped();
@@ -863,6 +920,7 @@ void MidiInputOutputController::closeNativeSessionOnly()
     if (!m_nativeTransportHandle) {
         m_nativeTimer.stop();
     }
+    m_usbMidiSource.clear();
     m_activeUsbKind = ActiveUsbKind::None;
 }
 
