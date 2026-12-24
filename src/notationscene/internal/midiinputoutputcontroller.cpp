@@ -25,6 +25,7 @@
 #include "engraving/melo/melobridge.h"
 #include "engraving/melo/melo_score_link.h"
 
+#include <QCoreApplication>
 #include <QHostInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -57,6 +58,13 @@ void MidiInputOutputController::init()
 {
     m_transportController = std::make_unique<JammerTransportController>();
     m_usbMidiOutboundRouter = std::make_unique<UsbMidiOutboundRouter>();
+    if (auto* app = QCoreApplication::instance()) {
+        QObject::connect(app, &QCoreApplication::aboutToQuit, m_transportController.get(), [this]() {
+            if (m_activeUsbKind == ActiveUsbKind::UsbMidi && m_nativeStaffConfirmed) {
+                m_usbMidiOutboundRouter->sendGoodbye(*m_transportController);
+            }
+        });
+    }
 
     QObject::connect(m_transportController.get(), &JammerTransportController::preferencesChanged,
                      m_transportController.get(), [](const QString& prefsJson) {
@@ -861,6 +869,10 @@ void MidiInputOutputController::closeNativeSessionOnly()
 void MidiInputOutputController::resetNativeLink(const QString& reason, bool notify)
 {
     stopUsbmuxRetryTimer();
+    // Closing the score can tear down the verified session before aboutToQuit.
+    if (m_activeUsbKind == ActiveUsbKind::UsbMidi && m_nativeStaffConfirmed && m_usbMidiOutboundRouter && m_transportController) {
+        m_usbMidiOutboundRouter->sendGoodbye(*m_transportController);
+    }
     closeNativeSessionOnly();
     if (m_nativeTransportHandle) {
         melo_score_link_close(m_nativeTransportHandle);
