@@ -384,6 +384,20 @@ TEST(JammerTransportControllerTests, EncodesOutboundUmpPayloadAndRoundTripsSingl
     EXPECT_EQ(decoded, multiChunkPayload);
 }
 
+TEST(JammerTransportControllerTests, AndroidInputReplacesOnlyAnAutomaticLoopback)
+{
+    using namespace muse::midi;
+    MidiDeviceList ports { { NONE_DEVICE_ID, "No device" }, { "0:14:0", "MIDI Through" },
+                           { "1:16:0", "SAMSUNG_Android" }, { "2:24:0", "Keyboard" } };
+    const auto choose = MidiInputOutputController::automaticAndroidInput;
+    EXPECT_EQ(choose(ports, "0:14:0"), "1:16:0");
+    EXPECT_EQ(choose(ports, ""), "1:16:0");
+    EXPECT_TRUE(choose(ports, "2:24:0").empty());
+    ports.push_back({ "3:32:0", "Android USB Peripheral Port" });
+    EXPECT_TRUE(choose(ports, "0:14:0").empty());
+    EXPECT_TRUE(choose({}, "").empty());
+}
+
 TEST(JammerTransportControllerTests, RoutesOutboundHelloAckToMatchedOutputByNameWithDifferentIds)
 {
     using namespace muse::midi;

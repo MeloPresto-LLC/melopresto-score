@@ -131,9 +131,11 @@ void MidiInputOutputController::init()
 
     if (midiConfiguration() && midiConfiguration()->midiPortIsAvalaible()) {
         midiInPort()->availableDevicesChanged().onNotify(this, [this]() {
-            const bool wasConnected = midiInPort()->isConnected();
+            // ALSA can already have disconnected the vanished port before notifying us.
+            // A fallback connection must not inherit the old phone's verified state.
             checkInputConnection();
-            if (m_transportController && m_activeUsbKind == ActiveUsbKind::UsbMidi && wasConnected && !midiInPort()->isConnected()) {
+            if (m_transportController && m_activeUsbKind == ActiveUsbKind::UsbMidi
+                && (!midiInPort()->isConnected() || midiInPort()->deviceID() != m_usbMidiSource)) {
                 closeNativeSessionOnly();
                 m_transportController->resetUsbMidiReassembler();
                 m_transportController->notifyUsbCableUnplugged();
@@ -186,19 +188,55 @@ void MidiInputOutputController::init()
         QSettings settings;
         const QString savedPrefs = settings.value(QStringLiteral("jammer/transportPreferences"), QStringLiteral("{}")).toString();
         const bool explicitlyDisconnected = settings.value(QStringLiteral("jammer/explicitlyDisconnected"), false).toBool();
+        auto phone = JammerTransportController::PhoneKind::Iphone;
+#ifdef Q_OS_LINUX
+        if (midiConfiguration() && midiConfiguration()->midiPortIsAvalaible() && midiInPort()) {
+            const auto devices = midiInPort()->availableDevices();
+            const auto candidate = automaticAndroidInput(devices, midiInPort()->deviceID());
+            const auto preferred = midiConfiguration()->midiInputDeviceId();
+            if (!candidate.empty() && (preferred.empty() || preferred == candidate)) {
+                phone = JammerTransportController::PhoneKind::Android;
+            }
+        }
+#endif
         m_transportController->initializeSession(QStringLiteral("default"),
-                                                 JammerTransportController::PhoneKind::Iphone,
+                                                 phone,
                                                  savedPrefs,
                                                  QString(),
                                                  /*autoStartSavedUsb*/ !explicitlyDisconnected);
     }
 }
 
+MidiDeviceID MidiInputOutputController::automaticAndroidInput(const MidiDeviceList& devices, const MidiDeviceID& current)
+{
+    MidiDeviceID candidate;
+    for (const auto& device : devices) {
+        if (device.id.empty() || device.id == NONE_DEVICE_ID) {
+            continue;
+        }
+        if (device.name.find("Android") != std::string::npos) {
+            if (!candidate.empty()) {
+                return {}; // Never guess between phones.
+            }
+            candidate = device.id;
+        } else if (device.id == current && device.name != "MIDI Through") {
+            return {}; // Preserve an active instrument.
+        }
+    }
+    return candidate;
+}
+
 void MidiInputOutputController::checkInputConnection()
 {
-    checkConnection(midiConfiguration()->midiInputDeviceId(),
-                    midiInPort()->deviceID(),
-                    midiInPort()->availableDevices(),
+    auto preferred = midiConfiguration()->midiInputDeviceId();
+    const auto current = midiInPort()->deviceID();
+    const auto devices = midiInPort()->availableDevices();
+#ifdef Q_OS_LINUX
+    if (preferred.empty() && m_usbListenerActive && m_activeUsbKind == ActiveUsbKind::None) {
+        preferred = automaticAndroidInput(devices, current);
+    }
+#endif
+    checkConnection(preferred, current, devices,
                     [this](const muse::midi::MidiDeviceID& deviceId) {
         return midiInPort()->connect(deviceId);
     });
@@ -304,6 +342,7 @@ void MidiInputOutputController::onMidiSysExReceived(const muse::midi::tick_t tic
         return;
     }
 
+    m_usbMidiSource = midiInPort()->deviceID();
     m_activeUsbKind = ActiveUsbKind::UsbMidi;
     stopUsbmuxRetryTimer();
     if (kind == QStringLiteral("UmpStream")) {
@@ -855,6 +894,7 @@ void MidiInputOutputController::closeNativeSessionOnly()
     if (!m_nativeTransportHandle) {
         m_nativeTimer.stop();
     }
+    m_usbMidiSource.clear();
     m_activeUsbKind = ActiveUsbKind::None;
 }
 
