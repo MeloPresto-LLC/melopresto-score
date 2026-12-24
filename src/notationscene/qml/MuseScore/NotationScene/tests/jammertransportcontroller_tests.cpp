@@ -391,6 +391,8 @@ TEST(JammerTransportControllerTests, AndroidInputReplacesOnlyAnAutomaticLoopback
                            { "1:16:0", "SAMSUNG_Android" }, { "2:24:0", "Keyboard" } };
     const auto choose = MidiInputOutputController::automaticAndroidInput;
     EXPECT_EQ(choose(ports, "0:14:0"), "1:16:0");
+    ports[1].name = "Midi Through"; // ALSA snd_seq_dummy on Linux
+    EXPECT_EQ(choose(ports, "0:14:0"), "1:16:0");
     EXPECT_EQ(choose(ports, ""), "1:16:0");
     EXPECT_TRUE(choose(ports, "2:24:0").empty());
     ports.push_back({ "3:32:0", "Android USB Peripheral Port" });

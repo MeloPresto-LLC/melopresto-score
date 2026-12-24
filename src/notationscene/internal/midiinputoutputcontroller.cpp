@@ -219,7 +219,7 @@ MidiDeviceID MidiInputOutputController::automaticAndroidInput(const MidiDeviceLi
                 return {}; // Never guess between phones.
             }
             candidate = device.id;
-        } else if (device.id == current && device.name != "MIDI Through") {
+        } else if (device.id == current && device.name != "Midi Through" && device.name != "MIDI Through") {
             return {}; // Preserve an active instrument.
         }
     }
