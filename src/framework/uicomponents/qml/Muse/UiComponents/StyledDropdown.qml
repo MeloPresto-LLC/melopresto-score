@@ -53,7 +53,10 @@ Item {
     property alias dropIcon: mainItem.dropIcon
     property alias label: mainItem.label
 
-    property alias navigation: mainItem.navigation
+    // Deliberately not an alias. With Qt 6.10.3 (the Flatpak runtime) an alias to
+    // mainItem's own alias reads as null here, so any `navigation.…` assignment
+    // aborts creation of the whole enclosing page or dialog.
+    readonly property NavigationControl navigation: mainItem.navigation
 
     property alias isOpened: dropdownLoader.isOpened
     property alias dropdown: dropdownLoader.dropdown

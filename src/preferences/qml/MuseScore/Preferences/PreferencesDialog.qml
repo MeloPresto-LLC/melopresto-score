@@ -40,24 +40,83 @@ StyledDialogView {
     property string currentPageId: ""
     property var params: null
 
-    // Give each page a visual parent and its initial properties together.
-    // Keep pages alive when switching tabs so unapplied edits survive.
-    property var pages: []
+    property QtObject prv: QtObject {
+        property var pagesObjects: (new Map())
+
+        function resolveStackCurrentIndex() {
+            var keys = Object.keys(root.prv.pagesObjects)
+            return keys.indexOf(preferencesModel.currentPageId)
+        }
+
+        function updateStackCurrentIndex() {
+            stack.currentIndex = resolveStackCurrentIndex()
+        }
+    }
 
     Component.onCompleted: {
         preferencesModel.load(root.currentPageId)
-        root.pages = preferencesModel.availablePages().filter(page => Boolean(page.path))
+
+        initPagesObjects()
+
+        prv.updateStackCurrentIndex()
+    }
+
+    function initPagesObjects() {
+        var pages = preferencesModel.availablePages()
+        for (var i in pages) {
+            var pageInfo = pages[i]
+
+            if (!Boolean(pageInfo.path)) {
+                continue
+            }
+
+            var pageComponent = Qt.createComponent("../" + pageInfo.path)
+            if (pageComponent.status === Component.Error) {
+                console.error("Failed to load preferences page component:", pageComponent.errorString())
+                continue
+            }
+
+            var properties = {
+                navigationSection: root.navigationSection,
+                navigationOrderStart: (i + 1) * 100
+            }
+
+            if (root.currentPageId === pageInfo.id) {
+                var params = root.params
+                for (var key in params) {
+                    var value = params[key]
+                    properties[key] = value
+                }
+            }
+
+            var obj = pageComponent.createObject(stack, properties)
+
+            if (!Boolean(obj)) {
+                continue
+            }
+
+            obj.hideRequested.connect(function() {
+                root.hide()
+            })
+
+            root.prv.pagesObjects[pageInfo.id] = obj
+        }
     }
 
     PreferencesModel {
         id: preferencesModel
 
+        onCurrentPageIdChanged: function(currentPageId) {
+            prv.updateStackCurrentIndex()
+        }
+
         onUserAgreesToResetPreferences: {
-            for (let i = 0; i < loaders.count; ++i) {
-                const page = loaders.itemAt(i).item
-                if (page) {
-                    page.reset()
-                }
+            var pages = preferencesModel.availablePages()
+
+            for (var i in pages) {
+                var page = pages[i]
+                var obj = root.prv.pagesObjects[page.id]
+                obj.reset()
             }
 
             Qt.callLater(preferencesModel.resetFactorySettings)
@@ -90,35 +149,7 @@ StyledDialogView {
             SeparatorLine { orientation: Qt.Vertical }
 
             StackLayout {
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                currentIndex: root.pages.findIndex(page => page.id === preferencesModel.currentPageId)
-
-                Repeater {
-                    id: loaders
-                    model: root.pages
-
-                    delegate: Loader {
-                        required property int index
-                        required property var modelData
-
-                        Layout.fillWidth: true
-                        Layout.fillHeight: true
-
-                        Component.onCompleted: {
-                            const initial = {
-                                navigationSection: root.navigationSection,
-                                navigationOrderStart: (index + 1) * 100
-                            }
-                            if (modelData.id === root.currentPageId && root.params) {
-                                Object.assign(initial, root.params)
-                            }
-                            setSource(Qt.resolvedUrl("../" + modelData.path), initial)
-                        }
-
-                        onLoaded: item.hideRequested.connect(function() { root.hide() })
-                    }
-                }
+                id: stack
             }
         }
 
@@ -145,12 +176,13 @@ StyledDialogView {
             onApplyRequested: {
                 preferencesModel.apply()
 
-                let ok = true
-                for (let i = 0; i < loaders.count; ++i) {
-                    const page = loaders.itemAt(i).item
-                    if (page && !page.apply()) {
-                        ok = false
-                    }
+                var ok = true
+                var pages = preferencesModel.availablePages()
+
+                for (var i in pages) {
+                    var page = pages[i]
+                    var obj = root.prv.pagesObjects[page.id]
+                    ok &= obj.apply()
                 }
 
                 if (ok) {
