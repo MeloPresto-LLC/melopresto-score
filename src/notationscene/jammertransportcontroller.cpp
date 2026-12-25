@@ -98,6 +98,25 @@ void JammerTransportController::initializeSession(const QString& deviceKey, Phon
     }
 }
 
+void JammerTransportController::setPhoneKind(PhoneKind phone)
+{
+    ensureSession();
+    if (m_sessionHandle == 0) {
+        return;
+    }
+
+    const QJsonObject reply = callUsbRequest({
+        { QStringLiteral("op"), QStringLiteral("transport_set_phone") },
+        { QStringLiteral("handle"), qint64(m_sessionHandle) },
+        { QStringLiteral("phone"), phoneKindString(phone) },
+    });
+    if (!reply.value(QStringLiteral("ok")).toBool()) {
+        return;
+    }
+
+    applySessionReply(reply.value(QStringLiteral("session")).toObject());
+}
+
 void JammerTransportController::ensureSession()
 {
     if (m_sessionHandle == 0) {
@@ -165,6 +184,7 @@ void JammerTransportController::applySessionReply(const QJsonObject& sessionObje
     const State nextState = parseState(nextStateName);
     const Transport nextSelected = parseTransport(snapshot.value(QStringLiteral("selected_transport")).toString());
     const Transport nextActive = parseTransport(snapshot.value(QStringLiteral("active_transport")).toString());
+    const PhoneKind nextPhone = parsePhoneKind(snapshot.value(QStringLiteral("phone")).toString());
     const bool nextConnecting = snapshot.value(QStringLiteral("connecting")).toBool();
     const bool nextCablePresent = snapshot.value(QStringLiteral("cable_present")).toBool();
     const bool nextUsbOffer = snapshot.value(QStringLiteral("usb_offer")).toBool();
@@ -190,6 +210,7 @@ void JammerTransportController::applySessionReply(const QJsonObject& sessionObje
     const QString nextPreferences = sessionObject.value(QStringLiteral("preferences")).toString();
 
     const bool didStateChange = (m_state != nextState || m_stateName != nextStateName
+                                 || m_phoneKind != nextPhone
                                  || m_connecting != nextConnecting
                                  || m_cablePresent != nextCablePresent
                                  || m_usbOffer != nextUsbOffer);
@@ -211,6 +232,7 @@ void JammerTransportController::applySessionReply(const QJsonObject& sessionObje
     m_stateName = nextStateName;
     m_selectedTransport = nextSelected;
     m_activeTransport = nextActive;
+    m_phoneKind = nextPhone;
     m_connecting = nextConnecting;
     m_cablePresent = nextCablePresent;
     m_usbOffer = nextUsbOffer;
@@ -541,6 +563,14 @@ JammerTransportController::Transport JammerTransportController::parseTransport(c
         return Transport::Wifi;
     }
     return Transport::None;
+}
+
+JammerTransportController::PhoneKind JammerTransportController::parsePhoneKind(const QString& value)
+{
+    if (value.compare(QStringLiteral("Android"), Qt::CaseInsensitive) == 0) {
+        return PhoneKind::Android;
+    }
+    return PhoneKind::Iphone;
 }
 
 JammerTransportController::RemediationKind JammerTransportController::parseRemediationKind(const QString& value)

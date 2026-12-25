@@ -20,6 +20,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 #include "winmidiinport.h"
+#include "winmidiinbuffer.h"
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -35,11 +36,18 @@
 #include "defer.h"
 #include "log.h"
 
+namespace {
+struct InputSession {
+    std::mutex callbackMutex;
+    muse::midi::WinMidiInPort* owner = nullptr;
+    muse::midi::WinMidiInBuffer<MIDIHDR> input;
+};
+}
+
 struct muse::midi::WinMidiInPort::Win {
-    HMIDIIN midiIn;
+    HMIDIIN midiIn = nullptr;
     int deviceID = -1;
-    MIDIHDR header;
-    std::vector<uint8_t> buffer;
+    std::unique_ptr<InputSession> session;
     std::mutex sysExMutex;
     SysExAccumulator sysEx;
 };
@@ -52,6 +60,9 @@ static std::string errorString(MMRESULT ret)
 {
     switch (ret) {
     case MMSYSERR_NOERROR: return "MMSYSERR_NOERROR";
+    case MIDIERR_STILLPLAYING: return "MIDIERR_STILLPLAYING";
+    case MIDIERR_UNPREPARED: return "MIDIERR_UNPREPARED";
+    case MMSYSERR_NODRIVER: return "MMSYSERR_NODRIVER";
     case MIDIERR_NODEVICE: return "MIDIERR_NODEVICE";
     case MMSYSERR_ALLOCATED: return "MMSYSERR_ALLOCATED";
     case MMSYSERR_BADDEVICEID: return "MMSYSERR_BADDEVICEID";
@@ -59,7 +70,7 @@ static std::string errorString(MMRESULT ret)
     case MMSYSERR_NOMEM: return "MMSYSERR_NOMEM";
     }
 
-    return "UNKNOWN";
+    return "UNKNOWN (" + std::to_string(ret) + ")";
 }
 }
 
@@ -130,12 +141,17 @@ async::Notification WinMidiInPort::availableDevicesChanged() const
 
 static void CALLBACK process(HMIDIIN hMidiIn, UINT wMsg, DWORD_PTR dwInstance, DWORD_PTR dwParam1, DWORD_PTR dwParam2)
 {
-    WinMidiInPort* self = reinterpret_cast<WinMidiInPort*>(dwInstance);
+    if (wMsg == MIM_OPEN || wMsg == MIM_CLOSE) {
+        return;
+    }
+    auto* session = reinterpret_cast<InputSession*>(dwInstance);
+    std::lock_guard lock(session->callbackMutex);
+    WinMidiInPort* self = session->owner;
+    if (!self) {
+        return;
+    }
 
     switch (wMsg) {
-    case MIM_OPEN:
-    case MIM_CLOSE:
-        break;
     case MIM_DATA:
         self->doProcess(static_cast<uint32_t>(dwParam1), static_cast<tick_t>(dwParam2));
         break;
@@ -196,17 +212,25 @@ Ret WinMidiInPort::connect(const MidiDeviceID& deviceID)
         }
 
         m_win->deviceID = deviceParams.at(0);
+        m_win->session = std::make_unique<InputSession>();
+        m_win->session->owner = this;
         MMRESULT openRes = midiInOpen(&m_win->midiIn, m_win->deviceID,
                                       reinterpret_cast<DWORD_PTR>(&process),
-                                      reinterpret_cast<DWORD_PTR>(this),
+                                      reinterpret_cast<DWORD_PTR>(m_win->session.get()),
                                       CALLBACK_FUNCTION | MIDI_IO_STATUS);
 
         if (openRes != MMSYSERR_NOERROR) {
-            return make_ret(Err::MidiFailedConnect, "failed open port, error: " + wmidi_prv::errorString(ret));
+            m_win->session.reset();
+            m_win->midiIn = nullptr;
+            m_win->deviceID = -1;
+            return make_ret(Err::MidiFailedConnect, "failed open port, error: " + wmidi_prv::errorString(openRes));
         }
 
         m_deviceID = deviceID;
         ret = run();
+        if (!ret) {
+            disconnect();
+        }
     } else {
         m_deviceID = deviceID;
     }
@@ -224,12 +248,26 @@ void WinMidiInPort::disconnect()
         return;
     }
 
+    // Suppress late data and prevent reset callbacks from requeueing the
+    // buffer. Never hold the callback lock across stop/reset/close.
+    auto session = std::move(m_win->session);
+    {
+        std::lock_guard lock(session->callbackMutex);
+        session->owner = nullptr;
+    }
     stop();
-
     midiInReset(m_win->midiIn);
-    midiInUnprepareHeader(m_win->midiIn, &m_win->header, sizeof(MIDIHDR));
+    if (session->input.prepared) {
+        midiInUnprepareHeader(m_win->midiIn, &session->input.header, sizeof(MIDIHDR));
+    }
 
-    midiInClose(m_win->midiIn);
+    const MMRESULT closeResult = midiInClose(m_win->midiIn);
+    if (closeResult != MMSYSERR_NOERROR) {
+        // The removed driver may still own both the callback context and
+        // the queued storage. Do not free or reuse either on the next open.
+        LOGW() << "Retaining detached MIDI input after close failed: " << wmidi_prv::errorString(closeResult);
+        session.release();
+    }
 
     {
         std::lock_guard lock(m_win->sysExMutex);
@@ -246,7 +284,7 @@ void WinMidiInPort::disconnect()
 
 bool WinMidiInPort::isConnected() const
 {
-    return !m_deviceID.empty();
+    return m_win && m_win->midiIn != nullptr && !m_deviceID.empty() && m_deviceID != NONE_DEVICE_ID;
 }
 
 MidiDeviceID WinMidiInPort::deviceID() const
@@ -280,14 +318,14 @@ Ret WinMidiInPort::run()
         return true;
     }
 
-    m_win->buffer.clear();
-    m_win->buffer.resize(1024, 0);
-    m_win->header.lpData = reinterpret_cast<LPSTR>(m_win->buffer.data());
-    m_win->header.dwBufferLength = static_cast<DWORD>(m_win->buffer.size());
-
-    midiInPrepareHeader(m_win->midiIn, &m_win->header, sizeof(MIDIHDR));
-    midiInAddBuffer(m_win->midiIn, &m_win->header, sizeof(MIDIHDR));
-    midiInStart(m_win->midiIn);
+    const HMIDIIN handle = m_win->midiIn;
+    const MMRESULT result = m_win->session->input.arm(
+        [handle](MIDIHDR* h) { return midiInPrepareHeader(handle, h, sizeof(MIDIHDR)); },
+        [handle](MIDIHDR* h) { return midiInAddBuffer(handle, h, sizeof(MIDIHDR)); },
+        [handle]() { return midiInStart(handle); });
+    if (result != MMSYSERR_NOERROR) {
+        return make_ret(Err::MidiFailedConnect, "failed to start MIDI input: " + wmidi_prv::errorString(result));
+    }
 
     m_running = true;
 

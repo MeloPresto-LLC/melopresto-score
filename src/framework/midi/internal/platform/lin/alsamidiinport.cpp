@@ -201,10 +201,10 @@ void AlsaMidiInPort::disconnect()
         return;
     }
 
-    snd_seq_disconnect_to(m_alsa->midiIn, 0, m_alsa->client, m_alsa->port);
-    snd_seq_close(m_alsa->midiIn);
-
+    // Join the nonblocking reader before closing the handle it polls.
     stop();
+    snd_seq_disconnect_from(m_alsa->midiIn, 0, m_alsa->client, m_alsa->port);
+    snd_seq_close(m_alsa->midiIn);
 
     {
         std::lock_guard lock(m_alsa->sysExMutex);

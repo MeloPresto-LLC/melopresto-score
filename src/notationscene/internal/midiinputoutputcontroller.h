@@ -42,6 +42,8 @@
 #include <QTimer>
 #include <functional>
 #include <memory>
+#include <optional>
+#include <string>
 #include <vector>
 
 namespace mu::notation {
@@ -71,6 +73,18 @@ public:
 
     void init();
 
+    // Recognizes class-compliant Android USB-MIDI ports across macOS, Linux, and Windows.
+    static bool isAndroidUsbMidiPortName(const std::string& deviceName);
+
+    // A virtual loopback can precede the phone in the ALSA enumeration.
+    static muse::midi::MidiDeviceID automaticAndroidInput(const muse::midi::MidiDeviceList& devices,
+                                                        const muse::midi::MidiDeviceID& current);
+
+    // Selects the USB phone platform from the connected MIDI input ports.
+    static JammerTransportController::PhoneKind detectConnectedPhoneKind(
+        const muse::midi::MidiDeviceList& devices, const muse::midi::MidiDeviceID& currentDeviceId,
+        const muse::midi::MidiDeviceID& preferredDeviceId = {});
+
     /// Opt-in only: nothing listens for Jammer until
     /// this is explicitly turned on, and it is off by default. Safe to call
     /// repeatedly with the same value.
@@ -93,6 +107,11 @@ public:
     void setUsbmuxProbeForTest(UsbmuxProbeFn probeFn) { m_usbmuxProbeFn = std::move(probeFn); }
     void setUsbmuxRetryIntervalForTest(int intervalMs) { m_usbmuxRetryIntervalMs = intervalMs; }
     bool isUsbmuxRetryScheduled() const { return m_usbmuxRetryTimer.isActive(); }
+
+    static muse::midi::MidiDeviceID findDeviceIdByName(const muse::midi::MidiDeviceList& devices, const std::string& deviceName);
+    static std::optional<muse::midi::MidiDeviceID> selectConnectionDeviceId(
+        const muse::midi::MidiDeviceID& preferredDeviceId, const muse::midi::MidiDeviceID& currentDeviceId,
+        const muse::midi::MidiDeviceList& availableDevices);
 
 private:
     enum class ActiveUsbKind {
@@ -119,13 +138,12 @@ private:
     void onMidiEventReceived(const muse::midi::tick_t tick, const muse::midi::Event& event);
     void onMidiSysExReceived(const muse::midi::tick_t tick, const std::vector<uint8_t>& sysex);
 
-    muse::midi::MidiDeviceID firstAvailableDeviceId(const muse::midi::MidiDeviceList& devices) const;
-
     void startNativeLink();
     void startNativeUsbLink();
     static bool shouldRetryUsbmuxProbeCode(const QString& code);
     void scheduleUsbmuxRetry();
     void stopUsbmuxRetryTimer();
+    void updateDetectedPhoneKind();
     void pollPrivateNativeLink();
     void nativeLinkTick();
     void closeNativeSessionOnly();
@@ -151,6 +169,8 @@ private:
     quint64 m_nativeTransportHandle = 0;
     INotationMidiInputPtr m_nativeNotationInput;
     QPointer<QDialog> m_nativePairingDialog;
+    muse::midi::MidiDeviceID m_usbMidiSource;
+    std::string m_lastUsbMidiPortName;
     ActiveUsbKind m_activeUsbKind = ActiveUsbKind::None;
     quint16 m_usbmuxJammerPort = DEFAULT_USBMUX_JAMMER_PORT;
     int m_usbmuxRetryIntervalMs = USBMUX_RETRY_INTERVAL_MS;
