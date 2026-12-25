@@ -13,7 +13,8 @@ import subprocess
 import sys
 
 # Written by the test runners themselves, not by the tests.
-RUNNER_DIRS = {"Testing", "test-results", "__pycache__", ".git"}
+# gtest's XML report "test-results" is a file or a directory, depending on the form of --gtest_output.
+RUNNER_ENTRIES = {"Testing", "test-results", "__pycache__", ".git"}
 # Per-user application data, which the platform creates on first use.
 PLATFORM_HOME_ENTRIES = {"Library", "AppData"}
 
@@ -21,8 +22,8 @@ PLATFORM_HOME_ENTRIES = {"Library", "AppData"}
 def snapshot(root):
     files = {}
     for folder, dirs, names in os.walk(root):
-        dirs[:] = [name for name in dirs if name not in RUNNER_DIRS]
-        for name in names + dirs:
+        dirs[:] = [name for name in dirs if name not in RUNNER_ENTRIES]
+        for name in [n for n in names if n not in RUNNER_ENTRIES] + dirs:
             path = os.path.join(folder, name)
             info = os.lstat(path)
             # A directory's time changes with its contents, which are listed anyway.

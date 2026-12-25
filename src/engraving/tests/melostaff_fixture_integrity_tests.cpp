@@ -45,6 +45,7 @@
 // sounds depends on the key and mode that score states, and only the Kernel
 // resolves that.
 
+#include <QDir>
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -275,7 +276,7 @@ TEST(Engraving_MeloStaffFixtureIntegrity, writeKernelNormalizedProjectionFixture
 
 TEST(Engraving_MeloStaffFixtureIntegrity, contradictoryNativeLoadRepairsOnceAndMarksDocumentModified)
 {
-    const String scratchDir = ScoreRW::rootPath() + u"/../../../build.release/melo-projection-scratch";
+    const String scratchDir = String::fromQString(QDir::currentPath()) + u"/melo-projection-scratch";
     ASSERT_TRUE(muse::io::Dir::mkpath(scratchDir));
     const String contradictoryPath = scratchDir + u"/contradictory.mscx";
     const String normalizedPath = scratchDir + u"/normalized.mscx";

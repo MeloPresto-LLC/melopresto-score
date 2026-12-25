@@ -3,6 +3,7 @@
 // Copyright (C) 2026 Jim Plamondon
 // Coordinate authority and failure-atomicity regressions.
 #include <gtest/gtest.h>
+#include <QDir>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QFile>
@@ -719,8 +720,7 @@ TEST(MeloLatticeConformanceTests, InitialPitchEditingAnySingerKeepsOneReference)
             EXPECT_DOUBLE_EQ(refs[0], refs[i]);
         }
         ASSERT_TRUE(ScoreRW::saveScore(s, u"divergent-reference.mscx"));
-        auto* reopened=ScoreRW::readScore(String::fromUtf8((std::string(::testing::UnitTest::GetInstance()->original_working_dir())
-                                                            + "/divergent-reference.mscx").c_str()), true);
+        auto* reopened=ScoreRW::readScore(String::fromQString(QDir::currentPath()) + u"/divergent-reference.mscx", true);
         ASSERT_TRUE(reopened);
         for (staff_idx_t i=1; i < reopened->nstaves(); ++i) {
             melo::SoundingPitch first, other;

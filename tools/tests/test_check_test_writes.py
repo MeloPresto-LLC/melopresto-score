@@ -28,6 +28,9 @@ class CheckTestWrites(unittest.TestCase):
         self.assertEqual(self.run_check(
             "import sys, pathlib; d = pathlib.Path(sys.argv[1], 'test-results'); d.mkdir(); (d / 'a.xml').touch()"), 0)
 
+    def test_runner_report_file_is_allowed(self):
+        self.assertEqual(self.run_check("import sys, pathlib; pathlib.Path(sys.argv[1], 'test-results').touch()"), 0)
+
     def test_new_file_in_checkout_fails(self):
         self.assertEqual(self.run_check("import sys, pathlib; pathlib.Path(sys.argv[1], 'out.mscx').touch()"), 1)
 
