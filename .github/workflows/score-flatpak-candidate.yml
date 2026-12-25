@@ -110,12 +110,16 @@ jobs:
           grep -F 'No problems detected with graphics api' flatpak-gui.log
 
       - name: Write build provenance and checksums
+        env:
+          # The build container's checkout may have no usable .git, so take the
+          # built commit from the workflow context.
+          SCORE_SHA: ${{ github.sha }}
         run: |
           mkdir -p flatpak-artifacts
           mv com.melopresto.score.flatpak flatpak-artifacts/
           kernel_sha="$(git -C melo-kernel rev-parse HEAD)"
           printf 'Score: %s\nKernel: %s\nScore source: https://github.com/MeloPresto-LLC/melopresto-score/tree/%s\nKernel source: https://github.com/MeloPresto-LLC/melopresto/tree/%s\nThis is an unsigned CI build, not a Flathub-published download.\n' \
-            "$(git rev-parse HEAD)" "$kernel_sha" "$(git rev-parse HEAD)" "$kernel_sha" > flatpak-artifacts/SOURCES.txt
+            "$SCORE_SHA" "$kernel_sha" "$SCORE_SHA" "$kernel_sha" > flatpak-artifacts/SOURCES.txt
           python3 tools/hash-artifacts.py flatpak-artifacts --output flatpak-artifacts/SHA256SUMS
 
       - uses: actions/upload-artifact@v4
