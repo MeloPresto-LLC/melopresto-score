@@ -124,7 +124,8 @@ jobs:
           tests="$(find "$PWD/build.debug" -type f -name engraving_tests -perm -u+x -print -quit)"
           test -n "$tests"
           status=0
-          (cd "$HOME" && QT_QPA_PLATFORM=offscreen "$tests" --gtest_list_tests) || status=$?
+          # Exiting that early leaves static allocations, which the sanitizer would report as leaks.
+          (cd "$HOME" && QT_QPA_PLATFORM=offscreen ASAN_OPTIONS=detect_leaks=0 "$tests" --gtest_list_tests) || status=$?
           test "$status" = 2
       - name: Build and run unit tests (macOS)
         if: matrix.os == 'macos'
