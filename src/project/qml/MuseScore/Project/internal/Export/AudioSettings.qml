@@ -32,7 +32,7 @@ Row {
     property ExportDialogModel model
     property NavigationPanel navigationPanel: null
     property int navigationOrderStart: 0
-    property alias navigationOrderEnd: sampleFormatsDropdown.navigation.row
+    readonly property int navigationOrderEnd: sampleFormatsDropdown.navigation.row
 
     property bool showBitRateControl: false
     property bool showSampleRateControl: true

@@ -54,12 +54,21 @@ jobs:
         run: bash buildscripts/packaging/store/flatpak/validate-flatpak-metadata.sh
 
   build:
-    name: Build and export the Flatpak
+    name: Build and export the Flatpak (${{ matrix.arch }})
     needs: validate
-    runs-on: ubuntu-24.04
+    # Flathub builds both architectures, so the candidate does too.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 180
     container:
-      image: bilelmoussaoui/flatpak-github-actions:freedesktop-24.08
+      image: ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-24.08
       options: --privileged
     steps:
       - uses: actions/checkout@v4
@@ -85,6 +94,7 @@ jobs:
         with:
           bundle: com.melopresto.score.flatpak
           manifest-path: buildscripts/packaging/store/flatpak/com.melopresto.score.yml
+          arch: ${{ matrix.arch }}
           cache-key: flatpak-builder-${{ github.sha }}
           # We upload our own artifact below (bundle plus SHA256SUMS and
           # SOURCES.txt), so skip the action's separate default upload.
@@ -124,6 +134,6 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: score-linux-flatpak-candidate
+          name: score-linux-flatpak-candidate-${{ matrix.arch }}
           path: flatpak-artifacts/
           if-no-files-found: error
