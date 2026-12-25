@@ -27,6 +27,7 @@
 #include <system_error>
 
 #include <QDir>
+#include <QFileInfo>
 #include <QString>
 #include <QTemporaryDir>
 
@@ -58,23 +59,25 @@ public:
     {
         m_originalPath = QDir::currentPath();
 
-        // A re-executed child (threadsafe death test) shares its parent's directory
-        const QString inherited = qEnvironmentVariable("MELO_TEST_RUN_DIR");
-        if (!inherited.isEmpty() && QDir::setCurrent(inherited)) {
-            return;
-        }
-
         QString base = qEnvironmentVariable("MELO_TEST_OUTPUT_DIR");
         m_keepAlways = !base.isEmpty();
         base = m_keepAlways ? QDir(base).absolutePath() : QDir::tempPath();
         QDir().mkpath(base);
 
+        // A re-executed child (threadsafe death test) shares its parent's directory.
+        // Any other value of the variable is ignored.
+        const QString inherited = qEnvironmentVariable("MELO_TEST_RUN_DIR");
+        if (isRunDir(inherited, base) && QDir::setCurrent(inherited)) {
+            return;
+        }
+
         QTemporaryDir dir(base + "/melo-test-XXXXXX");
-        dir.setAutoRemove(false);
         if (!dir.isValid() || !QDir::setCurrent(dir.path())) {
             std::fprintf(stderr, "Cannot create a test output directory in %s\n", qPrintable(base));
+            dir.remove(); // std::exit() does not run the destructor
             std::exit(2);
         }
+        dir.setAutoRemove(false);
 
         m_runPath = dir.path();
         qputenv("MELO_TEST_RUN_DIR", m_runPath.toUtf8());
@@ -96,6 +99,19 @@ public:
     }
 
 private:
+    //! Whether path is a per-run directory created directly in base.
+    static bool isRunDir(const QString& path, const QString& base)
+    {
+        namespace fs = std::filesystem;
+        const QFileInfo info(path);
+        if (path.isEmpty() || !info.fileName().startsWith("melo-test-")) {
+            return false;
+        }
+
+        std::error_code error;
+        return fs::equivalent(fs::path(info.absolutePath().toStdU16String()), fs::path(base.toStdU16String()), error);
+    }
+
     static bool isInside(const QString& path, const QString& root)
     {
         namespace fs = std::filesystem;

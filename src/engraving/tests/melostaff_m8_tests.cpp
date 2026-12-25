@@ -1648,7 +1648,9 @@ TEST_F(Engraving_MeloStaffM8BandElisionTests, fixedRatioLineExtentRoundTripsPerS
         = u"{\"lower\":{\"period\":-2,\"ratio\":\"3/2\"},"
           u"\"upper\":{\"period\":6,\"ratio\":\"3/2\"}}";
     mutSt(score)->setMeloRatioLineExtentJson(extent);
-    const String out = String::fromQString(QDir::currentPath()) + u"/melo-m8-scratch/ratio-extent-roundtrip.mscx";
+    const String dir = String::fromQString(QDir::currentPath()) + u"/melo-m8-scratch";
+    io::Dir::mkpath(dir);
+    const String out = dir + u"/ratio-extent-roundtrip.mscx";
     ASSERT_TRUE(ScoreRW::saveScore(score, out));
     delete score;
     MasterScore* again = ScoreRW::readScore(out, true);
