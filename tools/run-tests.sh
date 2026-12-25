@@ -26,7 +26,7 @@ build="${BUILD_DIR:-build.release}"
 case "$build" in /*) ;; *) build="$root/$build" ;; esac
 
 if (($# < 1)); then
-    sed -n '2,19p' "$0" >&2
+    sed -n '2,20p' "$0" >&2
     exit 2
 fi
 test="$1"
