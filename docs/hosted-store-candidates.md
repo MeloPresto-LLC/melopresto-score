@@ -41,6 +41,11 @@ Run the Windows App Certification Kit on its **installed** approved-identity
 candidate; run the Linux test inside snapd strict confinement. CI never
 installs a production key or uploads a store release.
 
+At every rebuild, upload and submission milestone, update the public issue
+that owns the release (for example
+[#142](https://github.com/MeloPresto-LLC/melopresto-score/issues/142)) with
+public information only: no credentials, private paths or private records.
+
 ## Flatpak build (Flathub)
 
 The **Score Flatpak build** workflow (`.github/workflows/score-flatpak-candidate.yml`) builds unsigned x86_64 and aarch64 Flatpaks of Score on public `ubuntu-24.04` and `ubuntu-24.04-arm` runners, from the manifest and metadata under `buildscripts/packaging/store/flatpak/`. It runs on `workflow_dispatch` and on pull requests that touch that directory, the workflow file, `kernel-pin.json`, or the Score Rust `Cargo.lock` files. Like the Snap and MSIX jobs above, this workflow carries no store credentials, signing keys, or publishing step, and nothing here is submitted to or published on Flathub.
