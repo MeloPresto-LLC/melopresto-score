@@ -59,6 +59,7 @@ elseif (OS_IS_WIN)
         internal/platform/win/winmidioutport.h
         internal/platform/win/winmidiinport.cpp
         internal/platform/win/winmidiinport.h
+        internal/platform/win/winmidiinbuffer.h
     )
 
     target_link_libraries(muse_midi PRIVATE winmm)
