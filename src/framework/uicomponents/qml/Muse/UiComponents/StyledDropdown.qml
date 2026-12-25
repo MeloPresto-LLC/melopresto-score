@@ -50,12 +50,12 @@ Item {
 
     property int popupItemsCount: 18
 
-    property alias dropIcon: mainItem.dropIcon
-    property alias label: mainItem.label
-
-    // Deliberately not an alias. With Qt 6.10.3 (the Flatpak runtime) an alias to
-    // mainItem's own alias reads as null here, so any `navigation.…` assignment
-    // aborts creation of the whole enclosing page or dialog.
+    // These three are deliberately not aliases. They would be aliases to mainItem's
+    // own aliases, and with Qt 6.10.3 (the Flatpak runtime) those read as null or
+    // crash: assigning `navigation.…`, `label.…` or `dropIcon.…` then aborts
+    // creation of the whole enclosing page or dialog, or segfaults.
+    readonly property StyledIconLabel dropIcon: mainItem.dropIcon
+    readonly property StyledTextLabel label: mainItem.label
     readonly property NavigationControl navigation: mainItem.navigation
 
     property alias isOpened: dropdownLoader.isOpened
