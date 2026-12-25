@@ -16,7 +16,9 @@ grade: stable
 #   plug (requires `sudo snap connect melopresto-score:alsa` unless
 #   auto-connected) together with staged libasound.so.2 and ALSA config data.
 # - snapd has no built-in `usbmuxd` interface; `usbmuxd-socket` declares the
-#   narrowest store-compliant `system-files` plug for `/var/run/usbmuxd`
+#   narrowest store-compliant `system-files` plug for `/run/usbmuxd`.
+#   It must name the resolved path: AppArmor denies connect() when the rule
+#   names the `/var/run` symlink, even with the plug connected. The plug
 #   (requires Snap Store assertion or manual
 #   `sudo snap connect melopresto-score:usbmuxd-socket`). When not connected,
 #   Score reports `usbmux.linux-sandbox-blocked` honestly.
@@ -31,7 +33,7 @@ plugs:
   usbmuxd-socket:
     interface: system-files
     write:
-      - /var/run/usbmuxd
+      - /run/usbmuxd
 apps:
   melopresto-score:
     command: score-launcher

@@ -159,7 +159,7 @@ All codes are defined in `src/engraving/melo/score-usb/src/diagnostics.rs`.
 
 - **Confinement remains `strict`** (classic confinement is NOT enabled).
 - **Android USB-MIDI**: covered by the existing `alsa` plug (`snap connect melopresto-score:alsa` if not auto-connected by a Snap Store assertion).
-- **iPhone `usbmuxd`**: snapd has no built-in `usbmuxd` interface. `snap.yaml.in` declares a narrow `usbmuxd-socket` `system-files` plug (`write: [/var/run/usbmuxd]`, as Unix socket `connect()` requires write permission under AppArmor). Because `system-files` requires Snap Store review or manual `snap connect melopresto-score:usbmuxd-socket`, Score detects `EACCES`/`EPERM` on `/var/run/usbmuxd` and surfaces `usbmux.linux-sandbox-blocked` honestly rather than failing silently or switching to classic confinement.
+- **iPhone `usbmuxd`**: snapd has no built-in `usbmuxd` interface. `snap.yaml.in` declares a narrow `usbmuxd-socket` `system-files` plug (`write: [/run/usbmuxd]`, as Unix socket `connect()` requires write permission under AppArmor, which matches the resolved path rather than the `/var/run` symlink). Because `system-files` requires Snap Store review or manual `snap connect melopresto-score:usbmuxd-socket`, Score detects `EACCES`/`EPERM` on `/var/run/usbmuxd` and surfaces `usbmux.linux-sandbox-blocked` honestly rather than failing silently or switching to classic confinement.
 
 ### 5.4 macOS Developer ID Build (`buildscripts/packaging/macOS/entitlements.plist`)
 

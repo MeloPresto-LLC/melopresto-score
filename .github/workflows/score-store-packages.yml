@@ -17,6 +17,13 @@ on:
           candidate identity. Leave off for CI candidate builds.
         type: boolean
         default: false
+      msix_version:
+        description: >-
+          Optional 4-part Windows MSIX package version (Major.Minor.Build.0),
+          for a revised Microsoft Store upload. Empty uses
+          <MELOPRESTO_VERSION>.0. The application version does not change.
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -105,6 +112,7 @@ jobs:
           # Only a manual dispatch with store_release enabled packs the Store identity;
           # pull_request runs always build the CI candidate identity.
           STORE_RELEASE: ${{ github.event_name == 'workflow_dispatch' && inputs.store_release == true }}
+          MELOPRESTO_MSIX_PACKAGE_VERSION: ${{ inputs.msix_version }}
         run: |
           if ($env:STORE_RELEASE -eq 'true') {
             Write-Host 'store_release enabled: packing MSIX with the Microsoft Store Partner Center identity (-StoreRelease)'
