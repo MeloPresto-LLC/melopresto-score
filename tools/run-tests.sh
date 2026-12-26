@@ -1,12 +1,10 @@
 #!/usr/bin/env bash
 # melopresto-score: run a test binary from a scratch working directory.
 #
-# MuseScore's test suites (engraving_tests, iex_musicxml_tests, ...) write
-# their byproducts (*.mscx, *.xml, *.png, *.json) into whatever directory they
-# are launched from. Run from a repo root or a home directory and they litter
-# it with hundreds of files (this happened three times during the MeloStaff
-# milestones). This wrapper always runs the binary from
-# <build dir>/test-cwd, which is inside the git-ignored build tree.
+# The test executables refuse to start outside the build tree or the system
+# temporary directory, and each run writes into a directory of its own (see
+# src/framework/testing/README.md). This wrapper starts them from
+# <build dir>/test-cwd, so it can be called from anywhere.
 #
 # Usage:
 #   tools/run-tests.sh <test> [gtest args...]
@@ -28,7 +26,7 @@ build="${BUILD_DIR:-build.release}"
 case "$build" in /*) ;; *) build="$root/$build" ;; esac
 
 if (($# < 1)); then
-    sed -n '2,22p' "$0" >&2
+    sed -n '2,20p' "$0" >&2
     exit 2
 fi
 test="$1"

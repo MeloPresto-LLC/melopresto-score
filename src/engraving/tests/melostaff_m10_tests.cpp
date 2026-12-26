@@ -5,6 +5,7 @@
  * MeloStaff Milestone 10 — song-wide versus per-staff state.
  */
 
+#include <QDir>
 #include <gtest/gtest.h>
 
 #include <functional>
@@ -985,7 +986,7 @@ TEST(Engraving_MeloStaffM10SATBTests, extentGrowsOnlyUntilSaveAndContractsOnlyOn
     const muse::String expectedMelody = melodyJson(notesOn(score, 0));
     muse::String expectedFit;
     ASSERT_TRUE(melo::fitExtent(widened, expectedMelody, expectedFit));
-    const muse::String outputDir = forkRoot() + u"/build.m10";
+    const muse::String outputDir = muse::String::fromQString(QDir::currentPath()) + u"/m10";
     ASSERT_TRUE(muse::io::Dir::mkpath(outputDir));
     const muse::String saved = outputDir + u"/m10-extent-lifecycle.mscx";
     ASSERT_TRUE(ScoreRW::saveScore(score, saved));
@@ -1077,7 +1078,7 @@ TEST(Engraving_MeloStaffM10SATBTests, melodyDesignationDefaultsOverridesAndUndoR
     EXPECT_EQ(score->meloMelodyPart(), melo::MelodyPart::Tenor);
     EXPECT_TRUE(score->staff(0)->staffType(Fraction(0, 1))->meloTonicAmbit() == tenorToken);
 
-    const muse::String outputDir = forkRoot() + u"/build.m10";
+    const muse::String outputDir = muse::String::fromQString(QDir::currentPath()) + u"/m10";
     ASSERT_TRUE(muse::io::Dir::mkpath(outputDir));
     const muse::String saved = outputDir + u"/m10-melody-native.mscx";
     ASSERT_TRUE(ScoreRW::saveScore(score, saved));

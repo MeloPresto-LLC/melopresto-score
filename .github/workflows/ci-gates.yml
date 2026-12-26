@@ -31,7 +31,7 @@ jobs:
           python3 tools/check-score-license-notices.py --report build/ci-gates/licence-notices.txt
       - name: Test policy scripts and failure fixtures
         run: |
-          python3 -m unittest tools.tests.test_ci_gates tools.tests.test_kernel_pin
+          python3 -m unittest tools.tests.test_ci_gates tools.tests.test_kernel_pin tools.tests.test_check_test_writes
           tools/test-check-store-profile.sh
       - name: Hash policy reports
         run: python3 tools/hash-artifacts.py build/ci-gates --output build/ci-gates/SHA256SUMS
@@ -119,7 +119,14 @@ jobs:
         if: matrix.os == 'linux'
         run: |
           bash ./buildscripts/ci/linux/build_utest.sh -n 42 --enable_code_coverage false
-          bash ./buildscripts/ci/linux/runutests.sh
+          python3 tools/check-test-writes.py -- bash ./buildscripts/ci/linux/runutests.sh
+          # The harness must refuse to start from the home directory.
+          tests="$(find "$PWD/build.debug" -type f -name engraving_tests -perm -u+x -print -quit)"
+          test -n "$tests"
+          status=0
+          # Exiting that early leaves static allocations, which the sanitizer would report as leaks.
+          (cd "$HOME" && QT_QPA_PLATFORM=offscreen ASAN_OPTIONS=detect_leaks=0 "$tests" --gtest_list_tests) || status=$?
+          test "$status" = 2
       - name: Build and run unit tests (macOS)
         if: matrix.os == 'macos'
         env:
@@ -131,7 +138,7 @@ jobs:
             -DMUSESCORE_BUILD_CONFIGURATION=utest -DMUSE_ENABLE_UNIT_TESTS=ON -DMUE_DOWNLOAD_SOUNDFONT=OFF \
             -DMUSE_MODULE_VST=ON -DMUSE_COMPILE_USE_UNITY=ON -DMUSE_MODULE_DIAGNOSTICS_CRASHPAD_CLIENT=OFF -DMELO_DIRECT_DOWNLOAD_UPDATER=ON
           cmake --build build.debug
-          ctest --test-dir build.debug --no-tests=error -V
+          python3 tools/check-test-writes.py -- ctest --test-dir build.debug --no-tests=error -V
       - uses: ilammy/msvc-dev-cmd@v1
         if: matrix.os == 'windows'
       - name: Install Windows build dependencies
@@ -157,7 +164,7 @@ jobs:
           Get-Command diff.exe -ErrorAction Stop
           # Run the long engraving and import suites concurrently. Bound each
           # suite so a stalled test produces a failure and a log before job expiry.
-          ctest --test-dir build.debug --no-tests=error --parallel 2 --timeout 6000 -V
+          python tools/check-test-writes.py -- ctest --test-dir build.debug --no-tests=error --parallel 2 --timeout 6000 -V
       - name: Write and hash build evidence
         shell: bash
         run: |

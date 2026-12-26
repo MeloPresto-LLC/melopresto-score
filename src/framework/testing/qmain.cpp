@@ -24,6 +24,7 @@
 
 #include "qtestsuite.h"
 #include "environment.h"
+#include "outputdir.h"
 #include "framework/global/runtime.h"
 
 int main(int argc, char** argv)
@@ -32,10 +33,19 @@ int main(int argc, char** argv)
 
     qputenv("QML_DISABLE_DISK_CACHE", "true");
 
+    muse::testing::OutputDir::requireExpectedWorkingDirectory();
+
     muse::runtime::mainThreadId(); //! NOTE Needs only call
     muse::runtime::setThreadName("main");
 
     muse::testing::Environment::setup();
 
-    return muse::testing::QTestSuite::run(argc, argv);
+    muse::testing::OutputDir outputDir;
+    outputDir.enter();
+
+    const int code = muse::testing::QTestSuite::run(argc, argv);
+
+    outputDir.leave(code);
+
+    return code;
 }
