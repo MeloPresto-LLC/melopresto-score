@@ -36,7 +36,7 @@ using namespace mu::project;
 static constexpr int RET_CODE_CHANGE_SAVE_LOCATION_TYPE = 1234;
 
 static const QString MUSESCORE_COM_ERROR_DIALOG_URL(
-#ifdef MELO_SCORE_STORE_BUILD
+#if defined(MELO_SCORE_STORE_BUILD) || !defined(MUSE_MODULE_CLOUD)
     "https://melopresto.com/support");
 #else
     "https://musescore.com/redirect/af?mu_target=https%3A%2F%2Fmusescore.com%2F"

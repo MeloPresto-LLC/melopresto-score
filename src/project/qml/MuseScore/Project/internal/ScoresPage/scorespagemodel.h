@@ -45,11 +45,13 @@ class ScoresPageModel : public QObject, public muse::Contextable
 
     QML_ELEMENT
 
+public:
     muse::GlobalInject<IProjectConfiguration> configuration;
     muse::ContextInject<muse::actions::IActionsDispatcher> dispatcher = { this };
     muse::ContextInject<muse::IInteractive> interactive = { this };
     muse::ContextInject<muse::cloud::IMuseScoreComService> museScoreComService = { this };
     muse::ContextInject<IDeleteCloudScoreScenario> deleteCloudScoreScenario = { this };
+
 public:
     explicit ScoresPageModel(QObject* parent = nullptr);
 

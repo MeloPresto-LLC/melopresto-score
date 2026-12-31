@@ -33,6 +33,11 @@
     </developer>
     <content_rating type="oars-1.1" />
     <releases>
+        <release date="2026-12-31" version="1.0.2" type="stable">
+            <description>
+                <p>Hide online-score controls and disable cloud services in offline builds, prevent crashes when the cloud service is unavailable, and keep the macOS direct-download updater enabled.</p>
+            </description>
+        </release>
         <release date="2026-12-15" version="1.0.0" type="stable">
             <description>
                 <p>Initial 1.0.0 release of MeloPresto Score with native .meloscore editing, notation interchange, PDF export, and MeloPresto Jammer pairing over the local network and USB.</p>

@@ -25,6 +25,7 @@ on:
       - 'src/app/CMakeLists.txt'
       - 'src/appshell/qml/**'
       - 'src/project/qml/**'
+      - 'src/project/internal/**'
       - 'src/framework/global/productpolicy.h'
       - 'src/framework/ui/view/qmlapi.*'
       - 'CMakeLists.txt'
@@ -181,14 +182,20 @@ jobs:
             # 4. Strict deep code-signature verification must pass on the ad-hoc bundle.
             codesign --verify --deep --strict --verbose=2 "$app_path"
 
-            # 5. Confirm candidate signing metadata reports unsigned / non-publishable
-            #    and that the store-profile gate passed with no cloud/updater frameworks.
+            # 5. Confirm candidate signing metadata reports unsigned / non-publishable,
+            #    Sparkle remains enabled for direct-download updates, and cloud is off
+            #    with no QtNetworkAuth framework or cloud endpoints.
             grep -Fx 'app-signing=ADHOC-UNSIGNED' "$output_dir/signing-status.txt"
-            grep -Fx 'store-profile-verified=yes' "$output_dir/signing-status.txt"
+            grep -Fx 'cloud-off-verified=yes' "$output_dir/signing-status.txt"
+            grep -Fx 'sparkle-public-ed-key=yes' "$output_dir/signing-status.txt"
             grep -Fx 'publishable=no' "$output_dir/signing-status.txt"
-            test ! -e "$contents/Frameworks/Sparkle.framework"
+            test -d "$contents/Frameworks/Sparkle.framework"
             test ! -e "$contents/Frameworks/QtNetworkAuth.framework"
-            bash tools/check-store-profile.sh "$RUNNER_TEMP/macos-release-build" "$contents/MacOS/mscore"
+            build_dir="$RUNNER_TEMP/macos-release-build"
+            source tools/lib/store-profile-checks.sh
+            test "$(effective_define "MUSE_MODULE_CLOUD" "$framework_config_h" "$app_config_h")" = "OFF"
+            test "$(effective_define "MUSE_MODULE_UPDATE" "$framework_config_h" "$app_config_h")" = "ON"
+            python3 tools/lib/check-store-endpoints.py "$contents/MacOS/mscore"
 
             # 6. Re-run the isolated network-denied startup smoke test.
             bash tools/release/check-macos-pairing.sh "$app_path" "$log_dir/pairing-verify"
@@ -240,8 +247,24 @@ jobs:
           grep -Eq '^(Qml2?Imports|Imports)[[:space:]]*=[[:space:]]*Resources/qml_mu([[:space:]]|$)' \
             "$dmg_app/Contents/Resources/qt.conf"
           codesign --verify --deep --strict --verbose=2 "$dmg_app"
-          test ! -e "$dmg_app/Contents/Frameworks/Sparkle.framework"
+          test -d "$dmg_app/Contents/Frameworks/Sparkle.framework"
           test ! -e "$dmg_app/Contents/Frameworks/QtNetworkAuth.framework"
+          python3 - "$dmg_app/Contents/Info.plist" "$version" "$(tr -d '[:space:]' < keys/melopresto-sparkle-ed25519.public)" <<'PY'
+          import plistlib, sys
+          from pathlib import Path
+          info = plistlib.loads(Path(sys.argv[1]).read_bytes())
+          expected_ver, expected_key = sys.argv[2], sys.argv[3]
+          if (info.get("CFBundleShortVersionString") or "").strip() != expected_ver:
+              raise SystemExit(f"CFBundleShortVersionString mismatch: {info.get('CFBundleShortVersionString')!r}")
+          if (info.get("CFBundleVersion") or "").strip() != expected_ver:
+              raise SystemExit(f"CFBundleVersion mismatch: {info.get('CFBundleVersion')!r}")
+          if (info.get("SUPublicEDKey") or "").strip() != expected_key:
+              raise SystemExit("SUPublicEDKey mismatch in packaged DMG")
+          if not (info.get("SUFeedURL") or "").startswith("https://melopresto.com/"):
+              raise SystemExit(f"Unexpected SUFeedURL in packaged DMG: {info.get('SUFeedURL')!r}")
+          if info.get("SUVerifyUpdateBeforeExtraction") is not True:
+              raise SystemExit("SUVerifyUpdateBeforeExtraction must be true in packaged DMG")
+          PY
           python3 tools/lib/check-store-endpoints.py "$dmg_app/Contents/MacOS/mscore"
 
           hdiutil detach "$device" >/dev/null || hdiutil detach "$mount_dir" >/dev/null

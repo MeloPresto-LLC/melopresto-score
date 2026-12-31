@@ -108,3 +108,10 @@ unsquashfs -cat "$package" score-launcher >/dev/null
 snap_contents="$(unsquashfs -l "$package")"
 grep -Fq "squashfs-root/lib/libasound.so.2" <<< "$snap_contents"
 grep -Fq "squashfs-root/share/alsa/alsa.conf" <<< "$snap_contents"
+if grep -iq 'NetworkAuth' <<< "$snap_contents"; then
+    echo "Unexpected QtNetworkAuth library in snap payload" >&2
+    exit 1
+fi
+snap_verify_dir="$(mktemp -d "$build/snap-endpoint-verify.XXXXXX")"
+unsquashfs -f -d "$snap_verify_dir" "$package" bin/mscoreportable >/dev/null
+python3 tools/lib/check-store-endpoints.py "$snap_verify_dir/bin/mscoreportable"

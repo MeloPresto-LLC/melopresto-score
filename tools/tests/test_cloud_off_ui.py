@@ -84,28 +84,90 @@ class CloudOffUiGateTests(unittest.TestCase):
             snippet = block_containing(publish_tb, action, lookback=160, lookahead=160)
             self.assertIn("#ifdef MUSE_MODULE_CLOUD", snippet, f"{action} must be guarded by MUSE_MODULE_CLOUD")
 
-    def test_macos_release_script_uses_store_build(self):
+    def test_macos_release_keeps_sparkle_and_disables_cloud(self):
         script = read_repo_file("tools/release/macos-release.sh")
-        self.assertIn("-DMELO_SCORE_STORE_PROFILE=ON", script)
-        self.assertIn("-DMELO_SCORE_STORE_BUILD=ON", script)
-        self.assertIn("-DMELO_DIRECT_DOWNLOAD_UPDATER=OFF", script)
-        self.assertNotIn("-DMELO_SCORE_STORE_PROFILE=OFF", script)
-        self.assertNotIn("-DMELO_SCORE_STORE_BUILD=OFF", script)
-        self.assertIn("check-store-profile.sh", script)
+        self.assertIn("-DMELO_SCORE_STORE_PROFILE=OFF", script)
+        self.assertIn("-DMELO_SCORE_STORE_BUILD=OFF", script)
+        self.assertIn("-DMELO_DIRECT_DOWNLOAD_UPDATER=ON", script)
+        self.assertIn("-DMUSE_MODULE_CLOUD=OFF", script)
+        self.assertIn("-DMUSE_MODULE_CLOUD_MUSESCORECOM=OFF", script)
+        self.assertNotIn("-DMELO_SCORE_STORE_PROFILE=ON", script)
+        self.assertNotIn("-DMELO_SCORE_STORE_BUILD=ON", script)
+        self.assertNotIn("-DMELO_DIRECT_DOWNLOAD_UPDATER=OFF", script)
+        self.assertIn("verify_sparkle_public_key", script)
+        self.assertIn("verify_cloud_off_bundle", script)
+        self.assertIn("cloud-off-verified=$CLOUD_OFF_VERIFIED", script)
+        self.assertIn("check-store-endpoints.py", script)
         self.assertIn("QtNetworkAuth.framework", script)
         self.assertIn("Sparkle.framework", script)
+        self.assertIn("https://melopresto.com/updates/score/${VERSION}.html", script)
 
         workflow = read_repo_file(".github/workflows/score-macos-package-candidate.yml")
-        self.assertIn("check-store-profile.sh", workflow)
+        self.assertIn("cloud-off-verified=yes", workflow)
+        self.assertIn("sparkle-public-ed-key=yes", workflow)
+        self.assertIn("test -d \"$contents/Frameworks/Sparkle.framework\"", workflow)
+        self.assertIn("test -d \"$dmg_app/Contents/Frameworks/Sparkle.framework\"", workflow)
+        self.assertIn("test ! -e \"$contents/Frameworks/QtNetworkAuth.framework\"", workflow)
+        self.assertIn("test ! -e \"$dmg_app/Contents/Frameworks/QtNetworkAuth.framework\"", workflow)
         self.assertIn("check-store-endpoints.py", workflow)
-        self.assertIn("store-profile-verified=yes", workflow)
 
-    def test_check_store_endpoints_rejects_cloud_urls_and_allows_unrelated_domains(self):
+    def test_cloud_off_guards_exclude_network_auth_and_redirect_urls(self):
+        setup_qt = read_repo_file("buildscripts/cmake/SetupQt6.cmake")
+        network_auth = block_containing(setup_qt, "NetworkAuth", lookback=80, lookahead=80)
+        self.assertIn("if (MUSE_MODULE_CLOUD)", network_auth)
+
+        for rel in (
+            "src/appshell/qml/MuseScore/AppShell/welcomedialogmodel.cpp",
+            "src/project/internal/opensaveprojectscenario.cpp",
+            "src/project/internal/projectconfiguration.cpp",
+        ):
+            text = read_repo_file(rel)
+            self.assertIn("#if defined(MELO_SCORE_STORE_BUILD) || !defined(MUSE_MODULE_CLOUD)", text, rel)
+            self.assertNotIn("#ifdef MELO_SCORE_STORE_BUILD", text, rel)
+
+    def test_endpoint_check_wired_into_all_four_packages(self):
+        macos_wf = read_repo_file(".github/workflows/score-macos-package-candidate.yml")
+        self.assertIn("check-store-endpoints.py", macos_wf)
+
+        flatpak_wf = read_repo_file(".github/workflows/score-flatpak-candidate.yml")
+        self.assertIn("check-store-endpoints.py", flatpak_wf)
+        self.assertIn("NetworkAuth", flatpak_wf)
+
+        msix_script = read_repo_file("buildscripts/packaging/store/package-msix.ps1")
+        self.assertIn("check-store-endpoints.py", msix_script)
+        self.assertIn("NetworkAuth", msix_script)
+
+        snap_script = read_repo_file("buildscripts/packaging/store/package-snap.sh")
+        self.assertIn("check-store-endpoints.py", snap_script)
+        self.assertIn("NetworkAuth", snap_script)
+
+    def test_scores_page_model_missing_service_unit_test_registered(self):
+        cmake = read_repo_file("src/project/qml/MuseScore/Project/tests/CMakeLists.txt")
+        self.assertIn("scorespagemodel_tests.cpp", cmake)
+
+        test_cpp = read_repo_file("src/project/qml/MuseScore/Project/tests/scorespagemodel_tests.cpp")
+        self.assertIn("MissingCloudService_OpenScoreManagerDoesNotCrashOrOpenUrl", test_cpp)
+        self.assertIn("m_model.openScoreManager()", test_cpp)
+        self.assertIn("ASSERT_EQ(m_model.museScoreComService(), nullptr)", test_cpp)
+
+    def test_score_version_consistency(self):
+        version = read_repo_file("MELOPRESTO_VERSION").strip()
+        self.assertRegex(version, r"^\d+\.\d+\.\d+$")
+        app_cmake = read_repo_file("src/app/CMakeLists.txt")
+        self.assertIn("set(MACOSX_BUNDLE_BUNDLE_VERSION ${MELO_SCORE_APP_VERSION})", app_cmake)
+        metainfo = read_repo_file("buildscripts/packaging/store/flatpak/com.melopresto.score.metainfo.xml")
+        self.assertIn(f'version="{version}" type="stable"', metainfo)
+
+    def test_check_store_endpoints_rejects_cloud_urls_and_markers(self):
         checker = ROOT / "tools/lib/check-store-endpoints.py"
         with tempfile.TemporaryDirectory() as tmp:
-            clean = Path(tmp) / "clean.bin"
-            clean.write_bytes(b"https://masteringmusescore.com/musescore4\x00https://musescore.org/\x00")
-            res = subprocess.run(["python3", str(checker), str(clean)], text=True, capture_output=True)
+            clean_dir = Path(tmp) / "clean_pkg"
+            clean_dir.mkdir()
+            (clean_dir / "empty.bin").write_bytes(b"")
+            (clean_dir / "clean.bin").write_bytes(
+                b"https://masteringmusescore.com/musescore4\x00https://musescore.org/\x00"
+            )
+            res = subprocess.run(["python3", str(checker), str(clean_dir)], text=True, capture_output=True)
             self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
 
             for label, payload in (
@@ -113,10 +175,14 @@ class CloudOffUiGateTests(unittest.TestCase):
                 ("audio-ascii", b"https://api.audio.com/auth/token"),
                 ("musescore-utf16le", "https://musescore.com/my-scores".encode("utf-16le")),
                 ("audio-utf16be", "https://audio.com/auth/sign-in".encode("utf-16be")),
+                ("bare-api-musescore", b"desktop.musescore.com"),
+                ("bare-api-audio", "api.audio.com".encode("utf-16le")),
+                ("oauth-marker", b"OAuthHttpServerReplyHandler"),
             ):
-                bad = Path(tmp) / f"{label}.bin"
-                bad.write_bytes(b"x" + payload + b"\x00")
-                res = subprocess.run(["python3", str(checker), str(bad)], text=True, capture_output=True)
+                bad_dir = Path(tmp) / label
+                bad_dir.mkdir()
+                (bad_dir / "app.bin").write_bytes(b"x" + payload + b"\x00")
+                res = subprocess.run(["python3", str(checker), str(bad_dir)], text=True, capture_output=True)
                 self.assertEqual(res.returncode, 1, f"{label} should have failed: {res.stdout}")
 
     def test_qml_api_exposes_cloud_enabled_property(self):

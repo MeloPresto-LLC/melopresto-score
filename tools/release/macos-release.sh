@@ -19,7 +19,7 @@ BUILD_DIR="${MACOS_RELEASE_BUILD_DIR:-$ROOT/build-macos-release}"
 OUTPUT_DIR="${MACOS_RELEASE_OUTPUT_DIR:-$BUILD_DIR/out}"
 MELO_ROOT="${MELO_ROOT:-$ROOT/melo-kernel}"
 SIGNING_IDENTITY="${MACOS_SIGNING_IDENTITY:-}"
-RELEASE_NOTES_URL="${MACOS_RELEASE_NOTES_URL:-https://melopresto.com/updates/score/1.0.0.html}"
+RELEASE_NOTES_URL="${MACOS_RELEASE_NOTES_URL:-}"
 SPARKLE_SIGN_UPDATE="${MELO_SPARKLE_SIGN_UPDATE:-$(command -v sign_update || true)}"
 SPARKLE_KEYCHAIN_ACCOUNT="${MELO_SPARKLE_KEYCHAIN_ACCOUNT:-melopresto-score}"
 NOTARY_KEY_ID="${MACOS_NOTARY_KEY_ID:-}"
@@ -33,9 +33,9 @@ CODESIGN_DEEP_STRICT="no"
 SPCTL_NOTARIZED_DEVELOPER_ID="no"
 HARDENED_RUNTIME_VERIFIED="no"
 GET_TASK_ALLOW_ABSENT="no"
-SPARKLE_PUBLIC_KEY_PRESENT="not-applicable"
-APPCAST_VERIFIED="not-applicable"
-STORE_PROFILE_VERIFIED="no"
+SPARKLE_PUBLIC_KEY_PRESENT="no"
+APPCAST_VERIFIED="no"
+CLOUD_OFF_VERIFIED="no"
 
 usage() {
     cat <<'EOF'
@@ -157,6 +157,9 @@ if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
     echo "invalid Score version: $VERSION" >&2
     exit 2
 fi
+if [[ -z "$RELEASE_NOTES_URL" ]]; then
+    RELEASE_NOTES_URL="https://melopresto.com/updates/score/${VERSION}.html"
+fi
 
 PUBLIC_KEY="R0q9t9EOGfYK6it82yA2ugIX0JgIqLGc1rI5Q5VJytI="
 PUBLIC_KEY_FILE="$ROOT/keys/melopresto-sparkle-ed25519.public"
@@ -179,7 +182,7 @@ if [[ -e "$STAGE_DIR" || -e "$APP_PATH" || -e "$UNCOMPRESSED_DMG" ]]; then
 fi
 mkdir -p "$STAGE_DIR"
 
-echo "Configuring MeloPresto Score $VERSION (Release, arm64, store build)"
+echo "Configuring MeloPresto Score $VERSION (Release, arm64, cloud off, Sparkle on)"
 cmake_extra_args=()
 cmake_prefix_path="${CMAKE_PREFIX_PATH:-${QT_ROOT_DIR:-}}"
 if [[ -n "$cmake_prefix_path" ]]; then
@@ -192,9 +195,11 @@ cmake -S "$ROOT" -B "$BUILD_DIR" -G Ninja \
     -DMUSESCORE_BUILD_CONFIGURATION=app \
     -DMUSE_APP_BUILD_MODE=release \
     -DMELO_PUBLIC_ALPHA=ON \
-    -DMELO_SCORE_STORE_PROFILE=ON \
-    -DMELO_SCORE_STORE_BUILD=ON \
-    -DMELO_DIRECT_DOWNLOAD_UPDATER=OFF \
+    -DMELO_SCORE_STORE_PROFILE=OFF \
+    -DMELO_SCORE_STORE_BUILD=OFF \
+    -DMELO_DIRECT_DOWNLOAD_UPDATER=ON \
+    -DMUSE_MODULE_CLOUD=OFF \
+    -DMUSE_MODULE_CLOUD_MUSESCORECOM=OFF \
     -DMELO_ROOT="$MELO_ROOT" \
     "${cmake_extra_args[@]+"${cmake_extra_args[@]}"}"
 
@@ -412,28 +417,64 @@ verify_hardened_runtime() {
     HARDENED_RUNTIME_VERIFIED="yes"
 }
 
-verify_store_profile_bundle() {
-    python3 - "$APP_PATH/Contents/Info.plist" <<'PY'
+verify_sparkle_public_key() {
+    python3 - "$APP_PATH/Contents/Info.plist" "$PUBLIC_KEY" "$VERSION" <<'PY'
 import plistlib
 import sys
 from pathlib import Path
 
 info_path = Path(sys.argv[1])
+expected_key = sys.argv[2]
+expected_version = sys.argv[3]
 info = plistlib.loads(info_path.read_bytes())
-for key in ("SUPublicEDKey", "SUFeedURL", "SUVerifyUpdateBeforeExtraction"):
-    if key in info:
-        raise SystemExit(f"Store-profile Info.plist must not contain {key}")
+actual_key = (info.get("SUPublicEDKey") or "").strip()
+feed_url = (info.get("SUFeedURL") or "").strip()
+short_version = (info.get("CFBundleShortVersionString") or "").strip()
+bundle_version = (info.get("CFBundleVersion") or "").strip()
+if actual_key != expected_key:
+    raise SystemExit(
+        f"Info.plist SUPublicEDKey mismatch: got {actual_key!r}, expected {expected_key!r}"
+    )
+if not feed_url.startswith("https://melopresto.com/"):
+    raise SystemExit(f"Info.plist SUFeedURL unexpected: {feed_url!r}")
+if info.get("SUVerifyUpdateBeforeExtraction") is not True:
+    raise SystemExit("Info.plist SUVerifyUpdateBeforeExtraction must be true")
+if short_version != expected_version:
+    raise SystemExit(
+        f"Info.plist CFBundleShortVersionString mismatch: got {short_version!r}, expected {expected_version!r}"
+    )
+if bundle_version != expected_version:
+    raise SystemExit(
+        f"Info.plist CFBundleVersion mismatch: got {bundle_version!r}, expected {expected_version!r}"
+    )
 PY
-    if [[ -e "$APP_PATH/Contents/Frameworks/Sparkle.framework" ]]; then
-        echo "error: Sparkle.framework must not be bundled in a store-profile build" >&2
+    if [[ ! -d "$APP_PATH/Contents/Frameworks/Sparkle.framework" ]]; then
+        echo "error: Sparkle.framework must be bundled in the direct-download macOS build" >&2
+        return 1
+    fi
+    SPARKLE_PUBLIC_KEY_PRESENT="yes"
+}
+
+verify_cloud_off_bundle() {
+    local build_dir="$BUILD_DIR"
+    source "$ROOT/tools/lib/store-profile-checks.sh"
+    local cloud_val update_val
+    cloud_val="$(effective_define "MUSE_MODULE_CLOUD" "$framework_config_h" "$app_config_h")"
+    update_val="$(effective_define "MUSE_MODULE_UPDATE" "$framework_config_h" "$app_config_h")"
+    if [[ "$cloud_val" != "OFF" ]]; then
+        echo "error: MUSE_MODULE_CLOUD is $cloud_val (expected OFF) in direct-download macOS build" >&2
+        return 1
+    fi
+    if [[ "$update_val" != "ON" ]]; then
+        echo "error: MUSE_MODULE_UPDATE is $update_val (expected ON) in direct-download macOS build" >&2
         return 1
     fi
     if [[ -e "$APP_PATH/Contents/Frameworks/QtNetworkAuth.framework" ]]; then
-        echo "error: QtNetworkAuth.framework must not be bundled in a store-profile build" >&2
+        echo "error: QtNetworkAuth.framework must not be bundled in a cloud-off build" >&2
         return 1
     fi
-    bash "$ROOT/tools/check-store-profile.sh" "$BUILD_DIR" "$APP_EXECUTABLE"
-    STORE_PROFILE_VERIFIED="yes"
+    python3 "$ROOT/tools/lib/check-store-endpoints.py" "$APP_EXECUTABLE"
+    CLOUD_OFF_VERIFIED="yes"
 }
 
 echo "Signing nested code"
@@ -490,7 +531,8 @@ if [[ -d "$PREVIEW_PATH" ]]; then
 fi
 
 verify_no_get_task_allow
-verify_store_profile_bundle
+verify_sparkle_public_key
+verify_cloud_off_bundle
 if [[ -n "$SIGNING_IDENTITY" ]]; then
     verify_hardened_runtime
 fi
@@ -575,11 +617,7 @@ ARCHIVE_LENGTH="$(wc -c < "$DMG_PATH" | tr -d ' ')"
 APPCAST_SIGNATURE=""
 APPCAST_STATUS=""
 
-if [[ "$STORE_PROFILE_VERIFIED" == yes ]]; then
-    APPCAST_STATUS="STORE-BUILD-NO-UPDATER"
-    APPCAST_SIGNATURE="STORE-BUILD-NO-UPDATER"
-    echo "appcast status: STORE-BUILD-NO-UPDATER (store build disables Sparkle updater)"
-elif [[ "$UNSIGNED_REQUESTED" -eq 0 && -n "${MELO_SPARKLE_PRIVATE_KEY:-}" && -x "$SPARKLE_SIGN_UPDATE" ]]; then
+if [[ "$UNSIGNED_REQUESTED" -eq 0 && -n "${MELO_SPARKLE_PRIVATE_KEY:-}" && -x "$SPARKLE_SIGN_UPDATE" ]]; then
     echo "Signing appcast entry with the supplied private-key environment value"
     APPCAST_SIGNATURE="$(printf '%s' "$MELO_SPARKLE_PRIVATE_KEY" | "$SPARKLE_SIGN_UPDATE" --ed-key-file - -p "$DMG_PATH")"
     if printf '%s' "$MELO_SPARKLE_PRIVATE_KEY" | "$SPARKLE_SIGN_UPDATE" --verify --ed-key-file - "$DMG_PATH" "$APPCAST_SIGNATURE" >/dev/null 2>&1; then
@@ -710,7 +748,10 @@ publishable_flag=$(
        "$SPCTL_NOTARIZED_DEVELOPER_ID" == yes && \
        "$HARDENED_RUNTIME_VERIFIED" == yes && \
        "$GET_TASK_ALLOW_ABSENT" == yes && \
-       "$STORE_PROFILE_VERIFIED" == yes ]] && echo yes || echo no
+       "$CLOUD_OFF_VERIFIED" == yes && \
+       "$SPARKLE_PUBLIC_KEY_PRESENT" == yes && \
+       "$APPCAST_STATUS" != UNSIGNED-* && \
+       "$APPCAST_VERIFIED" == yes ]] && echo yes || echo no
 )
 
 cat > "$OUTPUT_DIR/signing-status.txt" <<EOF
@@ -721,7 +762,7 @@ codesign-deep-strict=$CODESIGN_DEEP_STRICT
 spctl-notarized-developer-id=$SPCTL_NOTARIZED_DEVELOPER_ID
 hardened-runtime=$HARDENED_RUNTIME_VERIFIED
 get-task-allow-absent=$GET_TASK_ALLOW_ABSENT
-store-profile-verified=$STORE_PROFILE_VERIFIED
+cloud-off-verified=$CLOUD_OFF_VERIFIED
 sparkle-public-ed-key=$SPARKLE_PUBLIC_KEY_PRESENT
 appcast-signing=$APPCAST_STATUS
 appcast-verified=$APPCAST_VERIFIED
