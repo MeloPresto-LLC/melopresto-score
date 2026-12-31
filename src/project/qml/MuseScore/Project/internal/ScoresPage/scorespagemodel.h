@@ -26,11 +26,11 @@
 #include <qqmlintegration.h>
 
 #include "modularity/ioc.h"
-#include "iprojectconfiguration.h"
+#include "project/iprojectconfiguration.h"
 #include "actions/iactionsdispatcher.h"
 #include "iinteractive.h"
 #include "cloud/musescorecom/imusescorecomservice.h"
-#include "ideletecloudscorescenario.h"
+#include "project/ideletecloudscorescenario.h"
 
 class QString;
 
