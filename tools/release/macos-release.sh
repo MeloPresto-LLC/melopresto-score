@@ -33,8 +33,9 @@ CODESIGN_DEEP_STRICT="no"
 SPCTL_NOTARIZED_DEVELOPER_ID="no"
 HARDENED_RUNTIME_VERIFIED="no"
 GET_TASK_ALLOW_ABSENT="no"
-SPARKLE_PUBLIC_KEY_PRESENT="no"
-APPCAST_VERIFIED="no"
+SPARKLE_PUBLIC_KEY_PRESENT="not-applicable"
+APPCAST_VERIFIED="not-applicable"
+STORE_PROFILE_VERIFIED="no"
 
 usage() {
     cat <<'EOF'
@@ -178,7 +179,7 @@ if [[ -e "$STAGE_DIR" || -e "$APP_PATH" || -e "$UNCOMPRESSED_DMG" ]]; then
 fi
 mkdir -p "$STAGE_DIR"
 
-echo "Configuring MeloPresto Score $VERSION (Release, arm64)"
+echo "Configuring MeloPresto Score $VERSION (Release, arm64, store build)"
 cmake_extra_args=()
 cmake_prefix_path="${CMAKE_PREFIX_PATH:-${QT_ROOT_DIR:-}}"
 if [[ -n "$cmake_prefix_path" ]]; then
@@ -191,9 +192,9 @@ cmake -S "$ROOT" -B "$BUILD_DIR" -G Ninja \
     -DMUSESCORE_BUILD_CONFIGURATION=app \
     -DMUSE_APP_BUILD_MODE=release \
     -DMELO_PUBLIC_ALPHA=ON \
-    -DMELO_SCORE_STORE_PROFILE=OFF \
-    -DMELO_SCORE_STORE_BUILD=OFF \
-    -DMELO_DIRECT_DOWNLOAD_UPDATER=ON \
+    -DMELO_SCORE_STORE_PROFILE=ON \
+    -DMELO_SCORE_STORE_BUILD=ON \
+    -DMELO_DIRECT_DOWNLOAD_UPDATER=OFF \
     -DMELO_ROOT="$MELO_ROOT" \
     "${cmake_extra_args[@]+"${cmake_extra_args[@]}"}"
 
@@ -411,25 +412,28 @@ verify_hardened_runtime() {
     HARDENED_RUNTIME_VERIFIED="yes"
 }
 
-verify_sparkle_public_key() {
-    python3 - "$APP_PATH/Contents/Info.plist" "$PUBLIC_KEY" <<'PY'
+verify_store_profile_bundle() {
+    python3 - "$APP_PATH/Contents/Info.plist" <<'PY'
 import plistlib
 import sys
 from pathlib import Path
 
 info_path = Path(sys.argv[1])
-expected_key = sys.argv[2]
 info = plistlib.loads(info_path.read_bytes())
-actual_key = (info.get("SUPublicEDKey") or "").strip()
-feed_url = (info.get("SUFeedURL") or "").strip()
-if actual_key != expected_key:
-    raise SystemExit(
-        f"Info.plist SUPublicEDKey mismatch: got {actual_key!r}, expected {expected_key!r}"
-    )
-if not feed_url.startswith("https://melopresto.com/"):
-    raise SystemExit(f"Info.plist SUFeedURL unexpected: {feed_url!r}")
+for key in ("SUPublicEDKey", "SUFeedURL", "SUVerifyUpdateBeforeExtraction"):
+    if key in info:
+        raise SystemExit(f"Store-profile Info.plist must not contain {key}")
 PY
-    SPARKLE_PUBLIC_KEY_PRESENT="yes"
+    if [[ -e "$APP_PATH/Contents/Frameworks/Sparkle.framework" ]]; then
+        echo "error: Sparkle.framework must not be bundled in a store-profile build" >&2
+        return 1
+    fi
+    if [[ -e "$APP_PATH/Contents/Frameworks/QtNetworkAuth.framework" ]]; then
+        echo "error: QtNetworkAuth.framework must not be bundled in a store-profile build" >&2
+        return 1
+    fi
+    bash "$ROOT/tools/check-store-profile.sh" "$BUILD_DIR" "$APP_EXECUTABLE"
+    STORE_PROFILE_VERIFIED="yes"
 }
 
 echo "Signing nested code"
@@ -486,7 +490,7 @@ if [[ -d "$PREVIEW_PATH" ]]; then
 fi
 
 verify_no_get_task_allow
-verify_sparkle_public_key
+verify_store_profile_bundle
 if [[ -n "$SIGNING_IDENTITY" ]]; then
     verify_hardened_runtime
 fi
@@ -571,7 +575,11 @@ ARCHIVE_LENGTH="$(wc -c < "$DMG_PATH" | tr -d ' ')"
 APPCAST_SIGNATURE=""
 APPCAST_STATUS=""
 
-if [[ "$UNSIGNED_REQUESTED" -eq 0 && -n "${MELO_SPARKLE_PRIVATE_KEY:-}" && -x "$SPARKLE_SIGN_UPDATE" ]]; then
+if [[ "$STORE_PROFILE_VERIFIED" == yes ]]; then
+    APPCAST_STATUS="STORE-BUILD-NO-UPDATER"
+    APPCAST_SIGNATURE="STORE-BUILD-NO-UPDATER"
+    echo "appcast status: STORE-BUILD-NO-UPDATER (store build disables Sparkle updater)"
+elif [[ "$UNSIGNED_REQUESTED" -eq 0 && -n "${MELO_SPARKLE_PRIVATE_KEY:-}" && -x "$SPARKLE_SIGN_UPDATE" ]]; then
     echo "Signing appcast entry with the supplied private-key environment value"
     APPCAST_SIGNATURE="$(printf '%s' "$MELO_SPARKLE_PRIVATE_KEY" | "$SPARKLE_SIGN_UPDATE" --ed-key-file - -p "$DMG_PATH")"
     if printf '%s' "$MELO_SPARKLE_PRIVATE_KEY" | "$SPARKLE_SIGN_UPDATE" --verify --ed-key-file - "$DMG_PATH" "$APPCAST_SIGNATURE" >/dev/null 2>&1; then
@@ -702,9 +710,7 @@ publishable_flag=$(
        "$SPCTL_NOTARIZED_DEVELOPER_ID" == yes && \
        "$HARDENED_RUNTIME_VERIFIED" == yes && \
        "$GET_TASK_ALLOW_ABSENT" == yes && \
-       "$SPARKLE_PUBLIC_KEY_PRESENT" == yes && \
-       "$APPCAST_STATUS" != UNSIGNED-* && \
-       "$APPCAST_VERIFIED" == yes ]] && echo yes || echo no
+       "$STORE_PROFILE_VERIFIED" == yes ]] && echo yes || echo no
 )
 
 cat > "$OUTPUT_DIR/signing-status.txt" <<EOF
@@ -715,6 +721,7 @@ codesign-deep-strict=$CODESIGN_DEEP_STRICT
 spctl-notarized-developer-id=$SPCTL_NOTARIZED_DEVELOPER_ID
 hardened-runtime=$HARDENED_RUNTIME_VERIFIED
 get-task-allow-absent=$GET_TASK_ALLOW_ABSENT
+store-profile-verified=$STORE_PROFILE_VERIFIED
 sparkle-public-ed-key=$SPARKLE_PUBLIC_KEY_PRESENT
 appcast-signing=$APPCAST_STATUS
 appcast-verified=$APPCAST_VERIFIED

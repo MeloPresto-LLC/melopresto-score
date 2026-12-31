@@ -39,3 +39,8 @@ bool QmlApi::productPromotionsEnabled() const
 {
     return muse::productPromotionsEnabled();
 }
+
+bool QmlApi::cloudEnabled() const
+{
+    return muse::cloudModuleEnabled();
+}

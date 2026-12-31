@@ -31,7 +31,7 @@ jobs:
           python3 tools/check-score-license-notices.py --report build/ci-gates/licence-notices.txt
       - name: Test policy scripts and failure fixtures
         run: |
-          python3 -m unittest tools.tests.test_ci_gates tools.tests.test_kernel_pin tools.tests.test_check_test_writes
+          python3 -m unittest tools.tests.test_ci_gates tools.tests.test_kernel_pin tools.tests.test_check_test_writes tools.tests.test_cloud_off_ui
           tools/test-check-store-profile.sh
       - name: Hash policy reports
         run: python3 tools/hash-artifacts.py build/ci-gates --output build/ci-gates/SHA256SUMS

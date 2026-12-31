@@ -193,13 +193,14 @@ RetVal<CloudProjectInfo> OpenSaveProjectScenario::askPublishLocation(INotationPr
 
 RetVal<CloudAudioInfo> OpenSaveProjectScenario::askShareAudioLocation(INotationProjectPtr project) const
 {
-    bool isCloudAvailable = audioComService()->authorization()->checkCloudIsAvailable();
+    auto audioService = audioComService();
+    bool isCloudAvailable = audioService && audioService->authorization()->checkCloudIsAvailable();
     if (!isCloudAvailable) {
         return warnCloudNotAvailableForSharingAudio();
     }
 
     std::string dialogText = muse::trc("project/save", "Log in or create a new account on Audio.com to share your music.");
-    Ret ret = audioComService()->authorization()->ensureAuthorization(false, dialogText).ret;
+    Ret ret = audioService->authorization()->ensureAuthorization(false, dialogText).ret;
     if (!ret) {
         return ret;
     }

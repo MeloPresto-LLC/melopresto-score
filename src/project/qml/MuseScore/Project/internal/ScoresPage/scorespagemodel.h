@@ -41,6 +41,7 @@ class ScoresPageModel : public QObject, public muse::Contextable
 
     Q_PROPERTY(int tabIndex READ tabIndex WRITE setTabIndex NOTIFY tabIndexChanged)
     Q_PROPERTY(ViewType viewType READ viewType WRITE setViewType NOTIFY viewTypeChanged)
+    Q_PROPERTY(bool cloudAvailable READ cloudAvailable CONSTANT)
 
     QML_ELEMENT
 
@@ -54,6 +55,8 @@ public:
 
     int tabIndex() const;
     void setTabIndex(int index);
+
+    bool cloudAvailable() const;
 
     enum ViewType {
         Grid = int(IProjectConfiguration::HomeScoresPageViewType::Grid),

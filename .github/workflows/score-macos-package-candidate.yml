@@ -10,6 +10,9 @@ on:
   pull_request:
     paths:
       - '.github/workflows/score-macos-package-candidate.yml'
+      - 'MeloScoreStoreProfile.cmake'
+      - 'tools/check-store-profile.sh'
+      - 'tools/lib/check-store-endpoints.py'
       - 'tools/release/**'
       - 'tools/melo/check_score_identity.py'
       - 'tools/kernel/**'
@@ -21,6 +24,9 @@ on:
       - 'src/macos_integration/**'
       - 'src/app/CMakeLists.txt'
       - 'src/appshell/qml/**'
+      - 'src/project/qml/**'
+      - 'src/framework/global/productpolicy.h'
+      - 'src/framework/ui/view/qmlapi.*'
       - 'CMakeLists.txt'
       - 'MELOPRESTO_VERSION'
       - 'keys/melopresto-sparkle-ed25519.public'
@@ -175,9 +181,14 @@ jobs:
             # 4. Strict deep code-signature verification must pass on the ad-hoc bundle.
             codesign --verify --deep --strict --verbose=2 "$app_path"
 
-            # 5. Confirm candidate signing metadata reports unsigned / non-publishable.
+            # 5. Confirm candidate signing metadata reports unsigned / non-publishable
+            #    and that the store-profile gate passed with no cloud/updater frameworks.
             grep -Fx 'app-signing=ADHOC-UNSIGNED' "$output_dir/signing-status.txt"
+            grep -Fx 'store-profile-verified=yes' "$output_dir/signing-status.txt"
             grep -Fx 'publishable=no' "$output_dir/signing-status.txt"
+            test ! -e "$contents/Frameworks/Sparkle.framework"
+            test ! -e "$contents/Frameworks/QtNetworkAuth.framework"
+            bash tools/check-store-profile.sh "$RUNNER_TEMP/macos-release-build" "$contents/MacOS/mscore"
 
             # 6. Re-run the isolated network-denied startup smoke test.
             bash tools/release/check-macos-pairing.sh "$app_path" "$log_dir/pairing-verify"
@@ -229,6 +240,9 @@ jobs:
           grep -Eq '^(Qml2?Imports|Imports)[[:space:]]*=[[:space:]]*Resources/qml_mu([[:space:]]|$)' \
             "$dmg_app/Contents/Resources/qt.conf"
           codesign --verify --deep --strict --verbose=2 "$dmg_app"
+          test ! -e "$dmg_app/Contents/Frameworks/Sparkle.framework"
+          test ! -e "$dmg_app/Contents/Frameworks/QtNetworkAuth.framework"
+          python3 tools/lib/check-store-endpoints.py "$dmg_app/Contents/MacOS/mscore"
 
           hdiutil detach "$device" >/dev/null || hdiutil detach "$mount_dir" >/dev/null
           mounted=0

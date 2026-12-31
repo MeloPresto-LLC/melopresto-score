@@ -26,6 +26,7 @@
 #include "actions/actiontypes.h"
 
 #include "project/projecterrors.h"
+#include "cloud/clouderrors.h"
 
 #include "global/dataformatter.h"
 #include "global/io/ioretcodes.h"
@@ -218,7 +219,13 @@ void ConvertFileToScoreScenario::retryPolling()
 async::Promise<Ret> ConvertFileToScoreScenario::checkConvertIsAllowed()
 {
     return async::make_promise<Ret>([this](auto resolve, auto reject) {
-        museScoreComService()->authorization()->checkCloudIsAvailableAsync()
+        auto cloudService = museScoreComService();
+        if (!cloudService) {
+            showCloudIsNotAvailableError();
+            return resolve(make_ret(cloud::Err::NetworkError));
+        }
+
+        cloudService->authorization()->checkCloudIsAvailableAsync()
         .onResolve(this, [this, resolve, reject](const Ret& ret) {
             if (!ret) {
                 showCloudIsNotAvailableError();
@@ -242,7 +249,12 @@ async::Promise<Ret> ConvertFileToScoreScenario::checkConvertIsAllowed()
 async::Promise<Ret> ConvertFileToScoreScenario::ensureAuthorization()
 {
     return async::make_promise<Ret>([this](auto resolve, auto reject) {
-        IAuthorizationServicePtr authorizationService = museScoreComService()->authorization();
+        auto cloudService = museScoreComService();
+        if (!cloudService) {
+            return reject(int(cloud::Err::NetworkError), "Cloud service is unavailable");
+        }
+
+        IAuthorizationServicePtr authorizationService = cloudService->authorization();
         if (authorizationService->userAuthorized().val) {
             return resolve(make_ok());
         }
