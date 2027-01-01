@@ -147,11 +147,17 @@ env:
                 parts = line.split(None, 3)
                 if len(parts) < 4:
                     continue
-                geo = dict(l.split('=') for l in run('xdotool', 'getwindowgeometry', '--shell', parts[0]).split())
-                if not geo:
+                # xwininfo gives true screen positions; xdotool doubles them under openbox.
+                info = run('xwininfo', '-id', parts[0])
+                geo = {}
+                for name, label in [('x', 'Absolute upper-left X'), ('y', 'Absolute upper-left Y'),
+                                    ('w', 'Width'), ('h', 'Height')]:
+                    match = re.search(label + r':\s+(-?\d+)', info)
+                    if match:
+                        geo[name] = int(match.group(1))
+                if len(geo) != 4:
                     continue
-                win = {'id': parts[0], 'title': parts[3], 'x': int(geo['X']), 'y': int(geo['Y']),
-                       'w': int(geo['WIDTH']), 'h': int(geo['HEIGHT'])}
+                win = {'id': parts[0], 'title': parts[3], **geo}
                 if win['w'] > 100 and win['h'] > 100:
                     found.append(win)
             return found
@@ -211,6 +217,13 @@ env:
 
     def text_of(lines):
         return '\n'.join(' '.join(w[0] for w in line) for line in lines)
+
+    def find_line(label, scale=3):
+        """Finds a line that is exactly the label, such as a button, not a sentence containing it."""
+        for line in ocr(grab(), None, scale):
+            if norm(''.join(word[0] for word in line)) == norm(label):
+                return (int((line[0][1] + line[-1][1]) / 2), int(line[0][2]))
+        return None
 
     def find(label, region=None, scale=2, exact=False, image=None):
         want = norm(label)
@@ -362,7 +375,11 @@ env:
         entry = find('Shortcuts', column, 3)
         click(*entry)
         time.sleep(3)
-        field = find('Search shortcut', region) or find('Search', region)
+        field = find('Search shortcut', region, 3) or find('Search', region, 3)
+        if not field:
+            # The grey placeholder can be too faint to read: it sits above the SHORTCUT column header.
+            header = find('SHORTCUT', region, 3, exact=True)
+            field = header and (header[0] + 47, header[1] - 54)
         if not field:
             record('FAIL', 'Shortcuts search', 'search field not found')
         else:
@@ -373,6 +390,8 @@ env:
                 type_text(term)
                 time.sleep(2)
                 shot('07-shortcuts-' + norm(term), region)
+                if norm(term) not in norm(text_of(ocr(grab(), region, 3))):
+                    raise RuntimeError(f'{term!r} was not typed into the search field')
             record('PASS', 'Shortcuts search', 'searched cloud, publish, share, account, musescore.com, save')
         button = find('OK', region, exact=True) or find('Cancel', region)
         if button:
@@ -431,7 +450,7 @@ env:
         key('ctrl+q')
         time.sleep(5)
         shot('13-quit-prompt')
-        discard = find("Don't save") or find('Discard')
+        discard = find_line("Don't save") or find_line('Discard')
         if discard:
             click(*discard)
         gone = wait(lambda: not running() and not windows(), 60)
@@ -442,7 +461,7 @@ env:
         if not SEEN:
             raise RuntimeError('no screenshots')
         hits = sorted({f'{word!r} in {name}' for name, text in SEEN.items() for word in FORBIDDEN
-                       if word in ' '.join(text.split())})
+                       if any(word in line for line in text.splitlines())})
         record('FAIL' if hits else 'PASS', 'no online-score or cloud controls in screen text',
                '; '.join(hits) if hits else f'none of {FORBIDDEN} in {len(SEEN)} screenshots')
 
@@ -540,7 +559,7 @@ jobs:
       - name: Install the screen tools and the Snap
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb openbox xdotool wmctrl imagemagick tesseract-ocr python3-pil dbus-x11
+          sudo apt-get install -y xvfb openbox xdotool wmctrl x11-utils imagemagick tesseract-ocr python3-pil dbus-x11
           sudo snap install gnome-42-2204
           sudo snap install --dangerous package/*.snap
           snap list melopresto-score | tee live-check/snap/install.txt
@@ -594,7 +613,7 @@ jobs:
           ARCH: ${{ matrix.arch }}
         run: |
           sudo apt-get update
-          sudo apt-get install -y flatpak xvfb openbox xdotool wmctrl imagemagick tesseract-ocr python3-pil dbus-x11
+          sudo apt-get install -y flatpak xvfb openbox xdotool wmctrl x11-utils imagemagick tesseract-ocr python3-pil dbus-x11
           # Ubuntu 24.04 blocks the user namespaces that Flatpak's sandbox needs.
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
