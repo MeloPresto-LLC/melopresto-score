@@ -40,6 +40,8 @@
 #include "global/translation.h"
 #include "global/log.h"
 
+#include "appnametranslator.h"
+
 using namespace Qt::Literals::StringLiterals;
 
 using namespace muse;
@@ -60,6 +62,9 @@ void LanguagesService::init()
     fileSystem()->makePath(configuration()->languagesUserAppDataPath());
 
     loadLanguages();
+
+    // Installed before any catalogue, so that Qt consults it last.
+    qApp->installTranslator(new AppNameTranslator(AppNameTranslator::Mode::Fallback, qApp));
 
     ValCh<QString> languageCode = configuration()->currentLanguageCode();
     setCurrentLanguage(languageCode.val);
@@ -187,7 +192,7 @@ void LanguagesService::setCurrentLanguage(const QString& languageCode)
     m_translators.reserve(lang.files.size());
 
     for (const io::path_t& file : lang.files) {
-        QTranslator* translator = new QTranslator();
+        QTranslator* translator = new AppNameTranslator();
         bool ok = translator->load(file.toQString());
         if (ok) {
             qApp->installTranslator(translator);

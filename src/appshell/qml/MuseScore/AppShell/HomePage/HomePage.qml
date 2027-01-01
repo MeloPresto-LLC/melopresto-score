@@ -28,7 +28,6 @@ import Muse.Ui
 import Muse.UiComponents
 import Muse.Dock
 
-import Muse.Cloud
 import Muse.Learn
 import MuseScore.Project
 import MuseScore.MuseSounds
@@ -116,7 +115,10 @@ DockPage {
     Component {
         id: accountComp
 
-        AccountPage {}
+        // Not built without the cloud module, so loaded by URL.
+        Loader {
+            source: "CloudAccountPage.qml"
+        }
     }
 
     Component {

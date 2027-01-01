@@ -20,6 +20,48 @@
 
 muse_create_qml_module(project_qml FOR project)
 
+# Left out of builds without the cloud module.
+set(PROJECT_CLOUD_QML_FILES)
+set(PROJECT_CLOUD_RESOURCES)
+if (MUSE_MODULE_CLOUD)
+    set(PROJECT_CLOUD_QML_FILES
+        AlsoShareAudioComDialog.qml
+        AskSaveLocationTypeDialog.qml
+        ConvertFileProcessingDialog.qml
+        ConvertFileToScoreDialog.qml
+        DeleteCloudScoreDialog.qml
+        internal/ConvertFileToScore/SelectFilePage.qml
+        internal/ConvertFileToScore/LinkPastePanel.qml
+        internal/ConvertFileToScore/ConvertFromLinkPanel.qml
+        internal/ConvertFileToScore/LinkEntryPage.qml
+        internal/ConvertFileToScore/SelectedFilesPage.qml
+        internal/ConvertFileToScore/MultipleFilesPanel.qml
+        internal/ConvertFileToScore/SingleFilePanel.qml
+        internal/ConvertFileToScore/FileItem.qml
+        internal/ConvertFileToScore/FileRequirements.qml
+        internal/ConvertFileToScore/FileRequirementsPopup.qml
+        internal/ConvertFileToScore/ConvertButtonBox.qml
+        internal/ConvertFileToScore/SaveAsField.qml
+        internal/ConvertFileToScore/TermsOfUseCheckBox.qml
+        internal/ConvertFileToScore/ScoreQualityRatingPanel.qml
+        internal/ConvertFileToScore/ScoreQualityFeedbackPanel.qml
+        internal/SaveToCloud/SaveLocationOption.qml
+        internal/ScoresPage/CloudScoreIndicatorButton.qml
+        ProjectUploadedDialog.qml
+        ReviewScoreQualityPanel.qml
+        SaveToCloudDialog.qml
+        UploadProgressDialog.qml
+        internal/ScoresPage/OnlineScoresView.qml
+    )
+    set(PROJECT_CLOUD_RESOURCES
+        internal/SaveToCloud/images/Cloud.png
+        internal/SaveToCloud/images/Laptop.png
+        resources/AudioCom_Waveform.png
+        resources/PublishScores.png
+        resources/ScoreProcessing.png
+    )
+endif()
+
 qt_add_qml_module(project_qml
     URI MuseScore.Project
     VERSION 1.0
@@ -61,30 +103,9 @@ qt_add_qml_module(project_qml
         internal/ScoresPage/scorethumbnailloader.cpp
         internal/ScoresPage/scorethumbnailloader.h
     QML_FILES
-        AlsoShareAudioComDialog.qml
-        AskSaveLocationTypeDialog.qml
         AudioGenerationSettings.qml
         AudioGenerationSettingsDialog.qml
         ExportDialog.qml
-        ConvertFileProcessingDialog.qml
-        ConvertFileToScoreDialog.qml
-        DeleteCloudScoreDialog.qml
-        ReviewScoreQualityPanel.qml
-        internal/ConvertFileToScore/SelectFilePage.qml
-        internal/ConvertFileToScore/LinkPastePanel.qml
-        internal/ConvertFileToScore/ConvertFromLinkPanel.qml
-        internal/ConvertFileToScore/LinkEntryPage.qml
-        internal/ConvertFileToScore/SelectedFilesPage.qml
-        internal/ConvertFileToScore/MultipleFilesPanel.qml
-        internal/ConvertFileToScore/SingleFilePanel.qml
-        internal/ConvertFileToScore/FileItem.qml
-        internal/ConvertFileToScore/FileRequirements.qml
-        internal/ConvertFileToScore/FileRequirementsPopup.qml
-        internal/ConvertFileToScore/ConvertButtonBox.qml
-        internal/ConvertFileToScore/SaveAsField.qml
-        internal/ConvertFileToScore/TermsOfUseCheckBox.qml
-        internal/ConvertFileToScore/ScoreQualityRatingPanel.qml
-        internal/ConvertFileToScore/ScoreQualityFeedbackPanel.qml
         internal/Export/AudioSettings.qml
         internal/Export/ExportOptionItem.qml
         internal/Export/ExportOptionsView.qml
@@ -125,8 +146,6 @@ qt_add_qml_module(project_qml
         internal/Properties/ProjectPropertiesFileInfoPanel.qml
         internal/Properties/ProjectPropertiesView.qml
         internal/Properties/PropertyItem.qml
-        internal/SaveToCloud/SaveLocationOption.qml
-        internal/ScoresPage/CloudScoreIndicatorButton.qml
         internal/ScoresPage/RecentScoresView.qml
         internal/ScoresPage/ScoreGridItem.qml
         internal/ScoresPage/ScoreItemMenuButton.qml
@@ -137,25 +156,19 @@ qt_add_qml_module(project_qml
         MigrationDialog.qml
         NewScoreDialog.qml
         ProjectPropertiesDialog.qml
-        ProjectUploadedDialog.qml
-        SaveToCloudDialog.qml
         ScoresGridView.qml
         ScoresListView.qml
         ScoresPage.qml
         ScoresView.qml
-        UploadProgressDialog.qml
+        ${PROJECT_CLOUD_QML_FILES}
     RESOURCES
         internal/Migration/migration.png
-        internal/SaveToCloud/images/Cloud.png
-        internal/SaveToCloud/images/Laptop.png
         internal/ScoresPage/images/Placeholder_GP.png
         internal/ScoresPage/images/Placeholder_MEI.png
         internal/ScoresPage/images/Placeholder_MIDI.png
         internal/ScoresPage/images/Placeholder_MXML.png
         internal/ScoresPage/images/Placeholder_Other.png
-        resources/AudioCom_Waveform.png
-        resources/PublishScores.png
-        resources/ScoreProcessing.png
+        ${PROJECT_CLOUD_RESOURCES}
     IMPORTS
         TARGET muse_ui_qml
         TARGET muse_uicomponents_qml

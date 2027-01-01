@@ -23,6 +23,8 @@
 
 #include "generalpreferencesmodel.h"
 
+#include "muse_framework_config.h"
+
 #include "languages/languageserrors.h"
 
 #include "log.h"
@@ -264,6 +266,15 @@ void GeneralPreferencesModel::setShowWelcomeDialog(bool show)
     }
 
     configuration()->setWelcomeDialogShowOnStartup(show);
+}
+
+bool GeneralPreferencesModel::isUpdateModuleEnabled() const
+{
+#ifdef MUSE_MODULE_UPDATE
+    return true;
+#else
+    return false;
+#endif
 }
 
 bool GeneralPreferencesModel::isAppUpdatable() const

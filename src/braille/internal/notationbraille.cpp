@@ -22,6 +22,8 @@
 
 #include "notationbraille.h"
 
+#include <QGuiApplication>
+
 #include "translation.h"
 
 #include "engraving/dom/factory.h"
@@ -55,7 +57,8 @@ void NotationBraille::init()
     setTablesDir(tablesdir.toStdString().c_str());
     initTables(tablesdir.toStdString());
 
-    std::string welcome = braille_translate(table_for_literature.c_str(), "Welcome to MuseScore Studio!");
+    const std::string greeting = "Welcome to " + QGuiApplication::applicationDisplayName().toStdString() + "!";
+    std::string welcome = braille_translate(table_for_literature.c_str(), greeting.c_str());
     setBrailleInfo(QString(welcome.c_str()));
 
     brailleConfiguration()->braillePanelEnabledChanged().onNotify(this, [this]() {

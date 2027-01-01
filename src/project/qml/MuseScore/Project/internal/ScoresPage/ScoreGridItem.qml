@@ -280,22 +280,29 @@ FocusScope {
                         navigation.column: root.navigation.column + 2
                     }
 
-                    CloudScoreIndicatorButton {
+                    Loader {
                         Layout.alignment: Qt.AlignTrailing | Qt.AlignVCenter
 
-                        isProgress: cloudScoreStatusWatcher.isProgress
-                        isDownloadedAndUpToDate: cloudScoreStatusWatcher.isDownloadedAndUpToDate
+                        // Not built without the cloud module, so loaded by URL.
+                        active: api.cloudEnabled
+                        visible: active
+                        source: "CloudScoreIndicatorButton.qml"
 
-                        navigation.panel: root.navigation.panel
-                        navigation.row: root.navigation.row
-                        navigation.column: root.navigation.column + 3
+                        onLoaded: {
+                            item.isProgress = Qt.binding(() => cloudScoreStatusWatcher.isProgress)
+                            item.isDownloadedAndUpToDate = Qt.binding(() => cloudScoreStatusWatcher.isDownloadedAndUpToDate)
 
-                        onClicked: {
-                            if (isProgress) {
-                                cloudScoreStatusWatcher.cancel()
-                            } else {
-                                root.clicked()
-                            }
+                            item.navigation.panel = Qt.binding(() => root.navigation.panel)
+                            item.navigation.row = Qt.binding(() => root.navigation.row)
+                            item.navigation.column = Qt.binding(() => root.navigation.column + 3)
+
+                            item.clicked.connect(function() {
+                                if (item.isProgress) {
+                                    cloudScoreStatusWatcher.cancel()
+                                } else {
+                                    root.clicked()
+                                }
+                            })
                         }
                     }
                 }

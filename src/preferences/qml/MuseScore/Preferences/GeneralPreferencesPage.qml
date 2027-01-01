@@ -120,9 +120,13 @@ PreferencesPage {
             }
         }*/
 
-        SeparatorLine { }
+        SeparatorLine {
+            visible: preferencesModel.isUpdateModuleEnabled()
+        }
 
         AutomaticUpdateSection {
+            visible: preferencesModel.isUpdateModuleEnabled()
+
             isAppUpdatable: preferencesModel.isAppUpdatable()
             needCheckForNewAppVersion: preferencesModel.needCheckForNewAppVersion
             museScorePrivacyPolicyUrl: preferencesModel.museScorePrivacyPolicyUrl()

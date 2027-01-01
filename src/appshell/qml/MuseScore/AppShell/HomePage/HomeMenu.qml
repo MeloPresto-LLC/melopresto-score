@@ -28,7 +28,6 @@ import QtQuick.Layouts
 
 import Muse.Ui
 import Muse.UiComponents
-import Muse.Cloud
 
 Item {
     id: root
@@ -61,23 +60,24 @@ Item {
 
         spacing: 0
 
-        AccountInfoButton {
-            visible: api.cloudEnabled
-            enabled: api.cloudEnabled
+        // The account button is not built without the cloud module, so load it by URL.
+        Loader {
+            active: api.cloudEnabled
+            visible: active
+            source: "CloudAccountButton.qml"
 
             Layout.fillWidth: true
             Layout.preferredHeight: 60
             Layout.topMargin: 20
 
-            navigation.name: "AccountInfo"
-            navigation.panel: navPanel
-            navigation.row: 1
-
-            checked: root.currentPageName === "account"
-            iconOnly: root.iconsOnly
-
-            onToggled: {
-                root.selected("account")
+            onLoaded: {
+                item.navigation.panel = navPanel
+                item.navigation.row = 1
+                item.checked = Qt.binding(() => root.currentPageName === "account")
+                item.iconOnly = Qt.binding(() => root.iconsOnly)
+                item.toggled.connect(function() {
+                    root.selected("account")
+                })
             }
         }
 

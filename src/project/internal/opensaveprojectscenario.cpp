@@ -148,7 +148,7 @@ RetVal<muse::io::path_t> OpenSaveProjectScenario::askLocalPath(INotationProjectP
 
 RetVal<SaveLocationType> OpenSaveProjectScenario::saveLocationType() const
 {
-    if (!muse::productPromotionsEnabled()) {
+    if (!muse::productPromotionsEnabled() || !muse::cloudModuleEnabled()) {
         return RetVal<SaveLocationType>::make_ok(SaveLocationType::Local);
     }
 

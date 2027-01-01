@@ -63,9 +63,9 @@ class CloudOffUiGateTests(unittest.TestCase):
 
     def test_home_and_score_item_menu_gate_cloud_ui(self):
         home_menu = read_repo_file("src/appshell/qml/MuseScore/AppShell/HomePage/HomeMenu.qml")
-        account_btn = block_containing(home_menu, "AccountInfoButton {", lookback=0, lookahead=160)
-        self.assertIn("visible: api.cloudEnabled", account_btn)
-        self.assertIn("enabled: api.cloudEnabled", account_btn)
+        account_btn = block_containing(home_menu, 'source: "CloudAccountButton.qml"', lookback=120, lookahead=20)
+        self.assertIn("active: api.cloudEnabled", account_btn)
+        self.assertIn("visible: active", account_btn)
 
         home_page = read_repo_file("src/appshell/qml/MuseScore/AppShell/HomePage/HomePage.qml")
         self.assertIn('if (!api.cloudEnabled && name === "account")', home_page)
@@ -75,14 +75,54 @@ class CloudOffUiGateTests(unittest.TestCase):
 
     def test_save_and_publish_preferences_gate_cloud_sections(self):
         page = read_repo_file("src/preferences/qml/MuseScore/Preferences/SaveAndPublishPreferencesPage.qml")
-        for section in ("SaveToCloudSection {", "PublishMuseScoreComSection {"):
-            body = page[page.index(section):].split("\n\n", 1)[0]
-            self.assertIn("visible: api.cloudEnabled", body, section)
-            self.assertIn("enabled: api.cloudEnabled", body, section)
-        self.assertEqual(page.count("SeparatorLine {\n            visible: api.cloudEnabled"), 2)
+        self.assertIn("active: api.cloudEnabled", page)
+        self.assertIn('setSource("internal/CloudSaveSections.qml"', page)
         # Local save preferences stay available.
         self.assertIn("AutoSaveSection {", page)
         self.assertIn('navigation.name: "MeloSaveWarning"', page)
+
+    def test_cloud_qml_is_not_built_without_the_cloud_module(self):
+        modules = {
+            "src/preferences/qml/MuseScore/Preferences": (
+                "CloudSaveSections", "SaveToCloudSection", "PublishMuseScoreComSection"),
+            "src/project/qml/MuseScore/Project": (
+                "AlsoShareAudioComDialog", "AskSaveLocationTypeDialog", "SaveToCloudDialog", "ProjectUploadedDialog",
+                "UploadProgressDialog", "DeleteCloudScoreDialog", "ConvertFileToScoreDialog",
+                "ConvertFileProcessingDialog", "SelectFilePage", "SaveLocationOption", "CloudScoreIndicatorButton",
+                "OnlineScoresView", "ReviewScoreQualityPanel"),
+            "src/appshell/qml/MuseScore/AppShell": ("CloudAccountButton", "CloudAccountPage", "CloudReviewPanel"),
+        }
+        for module, names in modules.items():
+            cmake = read_repo_file(f"{module}/CMakeLists.txt")
+            guarded = "".join(re.findall(r"if \(MUSE_MODULE_CLOUD\)\n(.*?)endif\(\)", cmake, re.DOTALL))
+            for name in names:
+                self.assertIn(f"{name}.qml", guarded, name)
+                self.assertEqual(cmake.count(f"{name}.qml"), guarded.count(f"{name}.qml"), name)
+
+        # No built QML outside the cloud-only files may import the cloud module.
+        cloud_only = {name for names in modules.values() for name in names}
+        for path in (ROOT / "src").rglob("*.qml"):
+            relative = path.relative_to(ROOT).as_posix()
+            if relative.startswith(("src/framework/cloud/", "src/framework/stubs/cloud/")):
+                continue
+            if "import Muse.Cloud" in path.read_text(encoding="utf-8"):
+                self.assertIn(path.stem, cloud_only, relative)
+
+        # Nor may they name a cloud-only type or folder: QML would then fail to load at run time.
+        cloud_folders = ("internal/ConvertFileToScore", "internal/SaveToCloud")
+        guarded_types = set(cloud_only)
+        for folder in cloud_folders:
+            guarded_types.update(p.stem for p in (ROOT / "src/project/qml/MuseScore/Project" / folder).glob("*.qml"))
+        use = re.compile(r"^\s*(?:" + "|".join(sorted(guarded_types)) + r")\s*\{|^import \"(?:"
+                         + "|".join(cloud_folders) + r")\"", re.MULTILINE)
+        for path in (ROOT / "src").rglob("*.qml"):
+            relative = path.relative_to(ROOT).as_posix()
+            if relative.startswith("src/framework/") or path.stem in guarded_types:
+                continue
+            self.assertIsNone(use.search(path.read_text(encoding="utf-8")), relative)
+
+        # The placeholder cloud QML module (CloudScoresView and account stubs) is not built.
+        self.assertNotIn("add_subdirectory", read_repo_file("src/framework/stubs/cloud/CMakeLists.txt"))
 
     def test_shortcuts_list_omits_cloud_actions(self):
         # The Shortcuts list is built from the registered UI actions.
@@ -226,6 +266,63 @@ class CloudOffUiGateTests(unittest.TestCase):
 
         qmlapi_cpp = read_repo_file("src/framework/ui/view/qmlapi.cpp")
         self.assertIn("return muse::cloudModuleEnabled();", qmlapi_cpp)
+
+
+class ProductNameAndVersionTests(unittest.TestCase):
+    def test_interface_text_shows_the_applications_own_name(self):
+        languages = read_repo_file("src/framework/languages/internal/languagesservice.cpp")
+        self.assertIn("new AppNameTranslator(AppNameTranslator::Mode::Fallback, qApp)", languages)
+        self.assertIn("QTranslator* translator = new AppNameTranslator();", languages)
+        self.assertNotIn("new QTranslator", languages)
+
+        translator = read_repo_file("src/framework/languages/internal/appnametranslator.h")
+        block = translator[translator.index("UPSTREAM_REFERENCES[] = {"):].split("};", 1)[0]
+        references = re.findall(r'"([^"]*)"', block)
+        # Only attribution and the version of MuseScore Studio that wrote a file keep the upstream name.
+        self.assertEqual(references, [
+            "Based on ", "newer version of MuseScore Studio", "different version of MuseScore Studio",
+            "MuseScore Studio version", "MuseScore Studio revision"])
+
+        # The General page, Shortcuts list and About menu item go through the translator.
+        for relative, source in (
+            ("src/preferences/qml/MuseScore/Preferences/internal/WelcomeDialogSection.qml",
+             'qsTrc("preferences", "Show welcome screen when MuseScore Studio launches")'),
+            ("src/appshell/internal/applicationuiactions.cpp",
+             'TranslatableString("action", "&About MuseScore Studio…")'),
+        ):
+            self.assertIn(source, read_repo_file(relative))
+
+    def test_no_untranslatable_literal_names_the_application_musescore_studio(self):
+        for relative in (
+            "src/braille/internal/notationbraille.cpp",
+            "src/importexport/imagesexport/internal/pdfwriter.cpp",
+            "src/importexport/imagesexport/internal/svggenerator.cpp",
+        ):
+            code = [line for line in read_repo_file(relative).splitlines()
+                    if not line.lstrip().startswith(("*", "//", "/*"))]
+            self.assertEqual([line for line in code if re.search(r'"[^"]*MuseScore Studio', line)], [], relative)
+
+    def test_long_version_reports_the_product_version(self):
+        source = read_repo_file("src/app/internal/commandlineparser.cpp")
+        body = source[source.index("void CommandLineParser::printLongVersion() const"):].split("\n}\n", 1)[0]
+        self.assertEqual(body.count("MELO_SCORE_APP_VERSION"), 2)
+        self.assertEqual(body.count("BaseApplication::appVersion()"), 1)
+        self.assertIn('"Based on MuseScore Studio %s\\n"', body)
+        self.assertIn("Music Score Editor; Version %s", body)
+
+    def test_update_check_section_is_hidden_without_the_update_module(self):
+        page = read_repo_file("src/preferences/qml/MuseScore/Preferences/GeneralPreferencesPage.qml")
+        section = page[page.index("AutomaticUpdateSection {"):].split("\n\n", 1)[0]
+        self.assertIn("visible: preferencesModel.isUpdateModuleEnabled()", section)
+        model = read_repo_file("src/preferences/qml/MuseScore/Preferences/generalpreferencesmodel.cpp")
+        body = model[model.index("GeneralPreferencesModel::isUpdateModuleEnabled() const"):].split("\n}\n", 1)[0]
+        self.assertIn("#ifdef MUSE_MODULE_UPDATE\n    return true;\n#else\n    return false;", body)
+
+    def test_save_preferences_page_has_no_cloud_title_or_icon_without_the_cloud_module(self):
+        source = read_repo_file("src/preferences/qml/MuseScore/Preferences/preferencesmodel.cpp")
+        cloud_off = source[source.index('"Save & publish"'):].split("#else\n", 1)[1].split("#endif", 1)[0]
+        self.assertIn('QT_TRANSLATE_NOOP("preferences", "Save"), IconCode::Code::SAVE', cloud_off)
+        self.assertNotIn("CLOUD", cloud_off)
 
 
 if __name__ == "__main__":

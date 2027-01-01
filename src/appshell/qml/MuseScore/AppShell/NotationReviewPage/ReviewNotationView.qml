@@ -25,7 +25,6 @@ pragma ComponentBehavior: Bound
 import QtQuick
 
 import MuseScore.NotationScene
-import MuseScore.Project
 
 Item {
     id: root
@@ -42,18 +41,20 @@ Item {
         readOnly: true
     }
 
-    ReviewScoreQualityPanel {
-        id: reviewPanel
-
+    // The score quality panel is not built without the cloud module, so load it by URL.
+    Loader {
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
         anchors.bottomMargin: 16
 
         z: 100
 
-        navigationSection: root.navigationSection
-        navigationOrderStart: notationView.navigationOrderEnd + 1
+        active: api.cloudEnabled
+        source: "CloudReviewPanel.qml"
 
-        onCloseRequested: reviewPanel.visible = false
+        onLoaded: {
+            item.navigationSection = root.navigationSection
+            item.navigationOrderStart = Qt.binding(() => notationView.navigationOrderEnd + 1)
+        }
     }
 }
