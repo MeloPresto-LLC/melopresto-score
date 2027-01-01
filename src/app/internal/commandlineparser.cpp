@@ -578,10 +578,8 @@ const CmdOptions& CommandLineParser::options() const
 
 void CommandLineParser::printLongVersion() const
 {
-    // The product version is reported; the upstream base is labelled as such.
-    // The last line keeps the product's "Music Score Editor; Version" form, which the packaging checks read.
-    printf("Based on MuseScore Studio %s\n", BaseApplication::appVersion().toStdString().c_str());
-
+    // Only the product name, version and build are reported.
+    // The line keeps the product's "Music Score Editor; Version" form, which the packaging checks read.
     if (BaseApplication::appUnstable()) {
         printf("%s: Music Score Editor\nUnstable Prerelease for Version %s; Build %s\n",
                MELO_SCORE_APP_NAME, MELO_SCORE_APP_VERSION, BaseApplication::appRevision().toStdString().c_str());

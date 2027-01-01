@@ -306,8 +306,9 @@ class ProductNameAndVersionTests(unittest.TestCase):
         source = read_repo_file("src/app/internal/commandlineparser.cpp")
         body = source[source.index("void CommandLineParser::printLongVersion() const"):].split("\n}\n", 1)[0]
         self.assertEqual(body.count("MELO_SCORE_APP_VERSION"), 2)
-        self.assertEqual(body.count("BaseApplication::appVersion()"), 1)
-        self.assertIn('"Based on MuseScore Studio %s\\n"', body)
+        # Neither the upstream base name nor its version appears in the output.
+        self.assertNotIn("BaseApplication::appVersion()", body)
+        self.assertNotIn("MuseScore", body)
         self.assertIn("Music Score Editor; Version %s", body)
 
     def test_update_check_section_is_hidden_without_the_update_module(self):
