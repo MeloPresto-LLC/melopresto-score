@@ -115,11 +115,17 @@ $exe = $executables[0]
 $relativeExe = "bin\$($exe.Name)"
 bash tools/check-store-profile.sh build.store-msix "build.store-msix/stage/bin/$($exe.Name)"
 bash buildscripts/packaging/store/check-staged-package.sh build.store-msix/stage
-$longVersion = (& $exe.FullName --long-version) -join "`n"
+# The executable is a Windows GUI program, so redirect its standard output to a
+# file and wait for it; assigning the call to a variable captures nothing.
+$versionFile = Join-Path $build 'long-version.txt'
+$versionRun = Start-Process -FilePath $exe.FullName -ArgumentList '--long-version' `
+    -NoNewWindow -Wait -PassThru -RedirectStandardOutput $versionFile
+$longVersion = [string](Get-Content $versionFile -Raw)
 Write-Host $longVersion
 # A development-mode build reports itself as an unstable prerelease.
-if ($longVersion -cmatch 'Unstable Prerelease|Development' -or $longVersion -cnotmatch 'Music Score Editor; Version') {
-    throw 'The MSIX payload is not a release-mode build'
+if ($versionRun.ExitCode -ne 0 -or $longVersion -cmatch 'Unstable Prerelease|Development' -or
+    $longVersion -cnotmatch 'Music Score Editor; Version') {
+    throw "The MSIX payload is not a release-mode build (exit $($versionRun.ExitCode)): '$longVersion'"
 }
 Copy-Item LICENSE.txt (Join-Path $stage 'LICENSE.txt')
 
