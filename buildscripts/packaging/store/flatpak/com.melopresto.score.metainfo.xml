@@ -12,14 +12,44 @@
 -->
 <component type="desktop-application">
     <id>com.melopresto.score</id>
-    <metadata_license>CC0-1.0</metadata_license><!-- License of this file -->
+    <metadata_license>CC0-1.0</metadata_license>
     <project_license>GPL-3.0-only</project_license>
-    <name>MeloPresto Score</name>
+    <name>MeloPresto™ Score</name>
     <summary>Music notation editor for the MeloPresto Music System</summary>
     <description>
-        <p>MeloPresto Score is a music notation editor for the MeloPresto Music System on Windows, Linux, and macOS, developed by MeloPresto LLC as a fork of MuseScore Studio. It creates and edits native .meloscore scores, reads and writes common notation interchange formats, and exports PDF.</p>
-        <p>MeloPresto Score pairs with MeloPresto Jammer over the local network and over USB for note entry.</p>
+        <p>MeloPresto™ Score is a free, open-source desktop music notation editor for the MeloPresto Music System, built on MuseScore Studio. Create and edit scores using MeloPresto staff notation and Movable Do (La-based minor) tonic solfa. Get smarter at music. Fast.</p>
+        <p>Notation and interchange:</p>
+        <ul>
+            <li>Learn to understand music faster and more deeply with MeloPresto's staff notation, which notates music using Movable Do tonic solfa.</li>
+            <li>Transposition to a new octave or key is super easy: after electronic transposition, every note stays in exactly the same place on the staff; only the tonic's pitch-indicator changes.</li>
+            <li>Playable exactly as written on the solfa-labelled MeloPresto™ Jammer app-instrument and many compatible hardware devices.</li>
+            <li>Read and write notation interchange files including MusicXML and MEI, open interoperable .mscz and .mscx files, and export scores to PDF.</li>
+        </ul>
+        <p>Pair with MeloPresto™ Jammer:</p>
+        <ul>
+            <li>Pair with the MeloPresto™ Jammer app by USB cable or over Wi-Fi to enter notes by playing them on your phone.</li>
+            <li>Wi-Fi pairing uses local-network discovery, pinned TLS encryption, and a 6-digit confirmation code, with no cloud server or relay.</li>
+        </ul>
+        <p>Privacy:</p>
+        <ul>
+            <li>No MeloPresto accounts, no cloud sign-in, no ads, no analytics, and no tracking. Your scores and settings stay on your computer.</li>
+            <li>Cloud services, built-in update checks, and crash-report uploads are disabled; this self-hosted Flatpak does not update itself.</li>
+            <li>Intended for people aged 13 and older.</li>
+        </ul>
+        <p>Free and open source:</p>
+        <p>MeloPresto™ Score is free software licensed under the GNU General Public License, version 3 only (GPL-3.0-only). Built on MuseScore Studio, which is made by MuseScore, which has not yet endorsed MeloPresto.</p>
     </description>
+    <keywords>
+        <keyword>music</keyword>
+        <keyword>notation</keyword>
+        <keyword>score</keyword>
+        <keyword>sheet music</keyword>
+        <keyword>solfa</keyword>
+        <keyword>Movable Do</keyword>
+        <keyword>MusicXML</keyword>
+        <keyword>MEI</keyword>
+        <keyword>MeloPresto</keyword>
+    </keywords>
     <!-- <categories> in the .desktop file -->
     <url type="homepage">https://github.com/MeloPresto-LLC/melopresto-score</url>
     <url type="bugtracker">https://github.com/MeloPresto-LLC/melopresto-score/issues</url>
@@ -31,16 +61,34 @@
     <developer id="com.melopresto">
         <name>MeloPresto LLC</name>
     </developer>
+    <screenshots>
+        <screenshot type="default">
+            <caption>Home Scores view showing the New score tile and a recent Winterreise score</caption>
+            <image type="source" width="1920" height="1080">https://melopresto.com/updates/score/screenshots/score_01_home-scores_1920x1080.png</image>
+        </screenshot>
+        <screenshot>
+            <caption>Schubert's Winterreise in MeloPresto staff notation with Movable Do labels and Palettes</caption>
+            <image type="source" width="1920" height="1080">https://melopresto.com/updates/score/screenshots/score_02_main-score-melopresto-notation-palettes_1920x1080.png</image>
+        </screenshot>
+        <screenshot>
+            <caption>Schubert's Winterreise with the Mixer panel open showing channel controls</caption>
+            <image type="source" width="1920" height="1080">https://melopresto.com/updates/score/screenshots/score_03_score-with-mixer_1920x1080.png</image>
+        </screenshot>
+        <screenshot>
+            <caption>Dynamic Tonality tuning popover set to 700.000 cents with MeloPresto Staff properties</caption>
+            <image type="source" width="1920" height="1080">https://melopresto.com/updates/score/screenshots/score_04_dynamic-tonality-tuning_1920x1080.png</image>
+        </screenshot>
+    </screenshots>
     <content_rating type="oars-1.1" />
     <releases>
-        <release date="2026-12-31" version="1.0.2" type="stable">
+        <release date="2027-01-01" version="1.0.2" type="stable">
             <description>
-                <p>Hide online-score controls and disable cloud services in offline builds, prevent crashes when the cloud service is unavailable, and keep the macOS direct-download updater enabled.</p>
+                <p>Hide online-score and account controls when cloud services are disabled, prevent crashes when cloud services are unavailable, and update packaging to version 1.0.2.</p>
             </description>
         </release>
         <release date="2026-12-15" version="1.0.0" type="stable">
             <description>
-                <p>Initial 1.0.0 release of MeloPresto Score with native .meloscore editing, notation interchange, PDF export, and MeloPresto Jammer pairing over the local network and USB.</p>
+                <p>Initial 1.0.0 release of MeloPresto™ Score with native .meloscore editing, notation interchange, PDF export, and MeloPresto™ Jammer pairing over the local network and USB.</p>
             </description>
         </release>
     </releases>
