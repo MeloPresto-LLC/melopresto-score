@@ -88,6 +88,12 @@ Promise<RetVal<bool> > MuseSamplerCheckStatusService::checkForUpdate()
             return resolve(result);
         }
 
+        const QUrl updateUrl = configuration()->checkForMuseSamplerUpdateUrl();
+        if (updateUrl.isEmpty()) {
+            // No online version service in this build.
+            return resolve(RetVal<bool>::make_ok(false));
+        }
+
         auto queryBuffer = std::make_shared<QBuffer>();
         queryBuffer->setData(configuration()->getMuseSamplerVersionQuery().toUtf8());
         auto receivedData = std::make_shared<QBuffer>();
@@ -96,7 +102,7 @@ Promise<RetVal<bool> > MuseSamplerCheckStatusService::checkForUpdate()
             m_networkManager = networkManagerCreator()->makeNetworkManager();
         }
 
-        RetVal<Progress> progress = m_networkManager->post(configuration()->checkForMuseSamplerUpdateUrl(),
+        RetVal<Progress> progress = m_networkManager->post(updateUrl,
                                                            queryBuffer, receivedData,
                                                            configuration()->headers());
         if (!progress.ret) {

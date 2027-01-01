@@ -108,9 +108,13 @@ RequestHeaders MuseSoundsConfiguration::headers() const
 
 UriQuery MuseSoundsConfiguration::soundsUri() const
 {
+#if defined(MELO_SCORE_STORE_BUILD) || !defined(MUSE_MODULE_CLOUD)
+    return UriQuery();
+#else
     return !getSoundsTestMode()
            ? UriQuery("https://customers-api.musehub.com/graphql/v3")
            : UriQuery("https://customers-api-dev.musehub.com/graphql/v3");
+#endif
 }
 
 MuseHubUrls MuseSoundsConfiguration::museHubUrls(MuseHubPage page, const std::string& utmContent,
@@ -162,7 +166,11 @@ QUrl MuseSoundsConfiguration::checkForMuseSoundsUpdateUrl() const
 
 QUrl MuseSoundsConfiguration::checkForMuseSamplerUpdateUrl() const
 {
+#if defined(MELO_SCORE_STORE_BUILD) || !defined(MUSE_MODULE_CLOUD)
+    return QUrl();
+#else
     return QUrl("https://customers-api.musehub.com/graphql/v3");
+#endif
 }
 
 QUrl MuseSoundsConfiguration::museSoundsTroubleshootUrl() const

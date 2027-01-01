@@ -21,6 +21,11 @@
  */
 #include "projectuiactions.h"
 
+#include <algorithm>
+#include <iterator>
+
+#include "global/productpolicy.h"
+
 #include "modularity/ioc.h"
 #include "types/translatablestring.h"
 #include "context/shortcutcontext.h"
@@ -139,7 +144,21 @@ ProjectUiActions::ProjectUiActions(std::shared_ptr<ProjectActionsController> con
 
 const UiActionList& ProjectUiActions::actionsList() const
 {
-    return m_actions;
+    if (muse::cloudModuleEnabled()) {
+        return m_actions;
+    }
+
+    // Without the cloud module, keep cloud actions out of the Shortcuts list.
+    static const UiActionList localActions = [] {
+        UiActionList result;
+        std::copy_if(m_actions.begin(), m_actions.end(), std::back_inserter(result), [](const UiAction& action) {
+            return action.code != "file-save-to-cloud" && action.code != "file-publish"
+                   && action.code != "file-share-audio" && action.code != "file-convert-to-score";
+        });
+        return result;
+    }();
+
+    return localActions;
 }
 
 bool ProjectUiActions::actionEnabled(const UiAction& act) const

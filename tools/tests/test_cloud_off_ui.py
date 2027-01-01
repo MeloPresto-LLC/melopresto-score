@@ -73,6 +73,35 @@ class CloudOffUiGateTests(unittest.TestCase):
         item_menu = read_repo_file("src/project/qml/MuseScore/Project/internal/ScoresPage/ScoreItemMenuButton.qml")
         self.assertGreaterEqual(item_menu.count("root.isCloud && api.cloudEnabled"), 3)
 
+    def test_save_and_publish_preferences_gate_cloud_sections(self):
+        page = read_repo_file("src/preferences/qml/MuseScore/Preferences/SaveAndPublishPreferencesPage.qml")
+        for section in ("SaveToCloudSection {", "PublishMuseScoreComSection {"):
+            body = page[page.index(section):].split("\n\n", 1)[0]
+            self.assertIn("visible: api.cloudEnabled", body, section)
+            self.assertIn("enabled: api.cloudEnabled", body, section)
+        self.assertEqual(page.count("SeparatorLine {\n            visible: api.cloudEnabled"), 2)
+        # Local save preferences stay available.
+        self.assertIn("AutoSaveSection {", page)
+        self.assertIn('navigation.name: "MeloSaveWarning"', page)
+
+    def test_shortcuts_list_omits_cloud_actions(self):
+        # The Shortcuts list is built from the registered UI actions.
+        actions = read_repo_file("src/project/internal/projectuiactions.cpp")
+        body = actions[actions.index("ProjectUiActions::actionsList() const"):].split("\n}\n", 1)[0]
+        self.assertIn("if (muse::cloudModuleEnabled())", body)
+        for code in ("file-save-to-cloud", "file-publish", "file-share-audio", "file-convert-to-score"):
+            self.assertIn(f'action.code != "{code}"', body)
+
+    def test_musehub_api_compiled_out_when_cloud_is_off(self):
+        source = read_repo_file("src/musesounds/internal/musesoundsconfiguration.cpp")
+        guarded = re.findall(
+            r"#if defined\(MELO_SCORE_STORE_BUILD\) \|\| !defined\(MUSE_MODULE_CLOUD\)\n.*?#else\n(.*?)#endif",
+            source, re.DOTALL)
+        total = len(re.findall(r"customers-api(?:-dev)?\.musehub\.com", source))
+        inside = sum(len(re.findall(r"customers-api(?:-dev)?\.musehub\.com", block)) for block in guarded)
+        self.assertEqual(total, 3)
+        self.assertEqual(inside, total)
+
     def test_file_menu_and_publish_toolbar_guard_cloud_actions(self):
         app_menu = read_repo_file("src/appshell/qml/MuseScore/AppShell/appmenumodel.cpp")
         for action in ('"file-save-to-cloud"', '"Pu&blish online"', '"file-convert-to-score"'):
@@ -165,7 +194,7 @@ class CloudOffUiGateTests(unittest.TestCase):
             clean_dir.mkdir()
             (clean_dir / "empty.bin").write_bytes(b"")
             (clean_dir / "clean.bin").write_bytes(
-                b"https://masteringmusescore.com/musescore4\x00https://musescore.org/\x00"
+                b"https://masteringmusescore.com/musescore4\x00https://musescore.org/\x00https://www.musehub.com/\x00"
             )
             res = subprocess.run(["python3", str(checker), str(clean_dir)], text=True, capture_output=True)
             self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
@@ -178,6 +207,8 @@ class CloudOffUiGateTests(unittest.TestCase):
                 ("bare-api-musescore", b"desktop.musescore.com"),
                 ("bare-api-audio", "api.audio.com".encode("utf-16le")),
                 ("oauth-marker", b"OAuthHttpServerReplyHandler"),
+                ("musehub-api", b"https://customers-api.musehub.com/graphql/v3"),
+                ("musehub-api-dev", "https://customers-api-dev.musehub.com/graphql/v3".encode("utf-16le")),
             ):
                 bad_dir = Path(tmp) / label
                 bad_dir.mkdir()

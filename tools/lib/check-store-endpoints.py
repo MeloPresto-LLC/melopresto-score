@@ -7,7 +7,12 @@ import re
 import sys
 
 ENCODINGS = ("ascii", "utf-16le", "utf-16be")
-ENDPOINT_HOSTS = ("musescore.com", "audio.com")
+ENDPOINT_HOSTS = (
+    "musescore.com",
+    "audio.com",
+    "customers-api.musehub.com",
+    "customers-api-dev.musehub.com",
+)
 CLOUD_MARKERS = (
     "desktop.musescore.com",
     "api.audio.com",
