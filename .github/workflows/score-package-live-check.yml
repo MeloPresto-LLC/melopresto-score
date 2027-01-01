@@ -358,7 +358,8 @@ env:
     def preferences():
         open_preferences()
         region = preferences_region()
-        column = (region[0], region[1], region[0] + 230, region[3])
+        # Start below the title bar, which itself ends in the word "Score".
+        column = (region[0], region[1] + 40, region[0] + 230, region[3])
         opened, missing = [], []
         for number, page in enumerate(PAGES):
             entry = find(page, column, 3)
@@ -367,7 +368,11 @@ env:
                 continue
             click(*entry)
             time.sleep(3)
-            shot(f'06-pref-{number:02d}-{norm(page)}', region)
+            image = shot(f'06-pref-{number:02d}-{norm(page)}', region)
+            # The selected row carries a blue bar at the left edge of the dialog.
+            if not any(b > 180 and b - r > 80 for r, g, b in
+                       (image.getpixel((x, entry[1])) for x in range(max(region[0], 0), region[0] + 16))):
+                raise RuntimeError(f'clicked for {page!r}, but that row is not the selected page')
             opened.append(page)
         optional = {'MIDI mappings', 'Braille'}
         status = 'FAIL' if set(missing) - optional else 'PASS'
