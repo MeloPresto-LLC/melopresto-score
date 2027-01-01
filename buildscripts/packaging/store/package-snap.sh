@@ -11,6 +11,7 @@ out="$repo/store-artifacts"
 mkdir -p "$out"
 cmake -S . -B "$build" -G Ninja \
     -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$build/stage" \
+    -DMUSE_APP_BUILD_MODE=release \
     -DMUSESCORE_BUILD_CONFIGURATION=app -DMELO_SCORE_STORE_BUILD=ON \
     -DMUE_DOWNLOAD_SOUNDFONT=OFF -DMUSE_MODULE_AUDIO_EXPORT=OFF \
     -DMUSE_APP_INSTALL_SUFFIX=portable
@@ -70,7 +71,14 @@ sed "s/@VERSION@/$version/g" buildscripts/packaging/store/snap.yaml.in > "$appdi
 
 # Run a version-only smoke test directly against the finished payload. This
 # validates bundled runtime loading but does not exercise snapd confinement.
-SNAP="$appdir" SNAP_USER_DATA="$build" QT_QPA_PLATFORM=offscreen "$appdir/score-launcher" --long-version
+version_output="$(SNAP="$appdir" SNAP_USER_DATA="$build" QT_QPA_PLATFORM=offscreen "$appdir/score-launcher" --long-version)"
+printf '%s\n' "$version_output"
+# A development-mode build reports itself as an unstable prerelease.
+case "$version_output" in
+    *"Unstable Prerelease"*|*Development*) echo "Snap is not a release-mode build" >&2; exit 1 ;;
+    *"Music Score Editor; Version"*) ;;
+    *) echo "Unexpected --long-version output" >&2; exit 1 ;;
+esac
 
 # Check the entire payload, including symlinks copied in by linuxdeploy and ALSA.
 python3 - "$appdir" <<'PY'

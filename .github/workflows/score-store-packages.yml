@@ -154,7 +154,13 @@ jobs:
           sudo snap install --dangerous store-artifacts/melopresto-score_*_amd64.snap
           trap 'sudo snap remove --purge melopresto-score' EXIT
           snap connections melopresto-score
-          QT_QPA_PLATFORM=offscreen timeout 120 snap run melopresto-score --long-version
+          version="$(QT_QPA_PLATFORM=offscreen timeout 120 snap run melopresto-score --long-version)"
+          printf '%s\n' "$version"
+          case "$version" in
+            *"Unstable Prerelease"*|*Development*) echo "Snap is not a release-mode build" >&2; exit 1 ;;
+            *"Music Score Editor; Version"*) ;;
+            *) echo "Unexpected --long-version output" >&2; exit 1 ;;
+          esac
       - name: Write build provenance and checksums
         shell: bash
         env:

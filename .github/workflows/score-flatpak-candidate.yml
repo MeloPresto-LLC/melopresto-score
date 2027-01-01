@@ -58,7 +58,35 @@ jobs:
           image=ghcr.io/flathub/flatpak-builder-lint:latest
           docker pull "$image"
           docker run --rm -v "$PWD:/mnt" "$image" manifest /mnt/buildscripts/packaging/store/flatpak/com.melopresto.score.yml
-          docker run --rm -v "$PWD:/mnt" "$image" appstream /mnt/buildscripts/packaging/store/flatpak/com.melopresto.score.metainfo.xml
+          # The four screenshots are uploaded to https://melopresto.com/updates/score/screenshots/ at the synchronized publication step.
+          # Until then, tolerate exactly the lint code screenshot-image-not-found.
+          status=0
+          docker run --rm -v "$PWD:/mnt" "$image" appstream /mnt/buildscripts/packaging/store/flatpak/com.melopresto.score.metainfo.xml \
+            >appstream-lint.log 2>&1 || status=$?
+          cat appstream-lint.log
+          python3 - "$status" <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+
+          status = int(sys.argv[1])
+          if status == 0:
+              raise SystemExit(0)
+          log = Path('appstream-lint.log').read_text(encoding='utf-8')
+          log = re.sub(r'\x1b\[[0-9;]*m', '', log)
+          issues = re.findall(r'^([EW]): (.*)$', log, re.MULTILINE)
+          tolerated = [text for level, text in issues
+                       if level == 'W' and text.split()[-1] == 'screenshot-image-not-found']
+          summary = re.findall(r'Validation failed: (.*)$', log, re.MULTILINE)
+          # appstreamcli exits 3 for validation issues. Its summary counts must
+          # agree that the tolerated warnings are the only failing issues.
+          counts = [part.strip() for part in summary[0].split(',')] if len(summary) == 1 else []
+          failing = [part for part in counts if not part.startswith(('infos:', 'pedantic:'))]
+          if (status != 3 or not tolerated or len(tolerated) != len(issues)
+                  or failing != [f'warnings: {len(tolerated)}']):
+              raise SystemExit(f'flatpak-builder-lint appstream failed (exit {status})')
+          print(f'Tolerated {len(tolerated)} screenshot-image-not-found warning(s)')
+          PY
       - name: Validate manifest, MetaInfo and desktop file
         run: bash buildscripts/packaging/store/flatpak/validate-flatpak-metadata.sh
 

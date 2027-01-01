@@ -2,17 +2,17 @@ name: melopresto-score
 version: '@VERSION@'
 title: MeloPresto™ Score
 summary: Free open-source notation editor for the MeloPresto Music System.
-description: |
-  MeloPresto Score is a free, open-source desktop music notation editor for the MeloPresto Music System, built on MuseScore Studio. Create and edit scores using MeloPresto staff notation and Movable Do (La-based minor) tonic solfa. Get smarter at music. Fast.
+description: |-
+  MeloPresto™ Score is a free, open-source desktop music notation editor for the MeloPresto Music System, built on MuseScore Studio. Create and edit scores using MeloPresto staff notation and Movable Do (La-based minor) tonic solfa. Get smarter at music. Fast.
 
   NOTATION AND INTERCHANGE
   - Learn to understand music faster and more deeply with MeloPresto's staff notation, which notates music using Movable Do tonic solfa.
   - Transposition to a new octave or key is super easy: after electronic transposition, every note stays in exactly the same place on the staff; only the tonic's pitch-indicator changes.
-  - Playable exactly as written on the solfa-labelled MeloPresto Jammer app-instrument and many compatible hardware devices.
+  - Playable exactly as written on the solfa-labelled MeloPresto™ Jammer app-instrument and many compatible hardware devices.
   - Read and write notation interchange files including MusicXML and MEI, open interoperable .mscz and .mscx files, and export scores to PDF.
 
   PAIR WITH MELOPRESTO JAMMER
-  - Pair with the MeloPresto Jammer app by USB cable or over Wi-Fi to enter notes by playing them on your phone.
+  - Pair with the MeloPresto™ Jammer app by USB cable or over Wi-Fi to enter notes by playing them on your phone.
   - Wi-Fi pairing uses local-network discovery, pinned TLS encryption, and a 6-digit confirmation code, with no cloud server or relay.
 
   PRIVACY AND STORE BUILD NOTES
@@ -21,7 +21,7 @@ description: |
   - Intended for people aged 13 and older.
 
   FREE AND OPEN SOURCE
-  MeloPresto Score is free software licensed under the GNU General Public License, version 3 only (GPL-3.0-only). Built on MuseScore Studio, which is made by MuseScore, which has not yet endorsed MeloPresto.
+  MeloPresto™ Score is free software licensed under the GNU General Public License, version 3 only (GPL-3.0-only). Built on MuseScore Studio, which is made by MuseScore, which has not yet endorsed MeloPresto.
 
   Website: https://www.melopresto.com
   Privacy policy: https://www.melopresto.com/privacy/
