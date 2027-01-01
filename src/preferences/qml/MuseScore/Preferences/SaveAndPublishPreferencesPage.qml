@@ -70,33 +70,21 @@ PreferencesPage {
             }
         }
 
-        SeparatorLine {
-            visible: api.cloudEnabled
-        }
+        // The cloud sections are not built without the cloud module, so load them by URL.
+        Loader {
+            width: parent.width
+            active: api.cloudEnabled
+            visible: active
 
-        SaveToCloudSection {
-            visible: api.cloudEnabled
-            enabled: api.cloudEnabled
-
-            navigation.section: root.navigationSection
-            navigation.order: root.navigationOrderStart + 2
-        }
-
-        SeparatorLine {
-            visible: api.cloudEnabled
-        }
-
-        PublishMuseScoreComSection {
-            visible: api.cloudEnabled
-            enabled: api.cloudEnabled
-
-            alsoShareAudioCom: preferencesModel.alsoShareAudioCom
-
-            navigation.section: root.navigationSection
-            navigation.order: root.navigationOrderStart + 3
-
-            onAlsoShareAudioComChangeRequested: function(share) {
-                preferencesModel.alsoShareAudioCom = share;
+            Component.onCompleted: {
+                if (active) {
+                    setSource("internal/CloudSaveSections.qml", {
+                        preferencesModel: preferencesModel,
+                        navigationSection: root.navigationSection,
+                        navigationOrderStart: root.navigationOrderStart,
+                        spacing: root.sectionsSpacing
+                    })
+                }
             }
         }
     }

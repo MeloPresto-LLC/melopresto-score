@@ -20,6 +20,18 @@
 
 muse_create_qml_module(appshell_qml FOR appshell)
 
+# Left out of builds without the cloud module.
+set(APPSHELL_CLOUD_QML_FILES)
+set(APPSHELL_CLOUD_QML_IMPORTS)
+if (MUSE_MODULE_CLOUD)
+    set(APPSHELL_CLOUD_QML_FILES
+        HomePage/CloudAccountButton.qml
+        HomePage/CloudAccountPage.qml
+        NotationReviewPage/CloudReviewPanel.qml
+    )
+    set(APPSHELL_CLOUD_QML_IMPORTS TARGET muse_cloud_qml)
+endif()
+
 qt_add_qml_module(appshell_qml
     URI MuseScore.AppShell
     VERSION 1.0
@@ -71,6 +83,7 @@ qt_add_qml_module(appshell_qml
         FirstLaunchSetup/TutorialsPage.qml
         HomePage/HomeMenu.qml
         HomePage/HomePage.qml
+        ${APPSHELL_CLOUD_QML_FILES}
         HomePage/PluginsPage.qml
         MainToolBar.qml
         NotationPage/NotationPage.qml
@@ -91,7 +104,7 @@ qt_add_qml_module(appshell_qml
     IMPORTS
         TARGET muse_ui_qml
         TARGET muse_uicomponents_qml
-        TARGET muse_cloud_qml
+        ${APPSHELL_CLOUD_QML_IMPORTS}
         TARGET muse_dockwindow_qml
         TARGET muse_diagnostics_qml
         TARGET muse_extensions_qml

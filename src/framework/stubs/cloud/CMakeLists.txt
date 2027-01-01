@@ -26,7 +26,3 @@ target_sources(muse_cloud PRIVATE
     authorizationservicestub.cpp
     authorizationservicestub.h
 )
-
-if (MUSE_MODULE_CLOUD_QML)
-    add_subdirectory(qml/Muse/Cloud)
-endif()

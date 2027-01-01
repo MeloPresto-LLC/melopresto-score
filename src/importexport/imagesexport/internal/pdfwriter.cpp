@@ -22,6 +22,7 @@
 
 #include "pdfwriter.h"
 
+#include <QGuiApplication>
 #include <QPdfWriter>
 #include <QBuffer>
 
@@ -171,7 +172,8 @@ Ret PdfWriter::writeList(const INotationPtrList& notations, io::IODevice& destin
 void PdfWriter::preparePdfWriter(QPdfWriter& pdfWriter, const QString& title, const QSizeF& size) const
 {
     pdfWriter.setResolution(configuration()->exportPdfDpiResolution());
-    pdfWriter.setCreator(QString("MuseScore Studio Version: ") + application()->version().toString().toQString());
+    pdfWriter.setCreator(QString("%1 Version: %2").arg(QGuiApplication::applicationDisplayName(),
+                                                       QCoreApplication::applicationVersion()));
     pdfWriter.setTitle(title);
     pdfWriter.setPageMargins(QMarginsF());
     pdfWriter.setPageLayout(QPageLayout(QPageSize(size, QPageSize::Inch), QPageLayout::Orientation::Portrait, QMarginsF()));

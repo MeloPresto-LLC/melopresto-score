@@ -25,7 +25,6 @@ import QtQuick.Layouts
 import Muse.Ui
 import Muse.UiComponents
 import MuseScore.Project
-import Muse.Cloud
 
 import "internal/ScoresPage"
 
@@ -310,48 +309,23 @@ FocusScope {
         }
     }
 
+    // The online view is not built without the cloud module, so load it by URL.
     Component {
         id: onlineScoresComp
 
-        CloudScoresView {
-            id: cloudScoresView
+        Loader {
             anchors.fill: parent
 
-            viewType: scoresPageModel.viewType
-            searchText: searchField.searchText
-
-            backgroundColor: background.color
-            sideMargin: prv.sideMargin
-
-            navigationSection: navSec
-            navigationOrder: 4
-
-            onCreateNewScoreRequested: {
-                scoresPageModel.createNewScore()
-            }
-
-            onOpenScoreRequested: function(scorePath, displayName) {
-                Qt.callLater(scoresPageModel.openScore, scorePath, displayName)
-            }
-
-            onRevealInFileBrowserRequested: function(scorePath) {
-                Qt.callLater(scoresPageModel.revealInFileBrowser, scorePath)
-            }
-
-            onViewOnlineRequested: function(scoreId) {
-                Qt.callLater(scoresPageModel.viewOnline, scoreId)
-            }
-
-            onDeleteScoreRequested: function(scoreId, scoreName) {
-                Qt.callLater(scoresPageModel.deleteScore, scoreId, scoreName)
-            }
-
-            Connections {
-                target: refreshButton
-
-                function onClicked() {
-                    cloudScoresView.refresh()
-                }
+            Component.onCompleted: {
+                setSource("internal/ScoresPage/OnlineScoresView.qml", {
+                    scoresPageModel: scoresPageModel,
+                    searchField: searchField,
+                    refreshButton: refreshButton,
+                    backgroundColor: Qt.binding(() => background.color),
+                    sideMargin: prv.sideMargin,
+                    navigationSection: navSec,
+                    navigationOrder: 4
+                })
             }
         }
     }

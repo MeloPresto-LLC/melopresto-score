@@ -34,6 +34,7 @@ target_sources(muse_languages PRIVATE
     internal/languagesconfiguration.h
     internal/languagesservice.cpp
     internal/languagesservice.h
+    internal/appnametranslator.h
 )
 
 if (MUSE_QT_SUPPORT)

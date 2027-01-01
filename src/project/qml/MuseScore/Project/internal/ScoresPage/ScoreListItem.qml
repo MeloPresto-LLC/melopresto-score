@@ -221,27 +221,34 @@ ListItemBlank {
                         }
                     }
 
-                    CloudScoreIndicatorButton {
+                    Loader {
                         Layout.alignment: Qt.AlignTrailing | Qt.AlignVCenter
 
-                        isProgress: cloudScoreStatusWatcher.isProgress
-                        isDownloadedAndUpToDate: cloudScoreStatusWatcher.isDownloadedAndUpToDate
+                        // Not built without the cloud module, so loaded by URL.
+                        active: api.cloudEnabled
+                        visible: active
+                        source: "CloudScoreIndicatorButton.qml"
 
-                        navigation.panel: root.navigation.panel
-                        navigation.row: root.navigation.row
-                        navigation.column: 3
-                        navigation.onActiveChanged: {
-                            if (navigation.active) {
-                                root.scrollIntoView()
-                            }
-                        }
+                        onLoaded: {
+                            item.isProgress = Qt.binding(() => cloudScoreStatusWatcher.isProgress)
+                            item.isDownloadedAndUpToDate = Qt.binding(() => cloudScoreStatusWatcher.isDownloadedAndUpToDate)
 
-                        onClicked: {
-                            if (isProgress) {
-                                cloudScoreStatusWatcher.cancel()
-                            } else {
-                                root.clicked(null)
-                            }
+                            item.navigation.panel = Qt.binding(() => root.navigation.panel)
+                            item.navigation.row = Qt.binding(() => root.navigation.row)
+                            item.navigation.column = Qt.binding(() => 3)
+                            item.navigation.activeChanged.connect(function() {
+                                if (item.navigation.active) {
+                                    root.scrollIntoView()
+                                }
+                            })
+
+                            item.clicked.connect(function() {
+                                if (item.isProgress) {
+                                    cloudScoreStatusWatcher.cancel()
+                                } else {
+                                    root.clicked(null)
+                                }
+                            })
                         }
                     }
                 }

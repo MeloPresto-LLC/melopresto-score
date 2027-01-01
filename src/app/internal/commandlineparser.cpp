@@ -26,6 +26,7 @@
 #include "global/io/dir.h"
 #include "global/internal/baseapplication.h"
 
+#include "muse_framework_config.h"
 #include "app_config.h"
 
 #include "log.h"
@@ -577,11 +578,13 @@ const CmdOptions& CommandLineParser::options() const
 
 void CommandLineParser::printLongVersion() const
 {
+    // Only the product name, version and build are reported.
+    // The line keeps the product's "Music Score Editor; Version" form, which the packaging checks read.
     if (BaseApplication::appUnstable()) {
-        printf("MuseScore: Music Score Editor\nUnstable Prerelease for Version %s; Build %s\n",
-               BaseApplication::appVersion().toStdString().c_str(), BaseApplication::appRevision().toStdString().c_str());
+        printf("%s: Music Score Editor\nUnstable Prerelease for Version %s; Build %s\n",
+               MELO_SCORE_APP_NAME, MELO_SCORE_APP_VERSION, BaseApplication::appRevision().toStdString().c_str());
     } else {
-        printf("MuseScore: Music Score Editor; Version %s; Build %s\n",
-               BaseApplication::appVersion().toStdString().c_str(), BaseApplication::appRevision().toStdString().c_str());
+        printf("%s: Music Score Editor; Version %s; Build %s\n",
+               MELO_SCORE_APP_NAME, MELO_SCORE_APP_VERSION, BaseApplication::appRevision().toStdString().c_str());
     }
 }

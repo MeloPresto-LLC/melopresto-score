@@ -22,6 +22,15 @@ muse_create_qml_module(preferences_qml FOR preferences)
 
 target_link_libraries(preferences_qml PRIVATE Qt::Core5Compat)
 
+set(PREFERENCES_CLOUD_QML_FILES)
+if (MUSE_MODULE_CLOUD)
+    set(PREFERENCES_CLOUD_QML_FILES
+        internal/CloudSaveSections.qml
+        internal/PublishMuseScoreComSection.qml
+        internal/SaveToCloudSection.qml
+    )
+endif()
+
 qt_add_qml_module(preferences_qml
     URI MuseScore.Preferences
     VERSION 1.0
@@ -118,9 +127,7 @@ qt_add_qml_module(preferences_qml
         internal/PreferencesButtonsPanel.qml
         internal/PreferencesMenu.qml
         internal/ProgramStartSection.qml
-        internal/PublishMuseScoreComSection.qml
         internal/RemoteControlSection.qml
-        internal/SaveToCloudSection.qml
         internal/ScrollPagesSection.qml
         internal/ThemeAdditionalOptionsSection.qml
         internal/ThemesSection.qml
@@ -129,6 +136,7 @@ qt_add_qml_module(preferences_qml
         internal/UiFontSection.qml
         internal/WelcomeDialogSection.qml
         internal/ZoomSection.qml
+        ${PREFERENCES_CLOUD_QML_FILES}
     IMPORTS
         TARGET muse_ui_qml
         TARGET muse_uicomponents_qml

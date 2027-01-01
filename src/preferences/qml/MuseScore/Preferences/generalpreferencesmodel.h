@@ -97,6 +97,7 @@ public:
 
     bool needCheckForNewAppVersion() const;
     Q_INVOKABLE bool isAppUpdatable() const;
+    Q_INVOKABLE bool isUpdateModuleEnabled() const;
     Q_INVOKABLE QString museScorePrivacyPolicyUrl() const;
 
 public slots:
