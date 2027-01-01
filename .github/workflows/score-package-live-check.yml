@@ -383,6 +383,7 @@ env:
         if not field:
             record('FAIL', 'Shortcuts search', 'search field not found')
         else:
+            listed = []
             for term in ['cloud', 'publish', 'share', 'account', 'musescore.com', 'save']:
                 click(*field)
                 key('ctrl+a')
@@ -392,7 +393,17 @@ env:
                 shot('07-shortcuts-' + norm(term), region)
                 if norm(term) not in norm(text_of(ocr(grab(), region, 3))):
                     raise RuntimeError(f'{term!r} was not typed into the search field')
-            record('PASS', 'Shortcuts search', 'searched cloud, publish, share, account, musescore.com, save')
+                # Read only the result rows below the search box, which holds the typed term.
+                rows = text_of(ocr(grab(), (region[0] + 240, field[1] + 30, region[2], region[3] - 70), 3)).lower()
+                hits = [word for word in FORBIDDEN if word in rows]
+                if term != 'save' and term in rows:
+                    hits.append(term)
+                if hits:
+                    listed.append(f'{term!r} lists {hits}')
+                if term == 'save' and 'save' not in rows:
+                    listed.append('the control search for save listed nothing, so the other results prove nothing')
+            record('FAIL' if listed else 'PASS', 'Shortcuts search', '; '.join(listed) if listed else
+                   'no rows for cloud, publish, share, account or musescore.com; save lists rows, none cloud')
         button = find('OK', region, exact=True) or find('Cancel', region)
         if button:
             click(*button)
@@ -460,10 +471,12 @@ env:
     def cloud_words():
         if not SEEN:
             raise RuntimeError('no screenshots')
-        hits = sorted({f'{word!r} in {name}' for name, text in SEEN.items() for word in FORBIDDEN
+        # The search screenshots hold typed terms; their result rows are checked in Shortcuts search.
+        screens = {name: text for name, text in SEEN.items() if not name.startswith('07-')}
+        hits = sorted({f'{word!r} in {name}' for name, text in screens.items() for word in FORBIDDEN
                        if any(word in line for line in text.splitlines())})
         record('FAIL' if hits else 'PASS', 'no online-score or cloud controls in screen text',
-               '; '.join(hits) if hits else f'none of {FORBIDDEN} in {len(SEEN)} screenshots')
+               '; '.join(hits) if hits else f'none of {FORBIDDEN} in {len(screens)} screenshots')
 
     step('start with window', start)
     if main_window():
