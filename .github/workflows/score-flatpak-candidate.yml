@@ -21,6 +21,15 @@ on:
     paths:
       - '.github/workflows/score-flatpak-candidate.yml'
       - 'buildscripts/packaging/store/flatpak/**'
+      - 'buildscripts/cmake/SetupQt6.cmake'
+      - 'tools/check-store-profile.sh'
+      - 'tools/lib/check-store-endpoints.py'
+      - 'src/appshell/qml/**'
+      - 'src/project/qml/**'
+      - 'src/project/internal/**'
+      - 'src/framework/global/productpolicy.h'
+      - 'src/framework/ui/view/qmlapi.*'
+      - 'MELOPRESTO_VERSION'
       - 'src/framework/uicomponents/qml/Muse/UiComponents/LegacyTreeView/**'
       - 'kernel-pin.json'
       - 'src/engraving/melo/score-link/Cargo.lock'
@@ -49,7 +58,35 @@ jobs:
           image=ghcr.io/flathub/flatpak-builder-lint:latest
           docker pull "$image"
           docker run --rm -v "$PWD:/mnt" "$image" manifest /mnt/buildscripts/packaging/store/flatpak/com.melopresto.score.yml
-          docker run --rm -v "$PWD:/mnt" "$image" appstream /mnt/buildscripts/packaging/store/flatpak/com.melopresto.score.metainfo.xml
+          # The four screenshots are uploaded to https://melopresto.com/updates/score/screenshots/ at the synchronized publication step.
+          # Until then, tolerate exactly the lint code screenshot-image-not-found.
+          status=0
+          docker run --rm -v "$PWD:/mnt" "$image" appstream /mnt/buildscripts/packaging/store/flatpak/com.melopresto.score.metainfo.xml \
+            >appstream-lint.log 2>&1 || status=$?
+          cat appstream-lint.log
+          python3 - "$status" <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+
+          status = int(sys.argv[1])
+          if status == 0:
+              raise SystemExit(0)
+          log = Path('appstream-lint.log').read_text(encoding='utf-8')
+          log = re.sub(r'\x1b\[[0-9;]*m', '', log)
+          issues = re.findall(r'^([EW]): (.*)$', log, re.MULTILINE)
+          tolerated = [text for level, text in issues
+                       if level == 'W' and text.split()[-1] == 'screenshot-image-not-found']
+          summary = re.findall(r'Validation failed: (.*)$', log, re.MULTILINE)
+          # appstreamcli exits 3 for validation issues. Its summary counts must
+          # agree that the tolerated warnings are the only failing issues.
+          counts = [part.strip() for part in summary[0].split(',')] if len(summary) == 1 else []
+          failing = [part for part in counts if not part.startswith(('infos:', 'pedantic:'))]
+          if (status != 3 or not tolerated or len(tolerated) != len(issues)
+                  or failing != [f'warnings: {len(tolerated)}']):
+              raise SystemExit(f'flatpak-builder-lint appstream failed (exit {status})')
+          print(f'Tolerated {len(tolerated)} screenshot-image-not-found warning(s)')
+          PY
       - name: Validate manifest, MetaInfo and desktop file
         run: bash buildscripts/packaging/store/flatpak/validate-flatpak-metadata.sh
 
@@ -89,11 +126,28 @@ jobs:
             --kernel-root melo-kernel \
             --output buildscripts/packaging/store/flatpak/cargo-sources.json
 
+      # The self-hosted bundles are release builds. The Flathub manifest stays
+      # as it is, so build from a generated copy that adds the CMake setting.
+      - name: Generate the self-hosted release-mode manifest
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          directory = Path('buildscripts/packaging/store/flatpak')
+          text = (directory / 'com.melopresto.score.yml').read_text(encoding='utf-8')
+          anchor = '-DCMAKE_BUILD_TYPE=Release \\\n'
+          if text.count(anchor) != 1:
+              raise SystemExit('Expected exactly one CMAKE_BUILD_TYPE line in the manifest')
+          line_start = text.rfind('\n', 0, text.index(anchor)) + 1
+          indent = text[line_start:text.index(anchor)]
+          text = text.replace(anchor, anchor + indent + '-DMUSE_APP_BUILD_MODE=release \\\n')
+          (directory / 'com.melopresto.score.selfhosted.yml').write_text(text, encoding='utf-8')
+          PY
+
       - name: Build and bundle the Flatpak (offline)
         uses: flatpak/flatpak-github-actions/flatpak-builder@v6
         with:
           bundle: com.melopresto.score.flatpak
-          manifest-path: buildscripts/packaging/store/flatpak/com.melopresto.score.yml
+          manifest-path: buildscripts/packaging/store/flatpak/com.melopresto.score.selfhosted.yml
           arch: ${{ matrix.arch }}
           cache-key: flatpak-builder-${{ github.sha }}
           # We upload our own artifact below (bundle plus SHA256SUMS and
@@ -103,8 +157,22 @@ jobs:
       - name: Install the bundle and run a version smoke test (offscreen)
         run: |
           flatpak install --user --bundle --noninteractive com.melopresto.score.flatpak
-          timeout 120 flatpak run --user --env=QT_QPA_PLATFORM=offscreen \
-            com.melopresto.score --long-version
+          version="$(timeout 120 flatpak run --user --env=QT_QPA_PLATFORM=offscreen \
+            com.melopresto.score --long-version)"
+          printf '%s\n' "$version"
+          # A development-mode build reports itself as an unstable prerelease.
+          case "$version" in
+            *"Unstable Prerelease"*) echo "Flatpak is not a release-mode build" >&2; exit 1 ;;
+            *"Music Score Editor; Version"*) ;;
+            *) echo "Unexpected --long-version output" >&2; exit 1 ;;
+          esac
+
+      - name: Verify no cloud endpoints or QtNetworkAuth in the installed Flatpak
+        run: |
+          app_files="$(flatpak info --user --show-location com.melopresto.score)/files"
+          test -x "$app_files/bin/mscoreflatpak"
+          test -z "$(find "$app_files" -iname '*NetworkAuth*' -print)"
+          python3 tools/lib/check-store-endpoints.py "$app_files/bin/mscoreflatpak"
 
       - name: Verify that the installed Flatpak paints the main window
         run: |

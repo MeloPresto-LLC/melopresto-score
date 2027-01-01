@@ -36,7 +36,7 @@ using namespace mu::project;
 static constexpr int RET_CODE_CHANGE_SAVE_LOCATION_TYPE = 1234;
 
 static const QString MUSESCORE_COM_ERROR_DIALOG_URL(
-#ifdef MELO_SCORE_STORE_BUILD
+#if defined(MELO_SCORE_STORE_BUILD) || !defined(MUSE_MODULE_CLOUD)
     "https://melopresto.com/support");
 #else
     "https://musescore.com/redirect/af?mu_target=https%3A%2F%2Fmusescore.com%2F"
@@ -193,13 +193,14 @@ RetVal<CloudProjectInfo> OpenSaveProjectScenario::askPublishLocation(INotationPr
 
 RetVal<CloudAudioInfo> OpenSaveProjectScenario::askShareAudioLocation(INotationProjectPtr project) const
 {
-    bool isCloudAvailable = audioComService()->authorization()->checkCloudIsAvailable();
+    auto audioService = audioComService();
+    bool isCloudAvailable = audioService && audioService->authorization()->checkCloudIsAvailable();
     if (!isCloudAvailable) {
         return warnCloudNotAvailableForSharingAudio();
     }
 
     std::string dialogText = muse::trc("project/save", "Log in or create a new account on Audio.com to share your music.");
-    Ret ret = audioComService()->authorization()->ensureAuthorization(false, dialogText).ret;
+    Ret ret = audioService->authorization()->ensureAuthorization(false, dialogText).ret;
     if (!ret) {
         return ret;
     }

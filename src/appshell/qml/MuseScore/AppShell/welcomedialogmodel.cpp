@@ -30,8 +30,8 @@ using namespace mu::appshell;
 
 static std::vector<QVariantMap> welcomeDialogData()
 {
-#ifdef MELO_SCORE_STORE_BUILD
-    // The runtime promotion switch alone leaves the feed URLs in Debug binaries.
+#if defined(MELO_SCORE_STORE_BUILD) || !defined(MUSE_MODULE_CLOUD)
+    // Keep upstream referral/cloud URLs out of store and cloud-off binaries.
     return {};
 #else
 #ifndef Q_OS_LINUX

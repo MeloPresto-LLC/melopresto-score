@@ -14,4 +14,13 @@ inline constexpr bool productPromotionsEnabled()
     return true;
 #endif
 }
+
+inline constexpr bool cloudModuleEnabled()
+{
+#ifdef MUSE_MODULE_CLOUD
+    return true;
+#else
+    return false;
+#endif
+}
 }

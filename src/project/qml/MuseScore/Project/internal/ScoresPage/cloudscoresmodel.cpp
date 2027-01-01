@@ -42,6 +42,12 @@ CloudScoresModel::CloudScoresModel(QObject* parent)
 
 void CloudScoresModel::load()
 {
+    auto cloudService = museScoreComService();
+    if (!cloudService) {
+        setState(State::NotSignedIn);
+        return;
+    }
+
     auto onUserAuthorizedChanged = [this](bool authorized) {
         if (authorized) {
             setState(State::Loading);
@@ -51,7 +57,7 @@ void CloudScoresModel::load()
         }
     };
 
-    ValCh<bool> authorized = museScoreComService()->authorization()->userAuthorized();
+    ValCh<bool> authorized = cloudService->authorization()->userAuthorized();
 
     onUserAuthorizedChanged(authorized.val);
 

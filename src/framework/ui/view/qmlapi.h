@@ -33,12 +33,14 @@ class QmlApi : public QObject
 
     Q_PROPERTY(QmlLauncher * launcher READ launcher CONSTANT)
     Q_PROPERTY(bool productPromotionsEnabled READ productPromotionsEnabled CONSTANT)
+    Q_PROPERTY(bool cloudEnabled READ cloudEnabled CONSTANT)
 
 public:
     explicit QmlApi(QObject* parent, const modularity::ContextPtr& iocCtx);
 
     QmlLauncher* launcher() const;
     bool productPromotionsEnabled() const;
+    bool cloudEnabled() const;
 
 private:
     const modularity::ContextPtr m_iocContext;

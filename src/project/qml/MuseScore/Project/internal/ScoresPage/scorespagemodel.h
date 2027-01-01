@@ -26,11 +26,11 @@
 #include <qqmlintegration.h>
 
 #include "modularity/ioc.h"
-#include "iprojectconfiguration.h"
+#include "project/iprojectconfiguration.h"
 #include "actions/iactionsdispatcher.h"
 #include "iinteractive.h"
 #include "cloud/musescorecom/imusescorecomservice.h"
-#include "ideletecloudscorescenario.h"
+#include "project/ideletecloudscorescenario.h"
 
 class QString;
 
@@ -41,19 +41,24 @@ class ScoresPageModel : public QObject, public muse::Contextable
 
     Q_PROPERTY(int tabIndex READ tabIndex WRITE setTabIndex NOTIFY tabIndexChanged)
     Q_PROPERTY(ViewType viewType READ viewType WRITE setViewType NOTIFY viewTypeChanged)
+    Q_PROPERTY(bool cloudAvailable READ cloudAvailable CONSTANT)
 
     QML_ELEMENT
 
+public:
     muse::GlobalInject<IProjectConfiguration> configuration;
     muse::ContextInject<muse::actions::IActionsDispatcher> dispatcher = { this };
     muse::ContextInject<muse::IInteractive> interactive = { this };
     muse::ContextInject<muse::cloud::IMuseScoreComService> museScoreComService = { this };
     muse::ContextInject<IDeleteCloudScoreScenario> deleteCloudScoreScenario = { this };
+
 public:
     explicit ScoresPageModel(QObject* parent = nullptr);
 
     int tabIndex() const;
     void setTabIndex(int index);
+
+    bool cloudAvailable() const;
 
     enum ViewType {
         Grid = int(IProjectConfiguration::HomeScoresPageViewType::Grid),

@@ -62,6 +62,9 @@ Item {
         spacing: 0
 
         AccountInfoButton {
+            visible: api.cloudEnabled
+            enabled: api.cloudEnabled
+
             Layout.fillWidth: true
             Layout.preferredHeight: 60
             Layout.topMargin: 20

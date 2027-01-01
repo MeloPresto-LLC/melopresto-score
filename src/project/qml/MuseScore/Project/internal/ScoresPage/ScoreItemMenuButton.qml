@@ -80,13 +80,13 @@ FlatButton {
             { id: "open", title: qsTrc("project", "Open") }
         ]
 
-        if (root.isCloud) {
+        if (root.isCloud && api.cloudEnabled) {
             result.push({ id: "view-online", title: qsTrc("project", "View online"), icon: IconCode.OPEN_LINK })
-        } else {
+        } else if (!root.isCloud) {
             result.push({ id: "reveal-in-file-browser", title: root.revealInFileBrowserTitle })
         }
 
-        if (root.showRemoveFromRecentFiles || root.isCloud) {
+        if (root.showRemoveFromRecentFiles || (root.isCloud && api.cloudEnabled)) {
             result.push({}) // separator
         }
 
@@ -94,7 +94,7 @@ FlatButton {
             result.push({ id: "remove-from-recent-files", title: qsTrc("project", "Remove from recent files list") })
         }
 
-        if (root.isCloud) {
+        if (root.isCloud && api.cloudEnabled) {
             result.push({ id: "delete-score", title: qsTrc("project", "Delete score"), icon: IconCode.DELETE_TANK })
         }
 

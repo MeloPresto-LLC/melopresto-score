@@ -28,7 +28,8 @@ $ciIdentityName = 'MeloPresto.Score.Candidate'
 $ciPublisher = 'CN=MeloPresto CI Candidate'
 $storeIdentityName = 'MeloPrestoLLC.MeloPrestoScore'
 $storePublisher = 'CN=435FA384-C3AB-4BF0-8C19-C9EBC389E2F6'
-$expectedDisplayName = 'MeloPresto Score'
+# Written as a code point so that the script's own encoding cannot change it.
+$expectedDisplayName = "MeloPresto$([char]0x2122) Score"
 $expectedPublisherDisplayName = 'MeloPresto LLC'
 
 $isStoreRelease = $StoreRelease.IsPresent -or (
@@ -99,6 +100,7 @@ New-Item -ItemType Directory -Path $out -Force | Out-Null
 
 cmake -S . -B $build -G Ninja -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl `
     -DCMAKE_BUILD_TYPE=Release "-DCMAKE_INSTALL_PREFIX=$stage" `
+    -DMUSE_APP_BUILD_MODE=release `
     -DMUSESCORE_BUILD_CONFIGURATION=app -DMELO_SCORE_STORE_BUILD=ON `
     -DMUE_RUN_WINDEPLOYQT=ON -DMUE_DOWNLOAD_SOUNDFONT=OFF -DMUSE_MODULE_AUDIO_EXPORT=OFF
 bash buildscripts/packaging/store/check-store-linkage.sh build.store-msix
@@ -113,7 +115,18 @@ $exe = $executables[0]
 $relativeExe = "bin\$($exe.Name)"
 bash tools/check-store-profile.sh build.store-msix "build.store-msix/stage/bin/$($exe.Name)"
 bash buildscripts/packaging/store/check-staged-package.sh build.store-msix/stage
-& $exe.FullName --long-version
+# The executable is a Windows GUI program, so redirect its standard output to a
+# file and wait for it; assigning the call to a variable captures nothing.
+$versionFile = Join-Path $build 'long-version.txt'
+$versionRun = Start-Process -FilePath $exe.FullName -ArgumentList '--long-version' `
+    -NoNewWindow -Wait -PassThru -RedirectStandardOutput $versionFile
+$longVersion = [string](Get-Content $versionFile -Raw)
+Write-Host $longVersion
+# A development-mode build reports itself as an unstable prerelease.
+if ($versionRun.ExitCode -ne 0 -or $longVersion -cmatch 'Unstable Prerelease|Development' -or
+    $longVersion -cnotmatch 'Music Score Editor; Version') {
+    throw "The MSIX payload is not a release-mode build (exit $($versionRun.ExitCode)): '$longVersion'"
+}
 Copy-Item LICENSE.txt (Join-Path $stage 'LICENSE.txt')
 
 $assets = Join-Path $stage 'Assets'
@@ -128,7 +141,7 @@ try {
     }
 } finally { $image.Dispose() }
 
-$template = Get-Content buildscripts/packaging/store/AppxManifest.xml.in -Raw
+$template = Get-Content buildscripts/packaging/store/AppxManifest.xml.in -Raw -Encoding utf8
 $renderedManifest = $template.Replace('@IDENTITY_NAME@', [System.Security.SecurityElement]::Escape($effectiveIdentityName))
 $renderedManifest = $renderedManifest.Replace('@PUBLISHER@', [System.Security.SecurityElement]::Escape($effectivePublisher))
 $renderedManifest = $renderedManifest.Replace('@VERSION@', [System.Security.SecurityElement]::Escape($effectivePackageVersion))
@@ -153,8 +166,20 @@ $package = Join-Path $out $packageFileName
 & $makeappx.FullName pack /d $stage /p $package
 & $makeappx.FullName unpack /p $package /d (Join-Path $build 'unpacked')
 
-$manifestPath = Join-Path $build 'unpacked/AppxManifest.xml'
-[xml]$manifest = Get-Content $manifestPath -Raw
+$unpackedDir = Join-Path $build 'unpacked'
+$unpackedExe = Join-Path $unpackedDir $relativeExe
+$networkAuthHits = @(Get-ChildItem $unpackedDir -Recurse -Filter '*NetworkAuth*' -ErrorAction SilentlyContinue)
+if ($networkAuthHits.Count -gt 0) {
+    throw "Unexpected QtNetworkAuth binary in unpacked MSIX: $($networkAuthHits.FullName -join ', ')"
+}
+$unpackedExePosix = "build.store-msix/unpacked/bin/$($exe.Name)"
+bash -c "python3 tools/lib/check-store-endpoints.py '$unpackedExePosix'"
+if ($LASTEXITCODE -ne 0) {
+    throw "Unpacked MSIX failed cloud endpoint check"
+}
+
+$manifestPath = Join-Path $unpackedDir 'AppxManifest.xml'
+[xml]$manifest = Get-Content $manifestPath -Raw -Encoding utf8
 $visualElements = $manifest.Package.Applications.Application.SelectSingleNode('*[local-name()="VisualElements"]')
 $visualDisplayName = if ($visualElements) { $visualElements.GetAttribute('DisplayName') } else { '' }
 $propertiesDisplayName = [string]$manifest.Package.Properties.DisplayName

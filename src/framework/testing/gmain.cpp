@@ -32,6 +32,7 @@
 #include "global/runtime.h"
 
 #include "environment.h"
+#include "outputdir.h"
 
 #include "log.h"
 
@@ -40,6 +41,8 @@ GTEST_API_ int main(int argc, char** argv)
     QGuiApplication app(argc, argv);
 
     qputenv("QML_DISABLE_DISK_CACHE", "true");
+
+    muse::testing::OutputDir::requireExpectedWorkingDirectory();
 
     //! NOTE Fixed filter value
     //! When the test is run in QtCreator with debuger,
@@ -83,11 +86,17 @@ GTEST_API_ int main(int argc, char** argv)
 
     PROFILER_CLEAR;
 
+    // After InitGoogleMock, which resolves a relative --gtest_output path
+    muse::testing::OutputDir outputDir;
+    outputDir.enter();
+
     int code = RUN_ALL_TESTS();
 
     muse::testing::Environment::deinit();
 
     PROFILER_PRINT;
+
+    outputDir.leave(code);
 
     return code;
 }

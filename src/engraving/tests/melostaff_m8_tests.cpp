@@ -28,6 +28,7 @@
 // Auto/On/Off — MuseScore's hide-empty-staves shape), caches, maps y<->cents
 // piecewise, and draws. Elision is off by default and changes nothing then.
 
+#include <QDir>
 #include <gtest/gtest.h>
 
 #include "draw/fontmetrics.h"
@@ -178,7 +179,7 @@ protected:
                      .arg(62 + 12 * p).arg(p);
         }
         text.insert(chordEnd, extra);
-        const String dir = ScoreRW::rootPath() + u"/../../../build.release/melo-m8-scratch";
+        const String dir = String::fromQString(QDir::currentPath()) + u"/melo-m8-scratch";
         io::Dir::mkpath(dir);
         const String path = dir + u"/" + String::fromUtf8(name);
         io::File out(path);
@@ -1159,7 +1160,7 @@ TEST_F(Engraving_MeloStaffM8BandElisionTests, m8DoRowsCarryRedLinesCrescentHorns
         ASSERT_TRUE(f.open(io::IODevice::ReadOnly));
         String text = String::fromUtf8(f.readAll());
         text.replace(u"\"generator_cents\":700.0", u"\"generator_cents\":" + String::number(g, 1));
-        const String dir = ScoreRW::rootPath() + u"/../../../build.release/melo-m8-scratch";
+        const String dir = String::fromQString(QDir::currentPath()) + u"/melo-m8-scratch";
         io::Dir::mkpath(dir);
         const String path = dir + u"/m8-do-row-net-" + String::number(g, 0) + u".mscx";
         io::File out(path);
@@ -1584,7 +1585,7 @@ TEST_F(Engraving_MeloStaffM8BandElisionTests, m8RoundTripPreservesSwitchesAndAbs
     score->style().set(Sid::meloElideEmptyOctaves, true);
     score->style().set(Sid::meloShowAllOctavesInFirstSystem, false);
     mutSt(score)->setMeloElideOctaves(MeloElideOctaves::On);
-    const String dir = ScoreRW::rootPath() + u"/../../../build.release/melo-m8-scratch";
+    const String dir = String::fromQString(QDir::currentPath()) + u"/melo-m8-scratch";
     io::Dir::mkpath(dir);
     // A real .mscz container (MscSaver -> MscWriter zip), read back through
     // the ordinary reader.
@@ -1647,7 +1648,9 @@ TEST_F(Engraving_MeloStaffM8BandElisionTests, fixedRatioLineExtentRoundTripsPerS
         = u"{\"lower\":{\"period\":-2,\"ratio\":\"3/2\"},"
           u"\"upper\":{\"period\":6,\"ratio\":\"3/2\"}}";
     mutSt(score)->setMeloRatioLineExtentJson(extent);
-    const String out = ScoreRW::rootPath() + u"/../../../build.release/melo-m8-scratch/ratio-extent-roundtrip.mscx";
+    const String dir = String::fromQString(QDir::currentPath()) + u"/melo-m8-scratch";
+    io::Dir::mkpath(dir);
+    const String out = dir + u"/ratio-extent-roundtrip.mscx";
     ASSERT_TRUE(ScoreRW::saveScore(score, out));
     delete score;
     MasterScore* again = ScoreRW::readScore(out, true);
@@ -2175,7 +2178,7 @@ TEST_F(Engraving_MeloStaffM8BandElisionTests, repeatedBeamedNotesStayNearTheirPr
     String eighth = text.mid(start, end - start);
     eighth.replace(u"<durationType>half", u"<durationType>eighth");
     text = text.left(start) + eighth + eighth + eighth + eighth + text.mid(end);
-    const String dir = ScoreRW::rootPath() + u"/../../../build.release/melo-m8-scratch";
+    const String dir = String::fromQString(QDir::currentPath()) + u"/melo-m8-scratch";
     io::Dir::mkpath(dir);
     const String path = dir + u"/repeated-eighths.mscx";
     {
