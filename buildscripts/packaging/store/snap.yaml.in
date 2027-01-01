@@ -1,14 +1,33 @@
 name: melopresto-score
 version: '@VERSION@'
-summary: MeloPresto Score music notation editor
+title: MeloPresto™ Score
+summary: Free open-source notation editor for the MeloPresto Music System.
 description: |
-  MeloPresto Score is a music notation editor for the MeloPresto Music System,
-  developed by MeloPresto LLC as a fork of MuseScore Studio. It creates and
-  edits native .meloscore scores, reads and writes common notation interchange
-  formats, and exports PDF.
+  MeloPresto Score is a free, open-source desktop music notation editor for the MeloPresto Music System, built on MuseScore Studio. Create and edit scores using MeloPresto staff notation and Movable Do (La-based minor) tonic solfa. Get smarter at music. Fast.
 
-  MeloPresto Score pairs with MeloPresto Jammer over the local network and
-  over USB for note entry.
+  NOTATION AND INTERCHANGE
+  - Learn to understand music faster and more deeply with MeloPresto's staff notation, which notates music using Movable Do tonic solfa.
+  - Transposition to a new octave or key is super easy: after electronic transposition, every note stays in exactly the same place on the staff; only the tonic's pitch-indicator changes.
+  - Playable exactly as written on the solfa-labelled MeloPresto Jammer app-instrument and many compatible hardware devices.
+  - Read and write notation interchange files including MusicXML and MEI, open interoperable .mscz and .mscx files, and export scores to PDF.
+
+  PAIR WITH MELOPRESTO JAMMER
+  - Pair with the MeloPresto Jammer app by USB cable or over Wi-Fi to enter notes by playing them on your phone.
+  - Wi-Fi pairing uses local-network discovery, pinned TLS encryption, and a 6-digit confirmation code, with no cloud server or relay.
+
+  PRIVACY AND STORE BUILD NOTES
+  - No MeloPresto accounts, no cloud sign-in, no ads, no analytics, and no tracking. Your scores and settings stay on your computer.
+  - Runs on amd64 Linux using core22 under strict Snap confinement; cloud services, built-in update checks, and crash-report uploads are disabled, and updates are managed by the Snap Store.
+  - Intended for people aged 13 and older.
+
+  FREE AND OPEN SOURCE
+  MeloPresto Score is free software licensed under the GNU General Public License, version 3 only (GPL-3.0-only). Built on MuseScore Studio, which is made by MuseScore, which has not yet endorsed MeloPresto.
+
+  Website: https://www.melopresto.com
+  Privacy policy: https://www.melopresto.com/privacy/
+  Source code: https://github.com/MeloPresto-LLC/melopresto-score
+  Issue tracker: https://github.com/MeloPresto-LLC/melopresto-score/issues
+  Support email: jim@melopresto.com
 base: core22
 grade: stable
 # Strict confinement is intentionally preserved (do not switch to classic):
