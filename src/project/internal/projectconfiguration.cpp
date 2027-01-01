@@ -687,7 +687,7 @@ void ProjectConfiguration::setShouldDestinationFolderBeOpenedOnExport(bool shoul
 
 QUrl ProjectConfiguration::supportForumUrl() const
 {
-#ifdef MELO_SCORE_STORE_BUILD
+#if defined(MELO_SCORE_STORE_BUILD) || !defined(MUSE_MODULE_CLOUD)
     return QUrl("https://melopresto.com/support");
 #else
     if (languagesService()->currentLanguage().code.startsWith("en")) {
@@ -703,7 +703,7 @@ QUrl ProjectConfiguration::supportForumUrl() const
 
 QUrl ProjectConfiguration::dotComBugReportUrl() const
 {
-#ifdef MELO_SCORE_STORE_BUILD
+#if defined(MELO_SCORE_STORE_BUILD) || !defined(MUSE_MODULE_CLOUD)
     return QUrl("https://melopresto.com/support");
 #else
     // The general .com bug report page
@@ -716,7 +716,7 @@ QUrl ProjectConfiguration::dotComBugReportUrl() const
 
 QUrl ProjectConfiguration::scoreUploadingGuidelinesUrl() const
 {
-#ifdef MELO_SCORE_STORE_BUILD
+#if defined(MELO_SCORE_STORE_BUILD) || !defined(MUSE_MODULE_CLOUD)
     return QUrl("https://melopresto.com/support");
 #else
     return QUrl("https://musescore.com/redirect/af?mu_target=https%3A%2F%2Fmusescore.com%2Fscore-uploading-guidelines"
@@ -728,7 +728,7 @@ QUrl ProjectConfiguration::scoreUploadingGuidelinesUrl() const
 
 QUrl ProjectConfiguration::termsOfUseUrl() const
 {
-#ifdef MELO_SCORE_STORE_BUILD
+#if defined(MELO_SCORE_STORE_BUILD) || !defined(MUSE_MODULE_CLOUD)
     return QUrl("https://melopresto.com/terms");
 #else
     return QUrl("https://musescore.com/redirect/af?mu_target=https%3A%2F%2Fmusescore.com%2Flegal%2Fterms"

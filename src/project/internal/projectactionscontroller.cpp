@@ -136,6 +136,16 @@ INotationSelectionPtr ProjectActionsController::currentNotationSelection() const
 
 bool ProjectActionsController::canReceiveAction(const ActionCode& code) const
 {
+    if (code == "file-save-to-cloud" || code == "file-publish"
+        || code == "file-share-audio" || code == "file-convert-to-score") {
+        if (!muse::cloudModuleEnabled() || !museScoreComService()) {
+            return false;
+        }
+        if (code == "file-share-audio" && !audioComService()) {
+            return false;
+        }
+    }
+
     if (!currentNotationProject()) {
         static const std::unordered_set<ActionCode> DONT_REQUIRE_OPEN_PROJECT {
             "file-new",
@@ -286,7 +296,8 @@ Ret ProjectActionsController::openProject(const muse::io::path_t& givenPath, con
 
     //! Step 5. If it's a cloud project, download the latest version
     if (configuration()->isCloudProject(actualPath) && !configuration()->isLegacyCloudProject(actualPath)) {
-        bool isCloudAvailable = museScoreComService()->authorization()->checkCloudIsAvailable();
+        auto cloudService = museScoreComService();
+        bool isCloudAvailable = cloudService && cloudService->authorization()->checkCloudIsAvailable();
         if (isCloudAvailable) {
             downloadAndOpenCloudProject(configuration()->cloudScoreIdFromPath(actualPath));
             return make_ret(Ret::Code::Ok);
@@ -493,8 +504,14 @@ void ProjectActionsController::downloadAndOpenCloudProject(int scoreId, const QS
         return;
     }
 
+    auto cloudService = museScoreComService();
+    if (!cloudService) {
+        openSaveProjectScenario()->showCloudOpenError(make_ret(cloud::Err::NetworkError));
+        return;
+    }
+
     std::string dialogText = muse::trc("project/save", "Log in or create a free account on MuseScore.com to open this score.");
-    Ret ret = museScoreComService()->authorization()->ensureAuthorization(false, dialogText).ret;
+    Ret ret = cloudService->authorization()->ensureAuthorization(false, dialogText).ret;
     if (!ret) {
         return;
     }
@@ -503,7 +520,7 @@ void ProjectActionsController::downloadAndOpenCloudProject(int scoreId, const QS
     muse::io::path_t localPath = configuration()->cloudProjectPath(scoreId);
 
     if (isOwner) {
-        RetVal<muse::cloud::ScoreInfo> scoreInfo = museScoreComService()->downloadScoreInfo(scoreId);
+        RetVal<muse::cloud::ScoreInfo> scoreInfo = cloudService->downloadScoreInfo(scoreId);
         if (!scoreInfo.ret) {
             LOGE() << "Error while downloading score info: " << scoreInfo.ret.toString();
             openSaveProjectScenario()->showCloudOpenError(scoreInfo.ret);
@@ -535,7 +552,7 @@ void ProjectActionsController::downloadAndOpenCloudProject(int scoreId, const QS
     }
 
     m_projectBeingDownloaded.scoreId = scoreId;
-    m_projectBeingDownloaded.progress = museScoreComService()->downloadScore(scoreId, projectData, hash, secret);
+    m_projectBeingDownloaded.progress = cloudService->downloadScore(scoreId, projectData, hash, secret);
 
     m_projectBeingDownloaded.progress->finished().onReceive(this, [this, localPath, info, isOwner](const ProgressResult& res) {
         m_projectBeingDownloaded = {};
@@ -585,15 +602,22 @@ Ret ProjectActionsController::openScoreFromMuseScoreCom(const QUrl& url)
         return make_ret(Err::MalformedOpenScoreUrl);
     }
 
+    auto cloudService = museScoreComService();
+    if (!cloudService) {
+        Ret cloudRet = make_ret(cloud::Err::NetworkError);
+        openSaveProjectScenario()->showCloudOpenError(cloudRet);
+        return cloudRet;
+    }
+
     // Ensure logged in
     std::string dialogText = muse::trc("project/save", "Log in or create a free account on MuseScore.com to open this score.");
-    Ret ret = museScoreComService()->authorization()->ensureAuthorization(false, dialogText).ret;
+    Ret ret = cloudService->authorization()->ensureAuthorization(false, dialogText).ret;
     if (!ret) {
         return ret;
     }
 
     // Check if user is owner
-    RetVal<muse::cloud::ScoreInfo> scoreInfo = museScoreComService()->downloadScoreInfo(scoreId);
+    RetVal<muse::cloud::ScoreInfo> scoreInfo = cloudService->downloadScoreInfo(scoreId);
     if (!scoreInfo.ret) {
         LOGE() << "Error while downloading score info: " << scoreInfo.ret.toString();
         openSaveProjectScenario()->showCloudOpenError(scoreInfo.ret);
@@ -601,7 +625,7 @@ Ret ProjectActionsController::openScoreFromMuseScoreCom(const QUrl& url)
         return scoreInfo.ret;
     }
 
-    bool isOwner = QString::number(scoreInfo.val.owner.id) == museScoreComService()->authorization()->accountInfo().id;
+    bool isOwner = QString::number(scoreInfo.val.owner.id) == cloudService->authorization()->accountInfo().id;
 
     // If yes, score will be opened as regular cloud score; check if not yet opened
     if (isOwner) {
@@ -924,7 +948,13 @@ void ProjectActionsController::shareAudio(const AudioFile& existingAudio)
 
 void ProjectActionsController::uploadAudioToAudioCom(const AudioFile& audio, const INotationProjectPtr& project, const CloudAudioInfo& info)
 {
-    m_uploadingAudioProgress = audioComService()->uploadAudio(audio.device, audio.format, info.name,
+    auto audioService = audioComService();
+    if (!audioService) {
+        onAudioUploadFailed(make_ret(cloud::Err::NetworkError));
+        return;
+    }
+
+    m_uploadingAudioProgress = audioService->uploadAudio(audio.device, audio.format, info.name,
                                                               project->cloudAudioInfo().url, info.visibility,
                                                               info.replaceExisting);
     LOGD() << "Uploading audio started";
@@ -1059,12 +1089,18 @@ bool ProjectActionsController::saveProjectToCloud(CloudProjectInfo info, SaveMod
 
     INotationProjectPtr project = currentNotationProject();
 
-    bool isCloudAvailable = museScoreComService()->authorization()->checkCloudIsAvailable();
+    auto cloudService = museScoreComService();
+    if (!cloudService) {
+        warnCloudIsNotAvailable();
+        return false;
+    }
+
+    bool isCloudAvailable = cloudService->authorization()->checkCloudIsAvailable();
     if (!isCloudAvailable) {
         warnCloudIsNotAvailable();
     } else {
         std::string dialogText = muse::trc("project/save", "Log in to MuseScore.com to save this score to the cloud.");
-        RetVal<Val> retVal = museScoreComService()->authorization()->ensureAuthorization(true, dialogText);
+        RetVal<Val> retVal = cloudService->authorization()->ensureAuthorization(true, dialogText);
         if (!retVal.ret) {
             return false;
         }
@@ -1094,7 +1130,7 @@ bool ProjectActionsController::saveProjectToCloud(CloudProjectInfo info, SaveMod
 
     if (saveMode == SaveMode::Save && isCloudAvailable) {
         // Get up-to-date visibility information
-        RetVal<muse::cloud::ScoreInfo> scoreInfo = museScoreComService()->downloadScoreInfo(info.sourceUrl);
+        RetVal<muse::cloud::ScoreInfo> scoreInfo = cloudService->downloadScoreInfo(info.sourceUrl);
         if (scoreInfo.ret) {
             info.name = scoreInfo.val.title;
             info.visibility = scoreInfo.val.visibility;
@@ -1310,10 +1346,15 @@ Ret ProjectActionsController::uploadProject(const CloudProjectInfo& info, const 
 
     bool isFirstSave = info.sourceUrl.isEmpty();
 
+    auto cloudService = museScoreComService();
+    if (!cloudService) {
+        return make_ret(cloud::Err::NetworkError);
+    }
+
     // The method must not return until the saving is complete, to prevent the app from being quit prematurely
     QEventLoop eventLoop;
 
-    m_uploadingProjectProgress = museScoreComService()->uploadScore(projectData, info.name, info.visibility, info.sourceUrl,
+    m_uploadingProjectProgress = cloudService->uploadScore(projectData, info.name, info.visibility, info.sourceUrl,
                                                                     info.revisionId);
     showUploadProgressDialog();
     LOGD() << "Uploading project started";
@@ -1383,7 +1424,13 @@ void ProjectActionsController::uploadAudioToMuseScoreCom(const AudioFile& audio,
                                                          bool isFirstSave,
                                                          bool publishMode)
 {
-    m_uploadingAudioProgress = museScoreComService()->uploadAudio(audio.device, audio.format, sourceUrl);
+    auto cloudService = museScoreComService();
+    if (!cloudService) {
+        onProjectSuccessfullyUploaded(urlToOpen, isFirstSave);
+        return;
+    }
+
+    m_uploadingAudioProgress = cloudService->uploadAudio(audio.device, audio.format, sourceUrl);
 
     m_uploadingAudioProgress->progressChanged().onReceive(this, [](int64_t current, int64_t total, const std::string&) {
         if (total > 0) {
@@ -1467,7 +1514,11 @@ Ret ProjectActionsController::onProjectUploadFailed(const Ret& ret, const CloudP
         return uploadProject(newInfo, audio, openEditUrl, publishMode);
     }
     case IOpenSaveProjectScenario::RET_CODE_CONFLICT_RESPONSE_REPLACE: {
-        RetVal<muse::cloud::ScoreInfo> scoreInfo = museScoreComService()->downloadScoreInfo(info.sourceUrl);
+        auto cloudService = museScoreComService();
+        if (!cloudService) {
+            break;
+        }
+        RetVal<muse::cloud::ScoreInfo> scoreInfo = cloudService->downloadScoreInfo(info.sourceUrl);
         if (!scoreInfo.ret) {
             LOGE() << scoreInfo.ret.toString();
             openSaveProjectScenario()->showCloudSaveError(scoreInfo.ret, info, publishMode, false);
@@ -2011,7 +2062,8 @@ bool ProjectActionsController::hasSelection() const
 
 QUrl ProjectActionsController::scoreManagerUrl() const
 {
-    return museScoreComService()->scoreManagerUrl();
+    auto cloudService = museScoreComService();
+    return cloudService ? cloudService->scoreManagerUrl() : QUrl();
 }
 
 void ProjectActionsController::openProjectProperties()

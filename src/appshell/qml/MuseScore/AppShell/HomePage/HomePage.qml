@@ -60,6 +60,9 @@ DockPage {
         if (!api.productPromotionsEnabled && (name === "musesounds" || name === "learn")) {
             name = "scores"
         }
+        if (!api.cloudEnabled && name === "account") {
+            name = "scores"
+        }
         if (section === name || !Boolean(name)) {
             return
         }

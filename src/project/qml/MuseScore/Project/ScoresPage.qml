@@ -47,7 +47,7 @@ FocusScope {
     function applySubSection() {
         switch (root.subSection) {
         case "newAndRecent": scoresPageModel.tabIndex = 0; break
-        case "myOnlineScores": scoresPageModel.tabIndex = 1; break
+        case "myOnlineScores": scoresPageModel.tabIndex = scoresPageModel.cloudAvailable ? 1 : 0; break
         default: return
         }
 
@@ -70,13 +70,13 @@ FocusScope {
         id: scoresPageModel
 
         onTabIndexChanged: {
-            tabBar.currentIndex = scoresPageModel.tabIndex
+            tabBar.currentIndex = scoresPageModel.cloudAvailable ? scoresPageModel.tabIndex : 0
         }
     }
 
     Component.onCompleted: {
         applySubSection()
-        tabBar.currentIndex = scoresPageModel.tabIndex
+        tabBar.currentIndex = scoresPageModel.cloudAvailable ? scoresPageModel.tabIndex : 0
         tabBar.completed = true
     }
 
@@ -151,6 +151,10 @@ FocusScope {
 
             onCurrentIndexChanged: {
                 if (completed) {
+                    if (!scoresPageModel.cloudAvailable && currentIndex !== 0) {
+                        currentIndex = 0
+                        return
+                    }
                     scoresPageModel.tabIndex = currentIndex
                 }
             }
@@ -180,6 +184,8 @@ FocusScope {
             }
 
             StyledTabButton {
+                visible: scoresPageModel.cloudAvailable
+                enabled: scoresPageModel.cloudAvailable
                 text: qsTrc("project", "My online scores")
 
                 navigation.name: "MyOnlineScores"
@@ -201,7 +207,7 @@ FocusScope {
         FlatButton {
             id: refreshButton
 
-            visible: tabBar.currentIndex === 1
+            visible: scoresPageModel.cloudAvailable && tabBar.currentIndex === 1
 
             navigation.panel: viewButtonsNavPanel
             navigation.order: 1
@@ -259,7 +265,11 @@ FocusScope {
                 return null
             }
 
-            return [newAndRecentComp, onlineScoresComp][tabBar.currentIndex]
+            if (!scoresPageModel.cloudAvailable || tabBar.currentIndex === 0) {
+                return newAndRecentComp
+            }
+
+            return onlineScoresComp
         }
     }
 
@@ -368,6 +378,9 @@ FocusScope {
         }
 
         FlatButton {
+            visible: scoresPageModel.cloudAvailable
+            enabled: scoresPageModel.cloudAvailable
+
             anchors.left: parent.left
             anchors.leftMargin: prv.sideMargin
             anchors.verticalCenter: parent.verticalCenter
@@ -405,6 +418,9 @@ FocusScope {
             }
 
             FlatButton {
+                visible: scoresPageModel.cloudAvailable
+                enabled: scoresPageModel.cloudAvailable
+
                 navigation.name: "ConvertFileToScore"
                 navigation.panel: navBottomPanel
                 navigation.column: 3

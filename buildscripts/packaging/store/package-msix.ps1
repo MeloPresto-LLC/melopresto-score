@@ -153,7 +153,19 @@ $package = Join-Path $out $packageFileName
 & $makeappx.FullName pack /d $stage /p $package
 & $makeappx.FullName unpack /p $package /d (Join-Path $build 'unpacked')
 
-$manifestPath = Join-Path $build 'unpacked/AppxManifest.xml'
+$unpackedDir = Join-Path $build 'unpacked'
+$unpackedExe = Join-Path $unpackedDir $relativeExe
+$networkAuthHits = @(Get-ChildItem $unpackedDir -Recurse -Filter '*NetworkAuth*' -ErrorAction SilentlyContinue)
+if ($networkAuthHits.Count -gt 0) {
+    throw "Unexpected QtNetworkAuth binary in unpacked MSIX: $($networkAuthHits.FullName -join ', ')"
+}
+$unpackedExePosix = "build.store-msix/unpacked/bin/$($exe.Name)"
+bash -c "python3 tools/lib/check-store-endpoints.py '$unpackedExePosix'"
+if ($LASTEXITCODE -ne 0) {
+    throw "Unpacked MSIX failed cloud endpoint check"
+}
+
+$manifestPath = Join-Path $unpackedDir 'AppxManifest.xml'
 [xml]$manifest = Get-Content $manifestPath -Raw
 $visualElements = $manifest.Package.Applications.Application.SelectSingleNode('*[local-name()="VisualElements"]')
 $visualDisplayName = if ($visualElements) { $visualElements.GetAttribute('DisplayName') } else { '' }

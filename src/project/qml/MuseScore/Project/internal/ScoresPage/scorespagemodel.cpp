@@ -25,6 +25,7 @@
 #include <QString>
 
 #include "actions/actiontypes.h"
+#include "global/productpolicy.h"
 #include "log.h"
 
 using namespace mu::project;
@@ -35,6 +36,11 @@ ScoresPageModel::ScoresPageModel(QObject* parent)
 {
 }
 
+bool ScoresPageModel::cloudAvailable() const
+{
+    return muse::cloudModuleEnabled() && museScoreComService() != nullptr;
+}
+
 void ScoresPageModel::createNewScore()
 {
     dispatcher()->dispatch("file-new");
@@ -42,6 +48,10 @@ void ScoresPageModel::createNewScore()
 
 void ScoresPageModel::convertFileToScore()
 {
+    if (!cloudAvailable()) {
+        return;
+    }
+
     dispatcher()->dispatch("file-convert-to-score");
 }
 
@@ -65,11 +75,12 @@ void ScoresPageModel::revealInFileBrowser(const QString& scorePath)
 
 void ScoresPageModel::viewOnline(int scoreId)
 {
-    if (scoreId <= 0) {
+    auto cloudService = museScoreComService();
+    if (scoreId <= 0 || !cloudService) {
         return;
     }
 
-    muse::RetVal<muse::cloud::ScoreInfo> scoreInfo = museScoreComService()->downloadScoreInfo(scoreId);
+    muse::RetVal<muse::cloud::ScoreInfo> scoreInfo = cloudService->downloadScoreInfo(scoreId);
     if (!scoreInfo.ret) {
         LOGE() << scoreInfo.ret.toString();
         return;
@@ -86,26 +97,41 @@ void ScoresPageModel::viewOnline(int scoreId)
 
 void ScoresPageModel::deleteScore(int scoreId, const QString& scoreName)
 {
-    deleteCloudScoreScenario()->deleteScore(scoreId, scoreName);
+    auto scenario = deleteCloudScoreScenario();
+    if (scoreId <= 0 || !scenario) {
+        return;
+    }
+
+    scenario->deleteScore(scoreId, scoreName);
 }
 
 void ScoresPageModel::openScoreManager()
 {
-    interactive()->openUrl(museScoreComService()->scoreManagerUrl());
+    auto cloudService = museScoreComService();
+    if (!cloudService) {
+        return;
+    }
+
+    interactive()->openUrl(cloudService->scoreManagerUrl());
 }
 
 int ScoresPageModel::tabIndex() const
 {
+    if (!cloudAvailable()) {
+        return 0;
+    }
+
     return configuration()->homeScoresPageTabIndex();
 }
 
 void ScoresPageModel::setTabIndex(int index)
 {
-    if (index == tabIndex()) {
+    const int effectiveIndex = cloudAvailable() ? index : 0;
+    if (effectiveIndex == tabIndex()) {
         return;
     }
 
-    configuration()->setHomeScoresPageTabIndex(index);
+    configuration()->setHomeScoresPageTabIndex(effectiveIndex);
     emit tabIndexChanged();
 }
 

@@ -33,6 +33,7 @@ set(MODULE_TEST_SRC
     ${CMAKE_CURRENT_LIST_DIR}/reviewscorequalitymodel_tests.cpp
     ${CMAKE_CURRENT_LIST_DIR}/cloudscoresmodel_tests.cpp
     ${CMAKE_CURRENT_LIST_DIR}/recentscoresmodel_tests.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/scorespagemodel_tests.cpp
 )
 
 set(MODULE_TEST_LINK

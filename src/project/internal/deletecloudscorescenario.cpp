@@ -65,7 +65,13 @@ async::Channel<int> DeleteCloudScoreScenario::scoreDeleted() const
 
 void DeleteCloudScoreScenario::doDeleteScore(int scoreId)
 {
-    museScoreComService()->deleteScore(scoreId)
+    auto cloudService = museScoreComService();
+    if (!cloudService) {
+        LOGE() << "Cloud service is unavailable";
+        return;
+    }
+
+    cloudService->deleteScore(scoreId)
     .onResolve(this, [this, scoreId](const Ret& ret) {
         if (!ret) {
             LOGE() << ret.toString();

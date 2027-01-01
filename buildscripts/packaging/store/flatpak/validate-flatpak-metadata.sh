@@ -6,7 +6,7 @@
 #   - the app ID is consistent across the manifest, the MetaInfo file, the
 #     desktop file name, and the MetaInfo <launchable>/<provides> entries
 #   - the MetaInfo carries no developer-preview or candidate wording, declares
-#     GPL-3.0-only, and marks the 1.0.0 release as type="stable"
+#     GPL-3.0-only, and marks the current MELOPRESTO_VERSION release as type="stable"
 #   - the manifest forbids build-time --share=network and runtime --device=all,
 #     requires offline Cargo vendoring and licence installation
 #   - the desktop file passes desktop-file-validate, if installed
@@ -35,12 +35,14 @@ fail() { echo "FAIL: $1" >&2; failures=$((failures + 1)); }
 pass() { echo "PASS: $1"; }
 
 # --- Manifest & MetaInfo policy checks --------------------------------------
-policy_output="$(python3 - "$manifest" "$metainfo" "$desktop" <<'PYEOF'
+policy_output="$(python3 - "$manifest" "$metainfo" "$desktop" "$here/../../../../MELOPRESTO_VERSION" <<'PYEOF'
 import re
 import sys
 import xml.etree.ElementTree as ET
 
-manifest_path, metainfo_path, desktop_path = sys.argv[1:4]
+manifest_path, metainfo_path, desktop_path, version_path = sys.argv[1:5]
+with open(version_path, encoding="utf-8") as fh:
+    expected_version = fh.read().strip()
 
 def emit(kind: str, msg: str) -> None:
     print(f"{kind}: {msg}")
@@ -174,20 +176,17 @@ if match:
 else:
     emit("PASS", "MetaInfo has no developer-preview or candidate wording")
 
-# Check 1.0.0 release is present and type="stable".
+# Check the latest release matches MELOPRESTO_VERSION and has type="stable".
 releases = root.find("releases")
-rel_1_0_0 = None
-if releases is not None:
-    for rel in releases.findall("release"):
-        if rel.get("version") == "1.0.0":
-            rel_1_0_0 = rel
-            break
-if rel_1_0_0 is None:
-    emit("FAIL", "MetaInfo missing <release version=\"1.0.0\">")
-elif rel_1_0_0.get("type") != "stable":
-    emit("FAIL", f"MetaInfo 1.0.0 release has type='{rel_1_0_0.get('type')}', expected 'stable'")
+all_releases = releases.findall("release") if releases is not None else []
+latest_rel = all_releases[0] if all_releases else None
+if latest_rel is None or latest_rel.get("version") != expected_version:
+    got = latest_rel.get("version") if latest_rel is not None else None
+    emit("FAIL", f"MetaInfo newest <release> version is '{got}', expected '{expected_version}'")
+elif latest_rel.get("type") != "stable":
+    emit("FAIL", f"MetaInfo {expected_version} release has type='{latest_rel.get('type')}', expected 'stable'")
 else:
-    emit("PASS", "MetaInfo 1.0.0 release has type='stable'")
+    emit("PASS", f"MetaInfo newest release {expected_version} has type='stable'")
 PYEOF
 )"
 

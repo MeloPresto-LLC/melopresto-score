@@ -21,6 +21,15 @@ on:
     paths:
       - '.github/workflows/score-flatpak-candidate.yml'
       - 'buildscripts/packaging/store/flatpak/**'
+      - 'buildscripts/cmake/SetupQt6.cmake'
+      - 'tools/check-store-profile.sh'
+      - 'tools/lib/check-store-endpoints.py'
+      - 'src/appshell/qml/**'
+      - 'src/project/qml/**'
+      - 'src/project/internal/**'
+      - 'src/framework/global/productpolicy.h'
+      - 'src/framework/ui/view/qmlapi.*'
+      - 'MELOPRESTO_VERSION'
       - 'src/framework/uicomponents/qml/Muse/UiComponents/LegacyTreeView/**'
       - 'kernel-pin.json'
       - 'src/engraving/melo/score-link/Cargo.lock'
@@ -105,6 +114,13 @@ jobs:
           flatpak install --user --bundle --noninteractive com.melopresto.score.flatpak
           timeout 120 flatpak run --user --env=QT_QPA_PLATFORM=offscreen \
             com.melopresto.score --long-version
+
+      - name: Verify no cloud endpoints or QtNetworkAuth in the installed Flatpak
+        run: |
+          app_files="$(flatpak info --user --show-location com.melopresto.score)/files"
+          test -x "$app_files/bin/mscoreflatpak"
+          test -z "$(find "$app_files" -iname '*NetworkAuth*' -print)"
+          python3 tools/lib/check-store-endpoints.py "$app_files/bin/mscoreflatpak"
 
       - name: Verify that the installed Flatpak paints the main window
         run: |
