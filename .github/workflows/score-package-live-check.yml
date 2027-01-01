@@ -567,6 +567,7 @@ jobs:
         env:
           EXPECTED: ${{ inputs.snap_sha256 || '1aef676f83f32fb3b6d856a1d2c8cb8b9a4b0e7f0ea43006b6eac28be33e8bac' }}
         run: |
+          set -o pipefail
           mkdir -p live-check/snap
           echo "$EXPECTED  $(ls package/*.snap)" | sha256sum --check - | tee live-check/snap/sha256.txt
       - name: Install the screen tools and the Snap
@@ -619,6 +620,7 @@ jobs:
             || (inputs.flatpak_aarch64_sha256 || '6cb735e30cbac458929c23e8245af6c2043e8bd520cfbff8ae38b6231062c5f2') }}
           ARCH: ${{ matrix.arch }}
         run: |
+          set -o pipefail
           mkdir -p "live-check/flatpak-$ARCH"
           echo "$EXPECTED  package/com.melopresto.score.flatpak" | sha256sum --check - | tee "live-check/flatpak-$ARCH/sha256.txt"
       - name: Install the screen tools and the Flatpak
