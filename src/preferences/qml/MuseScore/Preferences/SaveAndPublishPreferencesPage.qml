@@ -70,16 +70,26 @@ PreferencesPage {
             }
         }
 
-        SeparatorLine { }
+        SeparatorLine {
+            visible: api.cloudEnabled
+        }
 
         SaveToCloudSection {
+            visible: api.cloudEnabled
+            enabled: api.cloudEnabled
+
             navigation.section: root.navigationSection
             navigation.order: root.navigationOrderStart + 2
         }
 
-        SeparatorLine { }
+        SeparatorLine {
+            visible: api.cloudEnabled
+        }
 
         PublishMuseScoreComSection {
+            visible: api.cloudEnabled
+            enabled: api.cloudEnabled
+
             alsoShareAudioCom: preferencesModel.alsoShareAudioCom
 
             navigation.section: root.navigationSection
