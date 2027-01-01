@@ -358,8 +358,8 @@ env:
     def preferences():
         open_preferences()
         region = preferences_region()
-        # Start below the title bar, which itself ends in the word "Score".
-        column = (region[0], region[1] + 40, region[0] + 230, region[3])
+        # On Windows the region includes the title bar, which ends in the word "Score": start below it.
+        column = (region[0], region[1] + (40 if WINDOWS else 0), region[0] + 230, region[3])
         opened, missing = [], []
         for number, page in enumerate(PAGES):
             entry = find(page, column, 3)
