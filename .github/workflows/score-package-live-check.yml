@@ -2,38 +2,41 @@ name: Score package live window checks
 
 # Installs the packages that were already built by earlier runs of "Score store
 # package candidates" and "Score Flatpak build", starts each one with a window,
-# and records screenshots of the first start, the menus, every Preferences page,
-# a new score and quitting. Nothing is built, published or signed for release.
+# and records screenshots of the first start, every menu, every Preferences page,
+# the About dialog, a new score and quitting, plus the version outputs. The
+# branding check (.github/scripts/score_branding.py) fails on the upstream name
+# or version number, cloud wording or a cloud icon. Nothing is built, published or signed for release.
 # The MSIX is signed with a throwaway test certificate so Windows can install it.
 # See issues #177 and #142.
 on:
   pull_request:
     paths:
       - '.github/workflows/score-package-live-check.yml'
+      - '.github/scripts/score_branding.py'
   workflow_dispatch:
     inputs:
       store_run_id:
         description: Run of "Score store package candidates" that built the MSIX and Snap
-        default: '53121137137'
+        default: '53211811902'
       flatpak_run_id:
         description: Run of "Score Flatpak build" that built the bundles
-        default: '53121141535'
+        default: '53211815717'
       msix_sha256:
-        default: abe57f15b7c36d1a7097192d1ae2521746b759f5c9631ecca94845fa1109bed6
+        default: 1d1df573b2145b56b4a6dfce4de42757cd44019bb383172b631fd6c805a004ac
       snap_sha256:
-        default: 1aef676f83f32fb3b6d856a1d2c8cb8b9a4b0e7f0ea43006b6eac28be33e8bac
+        default: 24d8f276a9bde330fd398614ddfede5531d6a9bf7ed23c728c9c8cea9c58b6d8
       flatpak_x86_64_sha256:
-        default: d7dce95c25c8cbbe479ca0510bdb17df3a6241f70e937308bc7eae00a7f9e223
+        default: 0b0f77d37f4ddc18ed31bd52c5c38c96dc4dca95c17fc80dd531c897700cfeda
       flatpak_aarch64_sha256:
-        default: 6cb735e30cbac458929c23e8245af6c2043e8bd520cfbff8ae38b6231062c5f2
+        default: ede9cff6184ed5f6b585a63d088316f3747d7bed04d11d644af13339a76c39a2
 
 permissions:
   contents: read
   actions: read
 
 env:
-  STORE_RUN_ID: ${{ inputs.store_run_id || '53121137137' }}
-  FLATPAK_RUN_ID: ${{ inputs.flatpak_run_id || '53121141535' }}
+  STORE_RUN_ID: ${{ inputs.store_run_id || '53211811902' }}
+  FLATPAK_RUN_ID: ${{ inputs.flatpak_run_id || '53211815717' }}
   DRIVER: |
     import csv, io, json, os, re, subprocess, sys, time, traceback
 
@@ -43,10 +46,14 @@ env:
     os.makedirs(OUT, exist_ok=True)
     RESULTS = []
     SEEN = {}
+    sys.path.insert(0, os.path.abspath(os.path.join('repo', '.github', 'scripts')))
+    import score_branding
+    FONT = os.path.abspath(os.path.join('repo', 'src', 'framework', 'ui', 'data', 'MusescoreIcon.ttf'))
+    EXPECTED_VERSION = '1.0.2'
     FORBIDDEN = ['my online scores', 'score manager', 'save to cloud', 'save to the cloud',
                  'publish online', 'share audio', 'share on audio', 'sign in', 'log in',
                  'create account', 'musescore.com', 'audio.com']
-    PAGES = ['General', 'Appearance', 'Canvas', 'Save & publish', 'Note input', 'Score',
+    PAGES = ['General', 'Appearance', 'Canvas', 'Save', 'Note input', 'Score',
              'Audio & MIDI', 'MIDI mappings', 'Video', 'Percussion', 'Import', 'Shortcuts',
              'Folders', 'Advanced', 'Braille']
 
@@ -126,6 +133,10 @@ env:
         def type_text(text):
             pyautogui.write(text, interval=0.08)
 
+        def scroll_down(x, y):
+            pyautogui.moveTo(x, y)
+            pyautogui.scroll(-900)
+
         def launch():
             subprocess.Popen(['explorer.exe', 'shell:AppsFolder\\' + os.environ['APP_ID']])
 
@@ -178,6 +189,10 @@ env:
 
         def type_text(text):
             run('xdotool', 'type', '--delay', '80', text)
+
+        def scroll_down(x, y):
+            run('xdotool', 'mousemove', str(x), str(y))
+            run('xdotool', 'click', '--repeat', '7', '--delay', '80', '5')
 
         def launch():
             log = open(os.path.join(OUT, 'app.log'), 'w')
@@ -249,6 +264,33 @@ env:
             out.write(text)
         SEEN[name] = text.lower()
         return image
+
+    def scroll_through(name, region):
+        """Screenshots the rest of a page that is longer than its window."""
+        box = (region[0] + 240, region[1] + 45, region[2] - 5, region[3] - 75)
+        before = grab().crop(box).tobytes()
+        for number in range(1, 250):
+            scroll_down(region[2] - 30, (region[1] + region[3]) // 2)
+            time.sleep(1)
+            after = grab().crop(box).tobytes()
+            if after == before:
+                return
+            before = after
+            shot(f'{name}-s{number:02d}', region)
+        raise RuntimeError(f'{name}: still scrolling after 250 screenshots')
+
+    def version_outputs():
+        command = json.loads(os.environ['VERSION_COMMAND'])
+        for option in ['--version', '--long-version']:
+            done = subprocess.run(command + [option], capture_output=True, text=True, errors='replace', timeout=120)
+            name = '00-version-' + option.strip('-')
+            with open(os.path.join(OUT, name + '.txt'), 'w', encoding='utf-8') as out:
+                out.write(done.stdout)
+            with open(os.path.join(OUT, name + '.stderr'), 'w', encoding='utf-8') as out:
+                out.write(done.stderr)
+            shown = ' / '.join(done.stdout.split('\n')).strip(' /')
+            good = EXPECTED_VERSION in done.stdout and 'unstable' not in done.stdout.lower()
+            record('PASS' if good else 'FAIL', option, f'exit {done.returncode}: {shown!r}')
 
     def main_window():
         candidates = [w for w in windows() if w['title']]
@@ -328,12 +370,48 @@ env:
         if not all(norm(item) in text for item in ['File', 'Edit', 'Help']):
             raise RuntimeError('menu bar not readable, so Diagnostics absence is not shown: ' + text)
         record('FAIL' if 'diagnostics' in text else 'PASS', 'no top-level Diagnostics menu', 'menu bar reads ' + text)
-        for label in ['File', 'Help']:
-            click(*find(label, menu_bar(), 3))
+
+    def every_menu():
+        activate(main_window())
+        opened, missing = [], []
+        for label in ['File', 'Edit', 'View', 'Add', 'Format', 'Tools', 'Plugins', 'Help']:
+            entry = find(label, menu_bar(), 3, exact=True)
+            if not entry:
+                missing.append(label)
+                continue
+            click(*entry)
             time.sleep(2)
             shot('04-menu-' + label.lower())
+            opened.append(label)
             key('esc')
             time.sleep(1)
+        record('FAIL' if missing else 'PASS', 'every top-level menu',
+               f'opened {", ".join(opened)}; not found: {", ".join(missing) or "none"}')
+
+    def about():
+        click(*find('Help', menu_bar(), 3))
+        time.sleep(2)
+        entry = find('About MeloPresto Score')
+        if not entry:
+            shot('15-about-missing')
+            raise RuntimeError('no About MeloPresto Score entry in the Help menu')
+        click(*entry)
+        time.sleep(5)
+        image = shot('15-about')
+        text = norm(text_of(ocr(image, None, 3)))
+        with open(os.path.join(OUT, '15-about.txt'), 'w', encoding='utf-8') as out:
+            out.write(text_of(ocr(image, None, 3)))
+        attributed = 'basedonmusescorestudio' in text
+        record('PASS' if attributed else 'FAIL', 'About keeps the MuseScore attribution',
+               'shown' if attributed else 'not read in the About dialog')
+        titled = 'aboutmeloprestoscore' in text or window_titled('About MeloPresto') is not None
+        record('PASS' if titled else 'FAIL', 'About title', 'About MeloPresto Score' if titled else titles())
+        button = find('OK', exact=True)
+        if button:
+            click(*button)
+        else:
+            key('esc')
+        time.sleep(3)
 
     def open_preferences():
         click(*find('Edit', menu_bar(), 3))
@@ -374,6 +452,7 @@ env:
                        (image.getpixel((x, entry[1])) for x in range(max(region[0], 0), region[0] + 16))):
                 raise RuntimeError(f'clicked for {page!r}, but that row is not the selected page')
             opened.append(page)
+            scroll_through(f'06-pref-{number:02d}-{norm(page)}', region)
         optional = {'MIDI mappings', 'Braille'}
         status = 'FAIL' if set(missing) - optional else 'PASS'
         record(status, 'Preferences pages', f'opened {len(opened)}: {", ".join(opened)}; not listed: {", ".join(missing) or "none"}')
@@ -389,27 +468,29 @@ env:
             record('FAIL', 'Shortcuts search', 'search field not found')
         else:
             listed = []
-            for term in ['cloud', 'publish', 'share', 'account', 'musescore.com', 'save']:
+            for term in ['cloud', 'publish', 'share', 'account', 'musescore', 'musescore.com', 'audio.com',
+                         'online', 'sign in', 'studio', '4.7', 'save']:
                 click(*field)
                 key('ctrl+a')
                 key('Delete' if not WINDOWS else 'delete')
                 type_text(term)
                 time.sleep(2)
-                shot('07-shortcuts-' + norm(term), region)
+                name = '07-shortcuts-' + norm(term)
+                shot(name, region)
                 if norm(term) not in norm(text_of(ocr(grab(), region, 3))):
                     raise RuntimeError(f'{term!r} was not typed into the search field')
-                # Read only the result rows below the search box, which holds the typed term.
+                # Keep only the result rows below the search box, which holds the typed term.
                 rows = text_of(ocr(grab(), (region[0] + 240, field[1] + 30, region[2], region[3] - 70), 3)).lower()
-                hits = [word for word in FORBIDDEN if word in rows]
-                if term != 'save' and term in rows:
-                    hits.append(term)
-                if hits:
-                    listed.append(f'{term!r} lists {hits}')
+                with open(os.path.join(OUT, name + '.txt'), 'w', encoding='utf-8') as out:
+                    out.write(rows)
+                SEEN[name] = rows
+                if term in ['cloud', 'publish', 'share', 'account', 'musescore.com', 'audio.com', 'sign in'] and term in rows:
+                    listed.append(f'{term!r} lists rows with that word')
                 if term == 'save' and 'save' not in rows:
                     listed.append('the control search for save listed nothing, so the other results prove nothing')
             record('FAIL' if listed else 'PASS', 'Shortcuts search', '; '.join(listed) if listed else
-                   'no rows for cloud, publish, share, account or musescore.com; save lists rows, none cloud')
-        button = find('OK', region, exact=True) or find('Cancel', region)
+                   'no rows with cloud, publish, share, account, musescore.com, audio.com or sign in; save lists rows')
+        button = find('Cancel', region, exact=True) or find('OK', region)
         if button:
             click(*button)
         else:
@@ -479,17 +560,48 @@ env:
         # The search screenshots hold typed terms; their result rows are checked in Shortcuts search.
         screens = {name: text for name, text in SEEN.items() if not name.startswith('07-')}
         hits = sorted({f'{word!r} in {name}' for name, text in screens.items() for word in FORBIDDEN
-                       if any(word in line for line in text.splitlines())})
+                       if any(re.search(r'\b' + re.escape(word), line) for line in text.splitlines())})
         record('FAIL' if hits else 'PASS', 'no online-score or cloud controls in screen text',
                '; '.join(hits) if hits else f'none of {FORBIDDEN} in {len(screens)} screenshots')
 
+    def page_text(page):
+        return '\n'.join(text for name, text in SEEN.items()
+                         if re.fullmatch(r'06-pref-\d\d-' + page + r'(-s\d\d)?', name))
+
+    def update_check_hidden():
+        text = page_text('general')
+        if 'language' not in text:
+            raise RuntimeError('General page text not read')
+        shown = 'update check' in text or 'check for updates' in text
+        record('FAIL' if shown else 'PASS', 'update-check section hidden', 'shown on General' if shown else 'not on General')
+
+    def save_page():
+        text = page_text('save')
+        if 'auto save' not in text:
+            raise RuntimeError('Save page text not read')
+        bad = [word for word in ['publish', 'cloud'] if word in text]
+        record('FAIL' if bad else 'PASS', 'Save page wording', f'shows {bad}' if bad else 'no publish or cloud wording')
+
+    def branding():
+        count, hits = score_branding.scan(FONT, OUT)
+        with open(os.path.join(OUT, 'branding.txt'), 'w', encoding='utf-8') as out:
+            out.write(f'screens and outputs checked: {count}\n' + '\n'.join(hits) + '\n')
+        for hit in hits:
+            print(hit)
+        record('FAIL' if hits or not count else 'PASS', 'branding',
+               f'{len(hits)} hits in {count} screens and outputs' + (': ' + '; '.join(hits[:8]) if hits else ''))
+
+    step('version outputs', version_outputs)
     step('start with window', start)
     if main_window():
         for name, action in [('first start dialogs', first_start_dialogs), ('home', home),
                              ('menu bar', menu_bar_check), ('Preferences pages', preferences),
-                             ('New score', new_score), ('DevTools tab', dev_tools), ('quit', quit_app)]:
+                             ('update-check section', update_check_hidden), ('Save page', save_page),
+                             ('New score', new_score), ('every top-level menu', every_menu), ('About', about),
+                             ('DevTools tab', dev_tools), ('quit', quit_app)]:
             step(name, action)
     step('cloud words', cloud_words)
+    step('branding', branding)
     for temporary in ['.screen.png', '.ocr.png']:
         if os.path.exists(os.path.join(OUT, temporary)):
             os.remove(os.path.join(OUT, temporary))
@@ -499,8 +611,14 @@ jobs:
   msix:
     name: MSIX window checks (windows-2025)
     runs-on: windows-2025
-    timeout-minutes: 45
+    timeout-minutes: 90
     steps:
+      - uses: actions/checkout@v4
+        with:
+          path: repo
+          sparse-checkout: |
+            .github/scripts
+            src/framework/ui/data
       - uses: actions/download-artifact@v4
         with:
           name: score-windows-msix-store-release
@@ -510,7 +628,7 @@ jobs:
       - name: Verify the package SHA-256
         shell: pwsh
         env:
-          EXPECTED: ${{ inputs.msix_sha256 || 'abe57f15b7c36d1a7097192d1ae2521746b759f5c9631ecca94845fa1109bed6' }}
+          EXPECTED: ${{ inputs.msix_sha256 || '1d1df573b2145b56b4a6dfce4de42757cd44019bb383172b631fd6c805a004ac' }}
         run: |
           $msix = @(Get-ChildItem package -Filter '*.msix')
           if ($msix.Count -ne 1) { throw "Expected one MSIX, found $($msix.Count)" }
@@ -522,7 +640,7 @@ jobs:
         shell: pwsh
         run: |
           choco install tesseract -y --no-progress
-          python -m pip install pillow pyautogui
+          python -m pip install pillow pyautogui numpy opencv-python-headless
           Set-DisplayResolution -Width 1920 -Height 1080 -Force
       - name: Sign a copy with a test certificate, install it and check its windows
         shell: pwsh
@@ -548,6 +666,9 @@ jobs:
           $pkg = Get-AppxPackage -Name $manifest.Package.Identity.Name | Select-Object -First 1
           $env:APP_ID = "$($pkg.PackageFamilyName)!$($manifest.Package.Applications.Application.Id)"
           $env:APP_LOCATION = $pkg.InstallLocation
+          # Version outputs come from the unpacked copy of the same files, whose output can be captured.
+          $exe = (Resolve-Path (Join-Path "$work/unpacked" $manifest.Package.Applications.Application.Executable)).Path
+          $env:VERSION_COMMAND = ConvertTo-Json -Compress @($exe)
           "installed $($pkg.PackageFullName)" | Tee-Object live-check/msix/install.txt
           [IO.File]::WriteAllText("$PWD/driver.py", $env:DRIVER)
           python driver.py msix
@@ -560,8 +681,14 @@ jobs:
   snap:
     name: Snap window checks (ubuntu-24.04)
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 90
     steps:
+      - uses: actions/checkout@v4
+        with:
+          path: repo
+          sparse-checkout: |
+            .github/scripts
+            src/framework/ui/data
       - uses: actions/download-artifact@v4
         with:
           name: score-linux-snap-candidate
@@ -570,7 +697,7 @@ jobs:
           path: package
       - name: Verify the package SHA-256
         env:
-          EXPECTED: ${{ inputs.snap_sha256 || '1aef676f83f32fb3b6d856a1d2c8cb8b9a4b0e7f0ea43006b6eac28be33e8bac' }}
+          EXPECTED: ${{ inputs.snap_sha256 || '24d8f276a9bde330fd398614ddfede5531d6a9bf7ed23c728c9c8cea9c58b6d8' }}
         run: |
           set -o pipefail
           mkdir -p live-check/snap
@@ -578,7 +705,7 @@ jobs:
       - name: Install the screen tools and the Snap
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb openbox xdotool wmctrl x11-utils imagemagick tesseract-ocr python3-pil dbus-x11
+          sudo apt-get install -y xvfb openbox xdotool wmctrl x11-utils imagemagick tesseract-ocr python3-pil python3-numpy python3-opencv dbus-x11
           sudo snap install gnome-42-2204
           sudo snap install --dangerous package/*.snap
           snap list melopresto-score | tee live-check/snap/install.txt
@@ -591,7 +718,7 @@ jobs:
           sleep 3
           openbox >openbox.log 2>&1 &
           sleep 2
-          APP_COMMAND='["snap","run","melopresto-score"]' /usr/bin/python3 driver.py snap
+          VERSION_COMMAND='["snap","run","melopresto-score"]' APP_COMMAND='["snap","run","melopresto-score"]' /usr/bin/python3 driver.py snap
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -609,8 +736,14 @@ jobs:
           - arch: aarch64
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+    timeout-minutes: 90
     steps:
+      - uses: actions/checkout@v4
+        with:
+          path: repo
+          sparse-checkout: |
+            .github/scripts
+            src/framework/ui/data
       - uses: actions/download-artifact@v4
         with:
           name: score-linux-flatpak-candidate-${{ matrix.arch }}
@@ -621,8 +754,8 @@ jobs:
         env:
           EXPECTED: >-
             ${{ matrix.arch == 'x86_64'
-            && (inputs.flatpak_x86_64_sha256 || 'd7dce95c25c8cbbe479ca0510bdb17df3a6241f70e937308bc7eae00a7f9e223')
-            || (inputs.flatpak_aarch64_sha256 || '6cb735e30cbac458929c23e8245af6c2043e8bd520cfbff8ae38b6231062c5f2') }}
+            && (inputs.flatpak_x86_64_sha256 || '0b0f77d37f4ddc18ed31bd52c5c38c96dc4dca95c17fc80dd531c897700cfeda')
+            || (inputs.flatpak_aarch64_sha256 || 'ede9cff6184ed5f6b585a63d088316f3747d7bed04d11d644af13339a76c39a2') }}
           ARCH: ${{ matrix.arch }}
         run: |
           set -o pipefail
@@ -633,7 +766,7 @@ jobs:
           ARCH: ${{ matrix.arch }}
         run: |
           sudo apt-get update
-          sudo apt-get install -y flatpak xvfb openbox xdotool wmctrl x11-utils imagemagick tesseract-ocr python3-pil dbus-x11
+          sudo apt-get install -y flatpak xvfb openbox xdotool wmctrl x11-utils imagemagick tesseract-ocr python3-pil python3-numpy python3-opencv dbus-x11
           # Ubuntu 24.04 blocks the user namespaces that Flatpak's sandbox needs.
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
@@ -649,6 +782,7 @@ jobs:
           Xvfb :99 -screen 0 1920x1080x24 &
           sleep 3
           export APP_COMMAND='["flatpak","run","--user","--env=QT_QUICK_BACKEND=software","com.melopresto.score"]'
+          export VERSION_COMMAND="$APP_COMMAND"
           dbus-run-session -- bash -c 'openbox >openbox.log 2>&1 & sleep 2; exec /usr/bin/python3 driver.py "flatpak-$ARCH"'
       - uses: actions/upload-artifact@v4
         if: always()
