@@ -1,0 +1,231 @@
+# Functional checks of the already-built score packages: every import and export
+# format, round-trips, transposition, playback tuning, note entry, MIDI input,
+# save and reopen, print to PDF, and a network capture. Nothing is built,
+# published or signed for release.
+name: Score functional inventory
+on:
+  push:
+    branches: [ci/score-functional-inventory]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+env:
+  STORE_RUN_ID: '53255102199'
+  FLATPAK_RUN_ID: '53255105316'
+jobs:
+  msix:
+    name: MSIX functional checks (windows-2025)
+    runs-on: windows-2025
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: repo
+          sparse-checkout: |
+            .github
+            src/framework/ui/data
+            src/engraving/tests/melostaff_data
+            src/importexport
+            demos
+            vtest/scores
+      - uses: actions/download-artifact@v4
+        with:
+          name: score-windows-msix-store-release
+          run-id: ${{ env.STORE_RUN_ID }}
+          github-token: ${{ github.token }}
+          path: package
+      - name: Tools
+        shell: pwsh
+        run: |
+          choco install tesseract ffmpeg -y --no-progress
+          python -m pip install pillow pyautogui numpy opencv-python-headless pyyaml
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+      - name: Verify, test-sign, install and check
+        shell: pwsh
+        run: |
+          $msix = (Get-ChildItem package -Filter '*.msix')[0]
+          $actual = (Get-FileHash $msix.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne '2b7a3c2c09fb58c9307b105b65447a2fe89714fffe601a264168b8ea6962edc3') { throw "SHA-256 mismatch: $actual" }
+          $work = New-Item -ItemType Directory -Force work
+          $copy = Join-Path $work 'test-signed-copy.msix'
+          Copy-Item $msix.FullName $copy
+          $sdk = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/bin'
+          $tool = { param($name) Get-ChildItem $sdk -Filter $name -Recurse | Where-Object { $_.Directory.Name -eq 'x64' } |
+              Sort-Object { [version]$_.Directory.Parent.Name } -Descending | Select-Object -First 1 }
+          & (& $tool 'MakeAppx.exe').FullName unpack /p $msix.FullName /d "$work/unpacked" | Out-Null
+          [xml]$manifest = Get-Content "$work/unpacked/AppxManifest.xml" -Raw
+          New-Item -ItemType Directory -Force live-check/gui-msix, func-cli | Out-Null
+          Copy-Item "$work/unpacked/AppxManifest.xml" live-check/gui-msix/
+          $cert = New-SelfSignedCertificate -Type Custom -Subject $manifest.Package.Identity.Publisher `
+            -KeyUsage DigitalSignature -CertStoreLocation 'Cert:\CurrentUser\My' `
+            -TextExtension @('2.5.29.37={text}1.3.6.1.5.5.7.3.3', '2.5.29.19={text}')
+          Export-Certificate -Cert $cert -FilePath "$work/test.cer" | Out-Null
+          Import-Certificate -FilePath "$work/test.cer" -CertStoreLocation 'Cert:\LocalMachine\TrustedPeople' | Out-Null
+          Import-Certificate -FilePath "$work/test.cer" -CertStoreLocation 'Cert:\LocalMachine\Root' | Out-Null
+          & (& $tool 'signtool.exe').FullName sign /fd SHA256 /sha1 $cert.Thumbprint $copy
+          if ($LASTEXITCODE -ne 0) { throw 'signtool failed' }
+          Add-AppxPackage -Path $copy
+          $pkg = Get-AppxPackage -Name $manifest.Package.Identity.Name | Select-Object -First 1
+          $env:APP_ID = "$($pkg.PackageFamilyName)!$($manifest.Package.Applications.Application.Id)"
+          $env:APP_LOCATION = $pkg.InstallLocation
+          $exe = (Resolve-Path (Join-Path "$work/unpacked" $manifest.Package.Applications.Application.Executable)).Path
+          $env:SCORE_CMD = ConvertTo-Json -Compress @($exe)
+          wevtutil sl Microsoft-Windows-DNS-Client/Operational /e:true
+          python repo/.github/scripts/score_func_gui.py msix
+          Get-WinEvent -LogName Microsoft-Windows-DNS-Client/Operational -ErrorAction SilentlyContinue |
+            Where-Object { $_.Id -eq 3006 -or $_.Id -eq 3008 } |
+            ForEach-Object { '{0:HH:mm:ss} pid={1} {2}' -f $_.TimeCreated, $_.ProcessId, $_.Properties[0].Value } |
+            Set-Content live-check/gui-msix/dns.log
+          python repo/.github/scripts/score_func.py --cmd $env:SCORE_CMD --repo repo --work work/func --out func-cli
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: score-functional-msix
+          path: |
+            live-check/
+            func-cli/
+  snap:
+    name: Snap functional checks (ubuntu-24.04)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: repo
+          sparse-checkout: |
+            .github
+            src/framework/ui/data
+            src/engraving/tests/melostaff_data
+            src/importexport
+            demos
+            vtest/scores
+      - uses: actions/download-artifact@v4
+        with:
+          name: score-linux-snap-candidate
+          run-id: ${{ env.STORE_RUN_ID }}
+          github-token: ${{ github.token }}
+          path: package
+      - name: Verify and install
+        run: |
+          echo "d3faf05a6151f2d3d3a1e70c1ef1a8233b833cd7cf4abc42eace6f240c2f4e01  $(ls package/*.snap)" | sha256sum --check -
+          sudo apt-get update
+          sudo apt-get install -y xvfb openbox xdotool wmctrl x11-utils imagemagick tesseract-ocr ffmpeg strace tcpdump alsa-utils dbus-x11 python3-pil python3-numpy python3-opencv python3-yaml
+          sudo snap install gnome-42-2204
+          sudo snap install --dangerous package/*.snap
+          sudo snap connect melopresto-score:alsa || true
+          mkdir -p live-check/gui-snap
+          { snap list melopresto-score; snap connections melopresto-score; snap info --verbose melopresto-score; cat /snap/melopresto-score/current/meta/snap.yaml; } > live-check/gui-snap/package.txt
+      - name: Virtual MIDI port
+        run: |
+          sudo apt-get install -y linux-modules-extra-$(uname -r) || true
+          sudo modprobe snd-seq || true
+          sudo modprobe snd-virmidi midi_devs=1 || true
+          sudo chmod -R a+rw /dev/snd || true
+          amidi -l || true
+      - name: Window checks with network capture
+        run: |
+          mkdir -p live-check/gui-snap func-cli
+          export DISPLAY=:99
+          Xvfb :99 -screen 0 1920x1080x24 &
+          sleep 3
+          sudo tcpdump -i any -nn -l 'port 53 or port 5353 or (tcp[tcpflags] & tcp-syn != 0)' > live-check/gui-snap/tcpdump.log 2>/dev/null &
+          export APP_COMMAND='["sudo","-E","strace","-f","-qq","-tt","-u","runner","-e","trace=connect,bind,listen","-o","/tmp/net.strace","snap","run","melopresto-score"]'
+          export VERSION_COMMAND='["snap","run","melopresto-score"]'
+          dbus-run-session -- bash -c 'openbox >openbox.log 2>&1 & sleep 2; exec /usr/bin/python3 repo/.github/scripts/score_func_gui.py snap' || true
+          sudo pkill tcpdump || true
+          grep -E 'AF_INET' /tmp/net.strace > live-check/gui-snap/connects.log || true
+          grep -E 'listen\(' /tmp/net.strace > live-check/gui-snap/listens.log || true
+      - name: Command line checks
+        if: always()
+        run: |
+          export DISPLAY=:99
+          pgrep Xvfb >/dev/null || { Xvfb :99 -screen 0 1920x1080x24 & sleep 3; }
+          dbus-run-session -- /usr/bin/python3 repo/.github/scripts/score_func.py --cmd '["snap","run","melopresto-score"]' --repo repo --work "$HOME/func-work" --out func-cli
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: score-functional-snap
+          path: |
+            live-check/
+            func-cli/
+  flatpak:
+    name: Flatpak functional checks (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+            sha: 45fa4fc0b309bd1238f9851357775ecc67ca789831233f485e1b81bc6a95881f
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+            sha: 865b993aff85a7b616874bf66221997c7f2f6dcce7401c64b696434dd5b54728
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: repo
+          sparse-checkout: |
+            .github
+            src/framework/ui/data
+            src/engraving/tests/melostaff_data
+            src/importexport
+            demos
+            vtest/scores
+      - uses: actions/download-artifact@v4
+        with:
+          name: score-linux-flatpak-candidate-${{ matrix.arch }}
+          run-id: ${{ env.FLATPAK_RUN_ID }}
+          github-token: ${{ github.token }}
+          path: package
+      - name: Verify and install
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          echo "${{ matrix.sha }}  package/com.melopresto.score.flatpak" | sha256sum --check -
+          sudo apt-get update
+          sudo apt-get install -y xvfb openbox xdotool wmctrl x11-utils imagemagick tesseract-ocr ffmpeg strace tcpdump alsa-utils dbus-x11 python3-pil python3-numpy python3-opencv python3-yaml
+          sudo apt-get install -y flatpak
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user --noninteractive flathub org.kde.Platform//6.10
+          flatpak install --user --noninteractive --bundle package/com.melopresto.score.flatpak
+          # The sandbox has no home access of its own; the checks read and write files there.
+          flatpak override --user --filesystem=home --device=all com.melopresto.score
+          mkdir -p "live-check/gui-flatpak-$ARCH"
+          { flatpak info --user com.melopresto.score; flatpak info --user --show-metadata com.melopresto.score; flatpak remotes --user -d; } > "live-check/gui-flatpak-$ARCH/package.txt"
+      - name: Virtual MIDI port
+        run: |
+          sudo apt-get install -y linux-modules-extra-$(uname -r) || true
+          sudo modprobe snd-seq || true
+          sudo modprobe snd-virmidi midi_devs=1 || true
+          sudo chmod -R a+rw /dev/snd || true
+          amidi -l || true
+      - name: Window checks with network capture
+        run: |
+          mkdir -p live-check/gui-flatpak-${{ matrix.arch }} func-cli
+          export DISPLAY=:99
+          Xvfb :99 -screen 0 1920x1080x24 &
+          sleep 3
+          sudo tcpdump -i any -nn -l 'port 53 or port 5353 or (tcp[tcpflags] & tcp-syn != 0)' > live-check/gui-flatpak-${{ matrix.arch }}/tcpdump.log 2>/dev/null &
+          export APP_COMMAND='["sudo","-E","strace","-f","-qq","-tt","-u","runner","-e","trace=connect,bind,listen","-o","/tmp/net.strace","flatpak","run","--user","--env=QT_QUICK_BACKEND=software","com.melopresto.score"]'
+          export VERSION_COMMAND='["flatpak","run","--user","com.melopresto.score"]'
+          dbus-run-session -- bash -c 'openbox >openbox.log 2>&1 & sleep 2; exec /usr/bin/python3 repo/.github/scripts/score_func_gui.py flatpak-${{ matrix.arch }}' || true
+          sudo pkill tcpdump || true
+          grep -E 'AF_INET' /tmp/net.strace > live-check/gui-flatpak-${{ matrix.arch }}/connects.log || true
+          grep -E 'listen\(' /tmp/net.strace > live-check/gui-flatpak-${{ matrix.arch }}/listens.log || true
+      - name: Command line checks
+        if: always()
+        run: |
+          export DISPLAY=:99
+          pgrep Xvfb >/dev/null || { Xvfb :99 -screen 0 1920x1080x24 & sleep 3; }
+          dbus-run-session -- /usr/bin/python3 repo/.github/scripts/score_func.py --cmd '["flatpak","run","--user","com.melopresto.score"]' --repo repo --work "$HOME/func-work" --out func-cli
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: score-functional-flatpak-${{ matrix.arch }}
+          path: |
+            live-check/
+            func-cli/
