@@ -268,12 +268,19 @@ env:
         return image
 
     def field_text(field):
-        """Reads the one line in a search box, enlarged: short terms are missed on a full screen."""
-        crop = grab().crop((field[0] - 50, field[1] - 14, field[0] + 60, field[1] + 14)).convert('L')
+        """Reads the one line in a search box. One OCR setting misses some short terms, so try several."""
         path = os.path.join(OUT, '.ocr.png')
-        crop.resize((crop.width * 5, crop.height * 5), Image.LANCZOS).save(path)
-        return subprocess.run([TESSERACT, path, 'stdout', '--psm', '7'], capture_output=True, text=True,
-                              encoding='utf-8', errors='replace').stdout
+        read = ''
+        for half, scale in [(9, 4), (9, 6), (11, 4), (11, 6), (14, 5)]:
+            crop = grab().crop((field[0] - 50, field[1] - half, field[0] + 60, field[1] + half)).convert('L')
+            crop = crop.resize((crop.width * scale, crop.height * scale), Image.LANCZOS)
+            framed = Image.new('L', (crop.width + 60, crop.height + 60), 255)
+            framed.paste(crop, (30, 30))
+            framed.save(path)
+            for mode in ['7', '8']:
+                read += subprocess.run([TESSERACT, path, 'stdout', '--psm', mode], capture_output=True, text=True,
+                                       encoding='utf-8', errors='replace').stdout
+        return read
 
     def scroll_through(name, region):
         """Screenshots the rest of a page that is longer than its window."""
