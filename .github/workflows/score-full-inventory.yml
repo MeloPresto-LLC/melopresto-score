@@ -44,12 +44,22 @@ concurrency:
 env:
   STORE_RUN_ID: ${{ inputs.store_run_id || '53255102199' }}
   FLATPAK_RUN_ID: ${{ inputs.flatpak_run_id || '53255105316' }}
-  PHASES: ${{ inputs.phases || 'version,start,about,newscore,menus:help' }}
   BUDGET_MINUTES: '280'
 
 jobs:
   msix:
-    name: MSIX inventory (windows-2025)
+    name: MSIX inventory ${{ matrix.part }} (windows-2025)
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [screens, menus-file-edit-view, menus-add, menus-other]
+    env:
+      PHASES: >-
+        ${{ inputs.phases != '' && inputs.phases != 'all' && inputs.phases
+        || matrix.part == 'screens' && 'version,start,about,home,newscore,preferences,context,quit'
+        || matrix.part == 'menus-file-edit-view' && 'menus:file+edit+view'
+        || matrix.part == 'menus-add' && 'menus:add'
+        || 'menus:format+tools+plugins+diagnostics+help' }}
     runs-on: windows-2025
     timeout-minutes: 340
     steps:
@@ -159,14 +169,16 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: score-inventory-msix
+          name: score-inventory-msix-${{ matrix.part }}
           path: inventory/msix/
 
   linux:
-    name: ${{ matrix.package }} inventory
+    name: ${{ matrix.package }} inventory ${{ matrix.part }}
     strategy:
       fail-fast: false
       matrix:
+        package: [snap, flatpak-x86_64, flatpak-aarch64]
+        part: [screens, menus-file-edit-view, menus-add, menus-other]
         include:
           - package: snap
             runner: ubuntu-24.04
@@ -180,6 +192,12 @@ jobs:
     timeout-minutes: 340
     env:
       PACKAGE: ${{ matrix.package }}
+      PHASES: >-
+        ${{ inputs.phases != '' && inputs.phases != 'all' && inputs.phases
+        || matrix.part == 'screens' && 'version,start,about,home,newscore,preferences,context,quit'
+        || matrix.part == 'menus-file-edit-view' && 'menus:file+edit+view'
+        || matrix.part == 'menus-add' && 'menus:add'
+        || 'menus:format+tools+plugins+diagnostics+help' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -297,5 +315,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: score-inventory-${{ matrix.package }}
+          name: score-inventory-${{ matrix.package }}-${{ matrix.part }}
           path: inventory/${{ matrix.package }}/

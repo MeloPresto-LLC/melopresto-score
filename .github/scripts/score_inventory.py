@@ -385,7 +385,7 @@ def decide_mode():
         + ('using it' if ACC[0] else 'reading the screen instead'))
 
 
-def icon_points(code, box=None, threshold=0.86):
+def icon_points(code, box=None, threshold=0.92):
     """Centres of one interface-font icon on screen (dropdown arrows, the copy button)."""
     import cv2
     import numpy
@@ -516,14 +516,25 @@ def added(before, after):
     mask = ImageChops.difference(before.image, after.image).convert('L').point(lambda v: 255 if v > 10 else 0)
     if WINDOWS:
         mask.paste(0, (0, 1030, mask.width, mask.height))  # the taskbar clock
-    box = mask.getbbox()
-    if not box:
-        return []
-    box = (box[0] - 4, box[1] - 4, box[2] + 4, box[3] + 4)
-    old = ocr_nodes(before.image, box)
-    return [n for n in ocr_nodes(after.image, box) if len(norm(n['name'])) >= 2 and not any(
-        norm(o['name']) == norm(n['name']) and abs(o['x'] - n['x']) < 12 and abs(o['y'] - n['y']) < 12 for o in old)]
+    found = []
+    for box in changed_regions(mask):
+        old = ocr_nodes(before.image, box)
+        found += [n for n in ocr_nodes(after.image, box) if len(norm(n['name'])) >= 2 and not any(
+            norm(o['name']) == norm(n['name']) and abs(o['x'] - n['x']) < 12 and abs(o['y'] - n['y']) < 12
+            for o in old)]
+    return found
 
+
+def changed_regions(mask):
+    import cv2
+    import numpy
+    grown = cv2.dilate(numpy.array(mask), numpy.ones((5, 5), numpy.uint8))
+    contours = cv2.findContours(grown, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]
+    boxes = []
+    for x, y, w, h in (cv2.boundingRect(c) for c in contours):
+        if w >= 60 and h >= 18:
+            boxes.append((x, y, x + w, y + h))
+    return boxes
 
 def centre(n):
     return (n['x'] + n['w'] // 2, n['y'] + n['h'] // 2)
@@ -910,7 +921,7 @@ def open_menu(path):
     click(*point)
     time.sleep(1.2)
     after = tree()
-    items = added(before, after)
+    items = [n for n in added(before, after) if centre(n)[1] > point[1] + 14]
     for name in path[1:]:
         match = [n for n in items if norm(label(n)) == norm(name)]
         if not match:
@@ -962,28 +973,18 @@ def walk_menu(path, depth, leaves):
                max(n['x'] + n['w'] for n in rows), max(n['y'] + n['h'] for n in rows))
         if box[2] > box[0] and box[3] > box[1] and box[3] >= main_window()['h'] - 120:
             scroll_pages('menu-' + '-'.join(path), 'menu ' + ' > '.join(path), box, 6)
+    arrows = icon_points(0xEF11)
     log('MENUITEMS', ' > '.join(path) + ': ' + ' | '.join(label(n) for n in rows))
+    key('esc')
     key('esc')
     key('esc')
     time.sleep(0.8)
     for row in rows:
-        name = label(row)
-        child = path + [name]
-        opened = open_menu(path)
-        if opened is None:
-            continue
-        match = [n for n in opened if norm(label(n)) == norm(name)]
-        submenu = []
-        if match and depth < 3:
-            before = tree()
-            move(*centre(match[0]))
-            time.sleep(1.3)
-            submenu = added(before, tree())
-        key('esc')
-        key('esc')
-        key('esc')
-        time.sleep(0.5)
-        if len(submenu) >= 2:
+        cy = centre(row)[1]
+        # The arrow sits at the right edge of the same popup as the row.
+        has_submenu = any(abs(p[1] - cy) < 11 and row['x'] < p[0] < row['x'] + 420 for p in arrows)
+        child = path + [label(row)]
+        if has_submenu and depth < 4:
             walk_menu(child, depth + 1, leaves)
         else:
             leaves.append(child)
@@ -1152,6 +1153,23 @@ def about_dialog():
     return (max(win['x'], 0), max(win['y'], 0), win['x'] + win['w'], win['y'] + win['h'])
 
 
+def link_points(box):
+    import cv2
+    import numpy
+    pixels = numpy.array(grab()).astype(int)
+    r, b = pixels[:, :, 0], pixels[:, :, 2]
+    mask = (((b - r) > 60) & (b > 120) & (r < 150)).astype(numpy.uint8) * 255
+    inside = numpy.zeros_like(mask)
+    inside[box[1] + 30:box[3], box[0]:box[2]] = mask[box[1] + 30:box[3], box[0]:box[2]]
+    grown = cv2.dilate(inside, numpy.ones((3, 9), numpy.uint8))
+    found = []
+    for contour in cv2.findContours(grown, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]:
+        x, y, w, h = cv2.boundingRect(contour)
+        if 8 <= h <= 24 and 30 <= w <= 420:
+            found.append((x + w // 2, y + h // 2))
+    return sorted(found, key=lambda p: (p[1], p[0]))
+
+
 def phase_about():
     restart('before About')
     box = about_dialog()
@@ -1195,7 +1213,10 @@ def phase_about():
             if re.search(r'www\.|\.org|\.com|https?:|privacy', word[0], re.I) \
                     and box[0] <= word[1] <= box[2] and box[1] <= word[2] <= box[3]:
                 points.append(((int(word[1]), int(word[2])), word[0]))
-    # Underlined or coloured rich text: click the centre and the end of each such node.
+    # Link-coloured text inside the dialog, wherever it is.
+    for point in link_points(box):
+        if all(abs(point[0] - p[0][0]) > 30 or abs(point[1] - p[0][1]) > 8 for p in points):
+            points.append((point, f'link-coloured text at {point}'))
     for point, text in points[:20]:
         before = len(urls())
         click(*point)
