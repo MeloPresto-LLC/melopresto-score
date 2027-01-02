@@ -251,6 +251,23 @@ def crash_and_relaunch():
     record('PASS', 'S-41 crash files stay on disk', f'{dumps.split()[:6]}')
 
 
+def open_demo():
+    stamp('open the demo score Reunion')
+    demo = os.path.join(FILES, 'Reunion.mscz')
+    import shutil
+    shutil.copyfile(os.path.join(REPO, 'demos', 'Reunion.mscz'), demo)
+    key('ctrl+o')
+    time.sleep(5)
+    type_text(demo)
+    key('Return' if not WINDOWS else 'enter')
+    time.sleep(25)
+    shot('24-demo-reunion')
+    alive = running() and bool(windows())
+    record('PASS' if alive else 'FAIL', 'S-62 open the demo score Reunion', f'app alive={alive}; {titles() if alive else ""}')
+    if not alive:
+        start_app()
+
+
 def quit_app():
     stamp('quit')
     G['quit_app']()
@@ -260,7 +277,7 @@ threading.Thread(target=poll_sockets, daemon=True).start()
 step('start', start)
 if main_window():
     for label, action in [('listening', listening), ('new score and entry', new_and_enter), ('midi', midi_input),
-                          ('reopen', reopen), ('print', print_pdf), ('crash', crash_and_relaunch), ('quit', quit_app)]:
+                          ('reopen', reopen), ('print', print_pdf), ('demo', open_demo), ('crash', crash_and_relaunch), ('quit', quit_app)]:
         step(label, action)
 STOP.set()
 time.sleep(3)

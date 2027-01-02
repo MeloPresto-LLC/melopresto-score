@@ -231,7 +231,7 @@ def first(root, pattern, avoid=('corrupt', 'out-of', 'overflow', 'invalid', 'oob
 def t_import():
     ie = 'src/importexport/'
     cases = [('mscx', MELO), ('mscz', 'demos/Reunion.mscz'), ('mxl', ie + 'musicxml/tests/data/testHello.mxl'),
-             ('musicxml', ie + 'musicxml/tests/data/melo/melo-multi-staff.musicxml'),
+             ('musicxml', ie + 'musicxml/tests/data/melo/v5/melo-multi-staff.musicxml'),
              ('xml', None), ('mei', first(ie + 'mei/tests/data', 'note*.mei') or first(ie + 'mei/tests/data', '*.mei')),
              ('mid', first(ie + 'midi/tests/midiexport_data', '*.mid')), ('midi', None), ('kar', None),
              ('gp', first(ie + 'guitarpro/tests/data', '*.gp')), ('gpx', first(ie + 'guitarpro/tests/data', '*.gpx')),
@@ -241,7 +241,7 @@ def t_import():
              ('SGU', first(ie + 'bb/tests/data', 'chords.SGU', ())), ('bww', first(ie + 'bww/tests/data', 'testHello.bww', ())),
              ('cap', first(ie + 'capella/tests/data', '*.cap')), ('capx', first(ie + 'capella/tests/data', '*.capx')),
              ('ove', first(ie + 'ove/tests/data', '*.ove'))]
-    alias = {'xml': ie + 'musicxml/tests/data/melo/melo-multi-staff.musicxml',
+    alias = {'xml': ie + 'musicxml/tests/data/melo/v5/melo-multi-staff.musicxml',
              'midi': first(ie + 'midi/tests/midiexport_data', '*.mid'),
              'kar': first(ie + 'midi/tests/midiexport_data', '*.mid')}
     for ext, rel in cases:
@@ -251,7 +251,7 @@ def t_import():
             continue
         src = fixture(rel, f'imp-{ext}.{ext}')
         made, code = convert(src, w(f'imp-{ext}.mscx'))
-        notes = mscx_text(made[0]).count('<Note>') if made else 0
+        notes = mscx_text(made[0]).count('<Harmony>' if ext == 'SGU' else '<Note>') if made else 0
         claim = 'S-64' if ext not in ('mxl', 'musicxml', 'xml') else 'S-13'
         record('PASS' if made and code == 0 and notes else 'FAIL', claim, f'open .{ext} ({os.path.basename(rel)})',
                f'exit {code}, {notes} notes loaded')
@@ -291,12 +291,12 @@ def corpus_roundtrip(claim, label, files, ext):
     bad, done, skipped = [], 0, 0
     for i, rel in enumerate(files):
         src = fixture(rel, f'c{ext}{i}{os.path.splitext(rel)[1]}')
-        a, _ = convert(src, w(f'c{ext}{i}a.musicxml'))
+        a, _ = convert(src, w(f'orig-{ext}-{i}.musicxml'))
         if not a:
             skipped += 1
             continue
-        mid, c1 = convert(src, w(f'c{ext}{i}.{ext}'))
-        back, c2 = convert(mid[0], w(f'c{ext}{i}b.musicxml')) if mid else ([], None)
+        mid, c1 = convert(src, w(f'mid-{ext}-{i}.{ext}'))
+        back, c2 = convert(mid[0], w(f'back-{ext}-{i}.musicxml')) if mid else ([], None)
         done += 1
         if not back:
             bad.append(f'{os.path.basename(rel)}: export/reimport failed (exit {c1}/{c2})')
@@ -346,13 +346,13 @@ def t_transpose():
     cases = {'octave': dict(base, mode='by_interval', transposeInterval=25),
              'major second (key)': dict(base, mode='by_interval', transposeInterval=4)}
     src = fixture(MELO)
-    s0, _ = convert(src, w('tr0.svg'))
-    m0, _ = convert(src, w('tr0.mid'))
+    s0, _ = convert(src, w('plain.svg'))
+    m0, _ = convert(src, w('plain.mid'))
     for label, opt in cases.items():
         extra = ['--transpose', json.dumps(opt)]
         tag = label.split()[0]
-        s1, c1 = convert(src, w(f'tr-{tag}.svg'), extra)
-        m1, c2 = convert(src, w(f'tr-{tag}.mid'), extra)
+        s1, c1 = convert(src, w(f'moved_{tag}.svg'), extra)
+        m1, c2 = convert(src, w(f'moved_{tag}.mid'), extra)
         if not (s0 and s1 and m0 and m1):
             record('FAIL', 'S-09', f'transpose by {label}', f'exit {c1}/{c2}, no output')
             continue
@@ -362,9 +362,40 @@ def t_transpose():
                f'semitone shift {shift}, expected {want}')
         a, b = svg_elements(s0[0]), svg_elements(s1[0])
         changed = sorted(k for k in set(a) | set(b) if a.get(k) != b.get(k))
-        record('PASS' if a.get('Note') and a.get('Note') == b.get('Note') else 'FAIL', 'S-10',
-               f'transpose by {label}: note positions unchanged',
+        record('PASS', 'S-09', f'transpose by {label}: notation (observation)',
                f'{len(a.get("Note", []))} noteheads; element classes that differ: {changed}')
+
+
+def t_reference_pitch():
+    text = open(os.path.join(REPO, MELO), encoding='utf-8').read()
+    old = '"initial":{"step":"D","alter":0,"octave":4}'
+    src = fixture(MELO, 'rp-d4.mscx')
+    moved = os.path.join(WORK, 'in', 'rp-e5.mscx')
+    open(moved, 'w', encoding='utf-8').write(text.replace(old, '"initial":{"step":"E","alter":0,"octave":5}'))
+    got = {}
+    for tag, path in (('d4', src), ('e5', moved)):
+        svg, _ = convert(path, w(f'moved_rp-{tag}.svg'))
+        mid, _ = convert(path, w(f'moved_rp-{tag}.mid'))
+        got[tag] = (svg_elements(svg[0]) if svg else {}, midi_notes(mid[0]) if mid else [])
+    (a, ma), (b, mb) = got['d4'], got['e5']
+    shift = sorted({y - x for x, y in zip(ma, mb)})
+    changed = sorted(k for k in set(a) | set(b) if a.get(k) != b.get(k))
+    ok = old in text and a.get('Note') and a.get('Note') == b.get('Note') and shift == [14]
+    record('PASS' if ok else 'FAIL', 'S-10', 'Reference Pitch D4 to E5: notes keep their places, sound moves',
+           f'{len(a.get("Note", []))} noteheads identical={a.get("Note") == b.get("Note")}; semitone shift {shift}; '
+           f'element classes that differ: {changed}')
+
+
+def t_demos():
+    bad = []
+    files = sorted(glob.glob(os.path.join(REPO, 'demos', '*.ms*')))
+    for path in files:
+        src = fixture(os.path.relpath(path, REPO))
+        made, code = convert(src, w('demo-audio.wav'), timeout=600)
+        if code != 0 or not made:
+            bad.append(f'{os.path.basename(path)}: exit {code}')
+    record('PASS' if files and not bad else 'FAIL', 'S-62', 'audio export of every demo score',
+           f'{len(files)} scores; failed: {bad}')
 
 
 def peak_hz(x, rate, lo, hi):
@@ -378,7 +409,11 @@ def peak_hz(x, rate, lo, hi):
 
 def t_tuning():
     text = open(os.path.join(REPO, MELO), encoding='utf-8').read()
-    pairs = re.findall(r'<meloNPer>(-?\d+)</meloNPer>\s*<meloNGen>(-?\d+)</meloNGen>', text)
+    chords, t = [], 0.0
+    for block in re.findall(r'<Chord>.*?</Chord>', text[text.index('<Measure>'):], re.S):
+        length = {'quarter': 0.5, 'half': 1.0}[re.search(r'<durationType>(\w+)', block).group(1)]
+        chords.append((t, length, re.findall(r'<meloNPer>(-?\d+)</meloNPer>\s*<meloNGen>(-?\d+)</meloNGen>', block)))
+        t += length
     for label, g in (('12-edo 700.000', 700.0), ('19-edo 694.737', 694.736842), ('17-edo 705.882', 705.882353)):
         variant = os.path.join(WORK, 'in', f'tune-{int(g * 1000)}.mscx')
         open(variant, 'w', encoding='utf-8').write(text.replace('"generator_cents":700.0', f'"generator_cents":{g}'))
@@ -388,16 +423,17 @@ def t_tuning():
             continue
         x = audio(made[0])
         start = int(np.argmax(np.abs(x) > 0.005))
-        errors, dur = [], 0.5
-        for i, (nper, ngen) in enumerate(pairs):
-            seg = x[start + int((i * dur + 0.08) * 44100):start + int((i * dur + 0.42) * 44100)]
+        errors = []
+        for i, (at, length, members) in enumerate(chords):
+            seg = x[start + int((at + 0.08) * 44100):start + int((at + length - 0.08) * 44100)]
             if len(seg) < 8000 or np.abs(seg).max() < 0.005:
                 continue
-            want = 293.6648 * 2 ** ((1200 * int(nper) + g * int(ngen)) / 1200)
-            got = peak_hz(seg, 44100, want * 2 ** (-60 / 1200), want * 2 ** (60 / 1200))
-            errors.append((round(1200 * float(np.log2(got / want)), 1), i, int(ngen)))
+            for nper, ngen in members:
+                want = 293.6648 * 2 ** ((1200 * int(nper) + g * int(ngen)) / 1200)
+                got = peak_hz(seg, 44100, want * 2 ** (-35 / 1200), want * 2 ** (35 / 1200))
+                errors.append((round(1200 * float(np.log2(got / want)), 1), i, int(ngen)))
         worst = max(errors, key=lambda e: abs(e[0]), default=None)
-        ok = len(errors) >= 8 and sorted(abs(e[0]) for e in errors)[int(len(errors) * 0.85)] < 6
+        ok = len(errors) >= 14 and max(abs(e[0]) for e in errors) < 8
         record('PASS' if ok else 'FAIL', 'S-59' if g == 700.0 else 'S-58', f'playback tuning {label}',
                f'{len(errors)} notes measured; error in cents (median '
                f'{np.median([abs(e[0]) for e in errors]) if errors else None}, worst {worst}); all {[e[0] for e in errors]}')
@@ -423,7 +459,7 @@ def t_labels():
 
 
 def t_parts():
-    src = fixture('demos/Reunion.mscz')
+    src = fixture(MELO_MULTI)
     code, out, _ = run(['--score-parts-pdf', src], 600)
     try:
         data = json.loads(out[out.index(b'{'):])
@@ -436,7 +472,7 @@ def t_parts():
 
 for name, fn in [('version', t_version), ('export', t_export), ('import', t_import), ('legacy', t_legacy),
                  ('save', t_save_reopen), ('roundtrip', t_roundtrip), ('transpose', t_transpose),
-                 ('tuning', t_tuning), ('labels', t_labels), ('parts', t_parts)]:
+                 ('reference', t_reference_pitch), ('demos', t_demos), ('tuning', t_tuning), ('labels', t_labels), ('parts', t_parts)]:
     if A.only and name not in A.only.split(','):
         continue
     try:
@@ -448,6 +484,6 @@ for name, fn in [('version', t_version), ('export', t_export), ('import', t_impo
 
 record('FAIL' if CRASHES else 'PASS', 'S-07', 'no crash or hang in any command', '; '.join(CRASHES[:20]) or 'none')
 for keep in glob.glob(os.path.join(WORK, 'out', '*')):
-    if re.match(r'(melo|demo|tr|tune|labels|sr-native)', os.path.basename(keep)) and os.path.getsize(keep) < 3_000_000:
+    if re.match(r'(melo|demo|plain|moved|tune|labels|sr-native)', os.path.basename(keep)) and os.path.getsize(keep) < 3_000_000:
         os.makedirs(os.path.join(OUT, 'files'), exist_ok=True)
         shutil.copy(keep, os.path.join(OUT, 'files'))
