@@ -368,6 +368,8 @@ def window(name, arguments, seconds=40):
         time.sleep(3)
         windows = PLATFORM.windows()
     if not windows:
+        if sys.platform == 'darwin':
+            run('sample', str(PLATFORM.process.pid), '3', '-file', os.path.join(OUT, name + '.sample.txt'))
         raise RuntimeError(f'{name}: no window within 180 s')
     time.sleep(seconds)
     windows = PLATFORM.windows()

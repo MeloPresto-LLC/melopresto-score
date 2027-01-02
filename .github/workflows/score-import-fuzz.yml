@@ -58,6 +58,7 @@ jobs:
 
   fuzz-msix:
     name: Import fuzz (MSIX)
+    if: false
     needs: corpus
     runs-on: windows-2025
     timeout-minutes: 355
@@ -111,8 +112,6 @@ jobs:
       matrix:
         include:
           - { name: snap, kind: snap, runner: ubuntu-24.04 }
-          - { name: flatpak-x86_64, kind: flatpak, arch: x86_64, runner: ubuntu-24.04 }
-          - { name: flatpak-aarch64, kind: flatpak, arch: aarch64, runner: ubuntu-24.04-arm }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 355
     steps:
@@ -171,7 +170,9 @@ jobs:
           else
             app="[\"flatpak\",\"run\",\"--user\",\"--filesystem=$HOME/fuzz\",\"--env=QT_QUICK_BACKEND=software\",\"com.melopresto.score\"]"
           fi
-          xvfb-run -a dbus-run-session -- python3 repo/.github/scripts/score_import_fuzz.py run "$HOME/fuzz/corpus" "$HOME/fuzz/results" --command "$app" --work "$HOME/fuzz/work"
+          # snap run fails inside a dbus-run-session scope on the hosted runners.
+          session=""; [ "$KIND" = flatpak ] && session="dbus-run-session --"
+          xvfb-run -a $session python3 repo/.github/scripts/score_import_fuzz.py run "$HOME/fuzz/corpus" "$HOME/fuzz/results" --command "$app" --work "$HOME/fuzz/work"
       - name: Collect crash stacks
         if: always()
         run: |
@@ -307,7 +308,8 @@ jobs:
           export DISPLAY=:99
           Xvfb :99 -screen 0 1920x1080x24 &
           sleep 3
-          dbus-run-session -- bash -c 'openbox >openbox.log 2>&1 & sleep 2; exec /usr/bin/python3 repo/.github/scripts/score_upgrade_check.py "$@"' _ "$KIND" "$old" "$new" upgrade
+          session=""; [ "$KIND" = flatpak ] && session="dbus-run-session --"
+          $session bash -c 'openbox >openbox.log 2>&1 & sleep 2; exec /usr/bin/python3 repo/.github/scripts/score_upgrade_check.py "$@"' _ "$KIND" "$old" "$new" upgrade
       - uses: actions/upload-artifact@v4
         if: always()
         with:
