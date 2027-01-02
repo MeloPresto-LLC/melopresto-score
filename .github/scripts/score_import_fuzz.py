@@ -200,13 +200,16 @@ def convert(command, path, output, environment, limit):
         process = subprocess.Popen(command + ['-o', output, path], stdout=stream, stderr=subprocess.STDOUT,
                                    stdin=subprocess.DEVNULL, env=environment, start_new_session=not windows)
         hungry = False
+        peak, cpu = 0, 0.0
         try:
             while True:
                 try:
                     status = process.wait(timeout=2)
                     break
                 except subprocess.TimeoutExpired:
-                    hungry = resident(process.pid) > MEMORY_LIMIT
+                    used, spent = usage(process.pid)
+                    peak, cpu = max(peak, used), max(cpu, spent)
+                    hungry = used > MEMORY_LIMIT
                     if hungry or time.time() - start >= limit:
                         raise
         except subprocess.TimeoutExpired:
@@ -232,6 +235,8 @@ def convert(command, path, output, environment, limit):
         with open(output + '.sample', 'rb') as stream:
             raw += b'\n--- stack sample at the time limit ---\n' + stream.read()[:40000]
         os.remove(output + '.sample')
+    if peak:
+        raw += f'\n--- peak memory {peak >> 20} MB, processor time {cpu:.0f} s ---\n'.encode()
     if hungry:
         raw += b'\n--- stopped: more than the memory limit ---\n'
         status = 'memory'
@@ -239,24 +244,25 @@ def convert(command, path, output, environment, limit):
     return status, text, time.time() - start, process.pid
 
 
-def resident(pid):
-    """Bytes of memory the process and its children use; 0 where psutil is not installed."""
+def usage(pid):
+    """Memory in bytes and processor seconds of the process and its children; zeros without psutil."""
     try:
         import psutil
     except ImportError:
-        return 0
+        return 0, 0.0
     try:
         root = psutil.Process(pid)
         processes = [root] + root.children(recursive=True)
     except psutil.Error:
-        return 0
-    total = 0
+        return 0, 0.0
+    memory, seconds = 0, 0.0
     for process in processes:
         try:
-            total += process.memory_info().rss
+            memory += process.memory_info().rss
+            seconds += sum(process.cpu_times()[:2])
         except psutil.Error:
             pass
-    return total
+    return memory, seconds
 
 
 def classify(status, produced, text):
@@ -300,6 +306,10 @@ def run_corpus(arguments):
     log.writelines(json.dumps(row) + '\n' for row in finished)
     skip = {row['file'] for row in finished}
     log.flush()
+    if arguments.only:
+        with open(arguments.only) as stream:
+            wanted = set(json.load(stream))
+        manifest = [item for item in manifest if item['file'] in wanted]
     index, count = map(int, arguments.shard.split('/'))
     remaining = [item for number, item in enumerate(manifest) if item['file'] not in skip and number % count == index]
     done = len(skip)
@@ -367,7 +377,7 @@ def run_corpus(arguments):
     with open(os.path.join(results, 'summary.json'), 'w') as stream:
         json.dump(summary, stream, indent=1)
     print(json.dumps(summary))
-    if not summary['outcomes'].get('ok'):
+    if not summary['outcomes'].get('ok') and not arguments.only:
         sys.exit('no file converted at all: the harness is broken, so the results prove nothing')
 
 
@@ -386,6 +396,7 @@ def main():
     run.add_argument('--confirm', type=int, default=3,
                      help='hangs of each format that are repeated with three times the limit')
     run.add_argument('--resume', action='store_true', help='skip files already in results.jsonl')
+    run.add_argument('--only', help='JSON list of the corpus files to convert')
     run.add_argument('--shard', default='0/1', help='I/N: convert only every Nth file, starting at file I')
     run.add_argument('--work', help='folder for the converted files')
     run.add_argument('--homes', help='give each worker its own home folder under this one')

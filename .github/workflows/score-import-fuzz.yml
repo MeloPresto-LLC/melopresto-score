@@ -27,6 +27,7 @@ env:
   OLD_FLATPAK_RUN_ID: '51857032265'
   OLD_MAC_RUN_ID: '51896941572'
   NEW_MAC_RUN_ID: '53237673039'
+  FIRST_FUZZ_RUN_ID: '53291833549'
   MSIX_SHA256: 2b7a3c2c09fb58c9307b105b65447a2fe89714fffe601a264168b8ea6962edc3
   SNAP_SHA256: d3faf05a6151f2d3d3a1e70c1ef1a8233b833cd7cf4abc42eace6f240c2f4e01
   FLATPAK_X86_64_SHA256: 45fa4fc0b309bd1238f9851357775ecc67ca789831233f485e1b81bc6a95881f
@@ -58,6 +59,7 @@ jobs:
 
   fuzz-msix:
     name: Import fuzz (MSIX ${{ matrix.shard }})
+    if: false
     needs: corpus
     strategy:
       fail-fast: false
@@ -110,6 +112,7 @@ jobs:
 
   fuzz-linux:
     name: Import fuzz (${{ matrix.name }})
+    if: false
     needs: corpus
     strategy:
       fail-fast: false
@@ -190,8 +193,69 @@ jobs:
           name: score-fuzz-${{ matrix.name }}
           path: results/
 
+  confirm:
+    name: Confirm crashes and hangs one at a time
+    needs: corpus
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: repo
+          sparse-checkout: .github/scripts
+      - uses: actions/download-artifact@v4
+        with:
+          name: score-fuzz-corpus
+          path: in
+      - uses: actions/download-artifact@v4
+        with:
+          name: score-fuzz-flatpak-x86_64
+          run-id: ${{ env.FIRST_FUZZ_RUN_ID }}
+          github-token: ${{ github.token }}
+          path: first
+      - uses: actions/download-artifact@v4
+        with:
+          name: score-linux-flatpak-candidate-x86_64
+          run-id: ${{ env.FLATPAK_RUN_ID }}
+          github-token: ${{ github.token }}
+          path: package
+      - name: Convert every crash and five hangs of each format, one at a time
+        run: |
+          set -e
+          echo "$FLATPAK_X86_64_SHA256  package/com.melopresto.score.flatpak" | sha256sum --check -
+          sudo apt-get update
+          sudo apt-get install -y xvfb flatpak dbus-x11 python3-psutil
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user --noninteractive flathub org.kde.Platform//6.10
+          flatpak install --user --noninteractive --bundle package/com.melopresto.score.flatpak
+          mkdir -p "$HOME/fuzz"
+          mv in/corpus "$HOME/fuzz/corpus"
+          python3 - <<'PY'
+          import collections, json
+          rows = [json.loads(line) for line in open('first/results.jsonl')]
+          wanted = [r['file'] for r in rows if r['outcome'] == 'crash']
+          hangs = collections.Counter()
+          for row in rows:
+              if row['outcome'] == 'hang' and hangs[row['format']] < 5:
+                  hangs[row['format']] += 1
+                  wanted.append(row['file'])
+          json.dump(wanted, open('wanted.json', 'w'))
+          print(len(wanted), 'files')
+          PY
+          app="[\"flatpak\",\"run\",\"--user\",\"--filesystem=$HOME/fuzz\",\"--env=QT_QUICK_BACKEND=software\",\"com.melopresto.score\"]"
+          xvfb-run -a dbus-run-session -- python3 repo/.github/scripts/score_import_fuzz.py run "$HOME/fuzz/corpus" "$HOME/fuzz/results" --command "$app" --work "$HOME/fuzz/work" --only wanted.json --jobs 1 --limit 120 --confirm 0
+      - if: always()
+        run: cp -r "$HOME/fuzz/results" results
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: score-fuzz-confirm
+          path: results/
+
   upgrade-msix:
     name: Upgrade (MSIX)
+    if: false
     runs-on: windows-2025
     timeout-minutes: 90
     steps:
@@ -247,6 +311,7 @@ jobs:
 
   upgrade-linux:
     name: Upgrade (${{ matrix.name }})
+    if: false
     strategy:
       fail-fast: false
       matrix:
@@ -324,6 +389,7 @@ jobs:
 
   upgrade-mac:
     name: Upgrade and settings (macOS)
+    if: false
     runs-on: macos-15
     timeout-minutes: 90
     steps:
