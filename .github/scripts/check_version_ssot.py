@@ -248,14 +248,24 @@ def check_msix(path: Path, version: str) -> list[str]:
 def check_snap(path: Path, version: str) -> list[str]:
     failures: list[str] = []
     with tempfile.TemporaryDirectory(prefix="ssot-snap-") as tmp:
-        subprocess.run(["unsquashfs", "-d", tmp, str(path)], check=True, capture_output=True)
-        snap_yaml = Path(tmp) / "meta" / "snap.yaml"
+        # unsquashfs refuses to write into an existing directory.
+        extracted = Path(tmp) / "root"
+        unpacked = subprocess.run(
+            ["unsquashfs", "-d", str(extracted), str(path)],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        if unpacked.returncode != 0:
+            failures.append(f"unsquashfs failed: {(unpacked.stdout or '') + (unpacked.stderr or '')}")
+            return failures
+        snap_yaml = extracted / "meta" / "snap.yaml"
         text = snap_yaml.read_text(encoding="utf-8")
         match = re.search(r"^version:\s*['\"]?([^'\"\n]+)", text, re.MULTILINE)
         got = match.group(1).strip() if match else ""
         expect(failures, got == version, f"snap version {got!r} != {version!r}")
-        launcher = Path(tmp) / "score-launcher"
-        binary = Path(tmp) / "bin" / "mscoreportable"
+        launcher = extracted / "score-launcher"
+        binary = extracted / "bin" / "mscoreportable"
         target = launcher if launcher.is_file() else binary
         if target.is_file():
             env_output = subprocess.run(
@@ -263,11 +273,13 @@ def check_snap(path: Path, version: str) -> list[str]:
                 check=False,
                 capture_output=True,
                 text=True,
-                env={**os.environ, "SNAP": tmp, "QT_QPA_PLATFORM": "offscreen"},
+                env={**os.environ, "SNAP": str(extracted), "SNAP_USER_DATA": str(extracted), "QT_QPA_PLATFORM": "offscreen"},
                 timeout=120,
             )
             output = (env_output.stdout or "") + (env_output.stderr or "")
+            expect(failures, env_output.returncode == 0, f"snap --version failed: {output}")
             expect(failures, version in output, f"snap --version output {output!r} does not contain {version}")
+            expect(failures, "MeloPresto Score" in output, f"snap --version output {output!r} does not name MeloPresto Score")
         else:
             failures.append("snap contains neither score-launcher nor bin/mscoreportable")
     return failures
@@ -308,24 +320,19 @@ def check_flatpak(path: Path, version: str) -> list[str]:
                 if release is not None:
                     latest = release.get("version") or ""
             expect(failures, latest == version, f"Flatpak metainfo release {latest!r} != {version!r}")
-        binary = Path(root) / "bin" / "mscoreflatpak"
-        if not binary.is_file():
-            found = list(Path(root).rglob("mscoreflatpak"))
-            binary = found[0] if found else binary
-        if binary.is_file():
-            output = run_version(binary)
-            expect(failures, version in output, f"Flatpak --version output {output!r} does not contain {version}")
-        else:
-            # Installed Flatpak can still answer through flatpak run.
-            completed = subprocess.run(
-                ["flatpak", "run", "--user", "--env=QT_QPA_PLATFORM=offscreen", "com.melopresto.score", "--version"],
-                check=False,
-                capture_output=True,
-                text=True,
-                timeout=120,
-            )
-            output = (completed.stdout or "") + (completed.stderr or "")
-            expect(failures, version in output, f"Flatpak --version output {output!r} does not contain {version}")
+        # The installed payload binary needs the Flatpak runtime libraries, so
+        # --version must go through flatpak run rather than the host loader.
+        completed = subprocess.run(
+            ["flatpak", "run", "--user", "--env=QT_QPA_PLATFORM=offscreen", "com.melopresto.score", "--version"],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        output = (completed.stdout or "") + (completed.stderr or "")
+        expect(failures, completed.returncode == 0, f"Flatpak --version failed: {output}")
+        expect(failures, version in output, f"Flatpak --version output {output!r} does not contain {version}")
+        expect(failures, "MeloPresto Score" in output, f"Flatpak --version output {output!r} does not name MeloPresto Score")
     return failures
 
 
