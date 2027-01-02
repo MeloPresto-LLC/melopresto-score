@@ -17,26 +17,26 @@ on:
     inputs:
       store_run_id:
         description: Run of "Score store package candidates" that built the MSIX and Snap
-        default: '53211811902'
+        default: '53255102199'
       flatpak_run_id:
         description: Run of "Score Flatpak build" that built the bundles
-        default: '53211815717'
+        default: '53255105316'
       msix_sha256:
-        default: 1d1df573b2145b56b4a6dfce4de42757cd44019bb383172b631fd6c805a004ac
+        default: 2b7a3c2c09fb58c9307b105b65447a2fe89714fffe601a264168b8ea6962edc3
       snap_sha256:
-        default: 24d8f276a9bde330fd398614ddfede5531d6a9bf7ed23c728c9c8cea9c58b6d8
+        default: d3faf05a6151f2d3d3a1e70c1ef1a8233b833cd7cf4abc42eace6f240c2f4e01
       flatpak_x86_64_sha256:
-        default: 0b0f77d37f4ddc18ed31bd52c5c38c96dc4dca95c17fc80dd531c897700cfeda
+        default: 45fa4fc0b309bd1238f9851357775ecc67ca789831233f485e1b81bc6a95881f
       flatpak_aarch64_sha256:
-        default: ede9cff6184ed5f6b585a63d088316f3747d7bed04d11d644af13339a76c39a2
+        default: 865b993aff85a7b616874bf66221997c7f2f6dcce7401c64b696434dd5b54728
 
 permissions:
   contents: read
   actions: read
 
 env:
-  STORE_RUN_ID: ${{ inputs.store_run_id || '53211811902' }}
-  FLATPAK_RUN_ID: ${{ inputs.flatpak_run_id || '53211815717' }}
+  STORE_RUN_ID: ${{ inputs.store_run_id || '53255102199' }}
+  FLATPAK_RUN_ID: ${{ inputs.flatpak_run_id || '53255105316' }}
   DRIVER: |
     import csv, io, json, os, re, subprocess, sys, time, traceback
 
@@ -415,9 +415,26 @@ env:
         click(*entry)
         time.sleep(5)
         image = shot('15-about')
-        text = norm(text_of(ocr(image, None, 3)))
+        # The dialog is read on its own, with Tesseract's own line layout, and the
+        # rest of the screen with the dialog blanked. The line grouping in ocr()
+        # can split an attribution line, and the branding check then misses that
+        # it is exempt.
+        win = window_titled('About MeloPresto')
+        if win:
+            box = (max(win['x'], 0), max(win['y'], 0), win['x'] + win['w'], win['y'] + win['h'])
+            outside = image.copy()
+            outside.paste((255, 255, 255), box)
+            crop = image.crop(box).convert('L')
+            path = os.path.join(OUT, '.ocr.png')
+            crop.resize((crop.width * 3, crop.height * 3), Image.LANCZOS).save(path)
+            inside = subprocess.run([TESSERACT, path, 'stdout', '--psm', '6'], capture_output=True,
+                                    text=True, encoding='utf-8', errors='replace').stdout
+            read = inside + '\n' + text_of(ocr(outside, None, 3))
+        else:
+            read = text_of(ocr(image, None, 3))
+        text = norm(read)
         with open(os.path.join(OUT, '15-about.txt'), 'w', encoding='utf-8') as out:
-            out.write(text_of(ocr(image, None, 3)))
+            out.write(read)
         attributed = 'basedonmusescorestudio' in text
         record('PASS' if attributed else 'FAIL', 'About keeps the MuseScore attribution',
                'shown' if attributed else 'not read in the About dialog')
@@ -653,7 +670,7 @@ jobs:
       - name: Verify the package SHA-256
         shell: pwsh
         env:
-          EXPECTED: ${{ inputs.msix_sha256 || '1d1df573b2145b56b4a6dfce4de42757cd44019bb383172b631fd6c805a004ac' }}
+          EXPECTED: ${{ inputs.msix_sha256 || '2b7a3c2c09fb58c9307b105b65447a2fe89714fffe601a264168b8ea6962edc3' }}
         run: |
           $msix = @(Get-ChildItem package -Filter '*.msix')
           if ($msix.Count -ne 1) { throw "Expected one MSIX, found $($msix.Count)" }
@@ -722,7 +739,7 @@ jobs:
           path: package
       - name: Verify the package SHA-256
         env:
-          EXPECTED: ${{ inputs.snap_sha256 || '24d8f276a9bde330fd398614ddfede5531d6a9bf7ed23c728c9c8cea9c58b6d8' }}
+          EXPECTED: ${{ inputs.snap_sha256 || 'd3faf05a6151f2d3d3a1e70c1ef1a8233b833cd7cf4abc42eace6f240c2f4e01' }}
         run: |
           set -o pipefail
           mkdir -p live-check/snap
@@ -779,8 +796,8 @@ jobs:
         env:
           EXPECTED: >-
             ${{ matrix.arch == 'x86_64'
-            && (inputs.flatpak_x86_64_sha256 || '0b0f77d37f4ddc18ed31bd52c5c38c96dc4dca95c17fc80dd531c897700cfeda')
-            || (inputs.flatpak_aarch64_sha256 || 'ede9cff6184ed5f6b585a63d088316f3747d7bed04d11d644af13339a76c39a2') }}
+            && (inputs.flatpak_x86_64_sha256 || '45fa4fc0b309bd1238f9851357775ecc67ca789831233f485e1b81bc6a95881f')
+            || (inputs.flatpak_aarch64_sha256 || '865b993aff85a7b616874bf66221997c7f2f6dcce7401c64b696434dd5b54728') }}
           ARCH: ${{ matrix.arch }}
         run: |
           set -o pipefail
