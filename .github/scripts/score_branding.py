@@ -70,6 +70,8 @@ def icon_hits(name, path, made):
     screen = cv2.imread(path, cv2.IMREAD_GRAYSCALE)
     best = {}
     for icon, template in made:
+        if template.shape[0] > screen.shape[0] or template.shape[1] > screen.shape[1]:
+            continue  # a one-line menu is smaller than the larger icons
         scores = cv2.matchTemplate(screen, template, cv2.TM_CCOEFF_NORMED)
         _, score, _, where = cv2.minMaxLoc(scores)
         if score >= ICON_THRESHOLD and score > best.get(icon, (0, None))[0]:
