@@ -32,6 +32,8 @@ on:
       - 'MELOPRESTO_VERSION'
       - 'version.cmake'
       - '.github/scripts/check_version_ssot.py'
+      - '.github/scripts/flatpak_gui_smoke_check.py'
+      - '.github/scripts/run_flatpak_gui_smoke.sh'
       - 'src/app/**'
       - 'src/framework/global/**'
       - 'src/framework/uicomponents/qml/Muse/UiComponents/LegacyTreeView/**'
@@ -193,18 +195,11 @@ jobs:
           test -z "$(find "$app_files" -iname '*NetworkAuth*' -print)"
           python3 tools/lib/check-store-endpoints.py "$app_files/bin/mscoreflatpak"
 
+      - name: Self-test Flatpak GUI smoke log checker
+        run: python3 .github/scripts/flatpak_gui_smoke_check.py --self-test
+
       - name: Verify that the installed Flatpak paints the main window
-        run: |
-          # A QML load error can leave the splash screen running indefinitely.
-          # Require the paint notification from AppWindow's GraphicsTestObject.
-          status=0
-          timeout -k 5 30 flatpak run --user --env=MU_QT_QPA_PLATFORM=offscreen \
-            --env=QT_QPA_PLATFORM=offscreen --env=QT_QUICK_BACKEND=software \
-            com.melopresto.score >flatpak-gui.log 2>&1 || status=$?
-          cat flatpak-gui.log
-          # The GUI stays open until timeout stops it.
-          test "$status" -eq 124
-          grep -F 'No problems detected with graphics api' flatpak-gui.log
+        run: bash .github/scripts/run_flatpak_gui_smoke.sh
 
       - name: Write build provenance and checksums
         env:
