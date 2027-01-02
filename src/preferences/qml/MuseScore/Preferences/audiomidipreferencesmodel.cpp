@@ -22,6 +22,7 @@
 
 #include "audiomidipreferencesmodel.h"
 
+#include "global/productpolicy.h"
 #include "translation.h"
 #include "log.h"
 
@@ -167,7 +168,7 @@ void AudioMidiPreferencesModel::restartAudioAndMidiDevices()
 bool AudioMidiPreferencesModel::onlineSoundsSectionVisible() const
 {
 #if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
-    return true;
+    return muse::cloudModuleEnabled();
 #else
     return false;
 #endif

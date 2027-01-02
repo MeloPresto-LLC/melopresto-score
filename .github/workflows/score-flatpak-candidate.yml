@@ -126,6 +126,14 @@ jobs:
             --kernel-root melo-kernel \
             --output buildscripts/packaging/store/flatpak/cargo-sources.json
 
+      # The build sandbox may not be able to ask git, so record the revision in
+      # the file the CMake configuration reads.
+      - name: Record the source revision
+        env:
+          SCORE_SHA: ${{ github.sha }}
+        run: printf '%s' "${SCORE_SHA:0:10}" > local_build_revision.env
+        shell: bash
+
       # The self-hosted bundles are release builds. The Flathub manifest stays
       # as it is, so build from a generated copy that adds the CMake setting.
       - name: Generate the self-hosted release-mode manifest

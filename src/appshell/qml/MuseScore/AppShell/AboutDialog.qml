@@ -33,7 +33,10 @@ StyledDialogView {
 
     title: qsTrc("appshell/about", "About %1").arg(Qt.application.displayName)
 
-    contentHeight: 424
+    // Sized to the text, so that the licence notice and the OK button are never cut off.
+    // If the screen is too short, the text scrolls and the button stays in place.
+    contentHeight: content.y + content.implicitHeight + layout.spacing
+                   + buttons.implicitHeight + buttons.Layout.bottomMargin
     contentWidth: 480
 
     AboutModel {
@@ -41,108 +44,116 @@ StyledDialogView {
     }
 
     ColumnLayout {
+        id: layout
+
         anchors.fill: parent
         spacing: 30
 
-        ColumnLayout {
-            id: content
-
+        StyledFlickable {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            Layout.topMargin: 36
-            Layout.leftMargin: 40
-            Layout.rightMargin: 40
 
-            spacing: 32
+            contentWidth: width
+            contentHeight: content.y + content.implicitHeight
 
-            Image {
-                id: logo
-                Layout.alignment: Qt.AlignHCenter
+            ColumnLayout {
+                id: content
 
-                source: "qrc:/melo/icons/score.svg"
-                sourceSize: Qt.size(100, 100)
+                x: 40
+                y: 36
+                width: root.contentWidth - 2 * x
 
-                MouseArea {
-                    anchors.fill: parent
+                spacing: 32
 
-                    property int clickCount: 0
+                Image {
+                    id: logo
+                    Layout.alignment: Qt.AlignHCenter
 
-                    onClicked: {
-                        clickCount++
+                    source: "qrc:/melo/icons/score.svg"
+                    sourceSize: Qt.size(100, 100)
 
-                        if (clickCount % 3 == 0) {
-                            aboutModel.toggleDevMode()
-                        }
-                    }
-                }
-            }
+                    MouseArea {
+                        anchors.fill: parent
 
-            Column {
-                spacing: 8
-                Layout.fillWidth: true
-
-                StyledTextLabel {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    text: Qt.application.displayName + " " + Qt.application.version
-                          + (aboutModel.isStableRelease() ? "" : " " + qsTrc("appshell/about", "(Development)"))
-                          + "\n" + qsTrc("appshell/about", "Based on MuseScore Studio %1.\nModified by MeloPresto LLC, %2.")
-                              .arg(aboutModel.upstreamVersion()).arg(aboutModel.modificationDate())
-                    font: ui.theme.bodyBoldFont
-                }
-
-                Row {
-                    spacing: 4
-                    anchors.horizontalCenter: parent.horizontalCenter
-
-                    StyledTextLabel {
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: qsTrc("appshell/about", "Revision:") + " " + aboutModel.museScoreRevision()
-                    }
-
-                    FlatButton {
-                        anchors.verticalCenter: parent.verticalCenter
-                        icon: IconCode.COPY
+                        property int clickCount: 0
 
                         onClicked: {
-                            aboutModel.copyRevisionToClipboard()
+                            clickCount++
+
+                            if (clickCount % 3 == 0) {
+                                aboutModel.toggleDevMode()
+                            }
                         }
                     }
                 }
-            }
 
-            StyledTextLabel {
-                Layout.fillWidth: true
-                text: {
-                    return qsTrc("appshell/about", "Published by %1 · <a href=\"https://%2\">%2</a>")
-                           .arg(Qt.application.organization).arg(Qt.application.domain)
-                           + "<br>" + qsTrc("appshell/about", "Based on <a href=\"https://musescore.org\">MuseScore Studio</a>.")
+                Column {
+                    spacing: 8
+                    Layout.fillWidth: true
+
+                    StyledTextLabel {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        text: Qt.application.displayName + " " + Qt.application.version
+                              + (aboutModel.isStableRelease() ? "" : " " + qsTrc("appshell/about", "(Development)"))
+                              + "\n" + qsTrc("appshell/about", "Based on MuseScore Studio %1.\nModified by MeloPresto LLC, %2.")
+                                  .arg(aboutModel.upstreamVersion()).arg(aboutModel.modificationDate())
+                        font: ui.theme.bodyBoldFont
+                    }
+
+                    Row {
+                        spacing: 4
+                        anchors.horizontalCenter: parent.horizontalCenter
+
+                        StyledTextLabel {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: qsTrc("appshell/about", "Revision:") + " " + aboutModel.museScoreRevision()
+                        }
+
+                        FlatButton {
+                            anchors.verticalCenter: parent.verticalCenter
+                            icon: IconCode.COPY
+
+                            onClicked: {
+                                aboutModel.copyRevisionToClipboard()
+                            }
+                        }
+                    }
                 }
-                wrapMode: Text.WordWrap
-                maximumLineCount: 3
-            }
 
-            StyledTextLabel {
-                Layout.fillWidth: true
+                StyledTextLabel {
+                    Layout.fillWidth: true
+                    text: {
+                        return qsTrc("appshell/about", "Published by %1 · <a href=\"https://%2\">%2</a>")
+                               .arg(Qt.application.organization).arg(Qt.application.domain)
+                               + "<br>" + qsTrc("appshell/about", "Based on <a href=\"https://musescore.org\">MuseScore Studio</a>.")
+                    }
+                    wrapMode: Text.WordWrap
+                }
 
-                text: qsTrc("appshell/about", "For upstream service privacy information, see the MuseScore <a href=\"%1\">privacy policy</a>.")
-                      .arg(aboutModel.museScorePrivacyPolicyUrl().url)
+                StyledTextLabel {
+                    Layout.fillWidth: true
+                    visible: api.cloudEnabled
 
-                wrapMode: Text.WordWrap
-                maximumLineCount: 3
-            }
+                    text: qsTrc("appshell/about", "For upstream service privacy information, see the MuseScore <a href=\"%1\">privacy policy</a>.")
+                          .arg(aboutModel.museScorePrivacyPolicyUrl().url)
 
-            StyledTextLabel {
-                Layout.fillWidth: true
-                text: qsTrc("appshell/about", "Copyright © 1999-2026 MuseScore Limited and others.\nPublished under the <a href=\"%1\">GNU General Public License version 3</a>.")
-                      .arg("https://www.gnu.org/licenses/gpl-3.0.html")
-                      .replace("\n", "<br>")
+                    wrapMode: Text.WordWrap
+                }
 
-                wrapMode: Text.WordWrap
-                maximumLineCount: 3
+                StyledTextLabel {
+                    Layout.fillWidth: true
+                    text: qsTrc("appshell/about", "Copyright © 1999-2026 MuseScore Limited and others.\nPublished under the <a href=\"%1\">GNU General Public License version 3</a>.")
+                          .arg("https://www.gnu.org/licenses/gpl-3.0.html")
+                          .replace("\n", "<br>")
+
+                    wrapMode: Text.WordWrap
+                }
             }
         }
 
         RowLayout {
+            id: buttons
+
             Layout.alignment: Qt.AlignRight
             Layout.rightMargin: 16
             Layout.bottomMargin: 16

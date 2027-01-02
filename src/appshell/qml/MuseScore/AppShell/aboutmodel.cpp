@@ -104,7 +104,7 @@ QVariantMap AboutModel::musicXMLLicenseDeedUrl() const
 void AboutModel::copyRevisionToClipboard() const
 {
     QApplication::clipboard()->setText(
-        QString("OS: %1, Arch.: %2, %7 development (%3-bit), MuseScore engine: %4-%5, revision: %6")
+        QString("OS: %1, Arch.: %2, %7 (%3-bit), MuseScore engine: %4-%5, revision: %6")
         .arg(QSysInfo::prettyProductName()
              + ((QSysInfo::productType() == "windows" && (QSysInfo::productVersion() == "10" || QSysInfo::productVersion() == "11"))
                 ? " or later" : ""))
@@ -113,7 +113,8 @@ void AboutModel::copyRevisionToClipboard() const
         .arg(application()->version().toString())
         .arg(application()->build())
         .arg(application()->revision())
-        .arg(QGuiApplication::applicationDisplayName()));
+        .arg(QGuiApplication::applicationDisplayName()
+             + (isStableRelease() ? QString() : QStringLiteral(" development"))));
 }
 
 void AboutModel::toggleDevMode()
