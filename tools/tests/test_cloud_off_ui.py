@@ -151,11 +151,30 @@ class CloudOffUiGateTests(unittest.TestCase):
 
     def test_about_omits_the_upstream_privacy_line_without_the_cloud_module(self):
         dialog = read_repo_file("src/appshell/qml/MuseScore/AppShell/AboutDialog.qml")
-        label = dialog[:dialog.index("For upstream service privacy information")].rsplit("StyledTextLabel {", 1)[1]
+        label = dialog[:dialog.index("See our <a href=")].rsplit("StyledTextLabel {", 1)[1]
         self.assertIn("visible: api.cloudEnabled", label)
         # Attribution and copyright stay.
         self.assertIn("Based on <a href=\\\"https://musescore.org\\\">MuseScore Studio</a>.", dialog)
         self.assertIn("Copyright © 1999-2026 MuseScore Limited and others.", dialog)
+
+    def test_privacy_policy_links_open_our_own_policy(self):
+        policy = read_repo_file("src/framework/global/productpolicy.h")
+        self.assertIn('PRIVACY_POLICY_URL = "https://www.melopresto.com/privacy/";', policy)
+
+        # Both implementations: builds without the update module use the stub.
+        for relative, name in (
+            ("src/framework/update/internal/updateconfiguration.cpp", "UpdateConfiguration"),
+            ("src/framework/stubs/update/updateconfigurationstub.cpp", "UpdateConfigurationStub"),
+        ):
+            source = read_repo_file(relative)
+            body = source[source.index(f"{name}::museScorePrivacyPolicyUrl() const"):].split("\n}\n", 1)[0]
+            self.assertRegex(body, r"return (muse::)?PRIVACY_POLICY_URL;", relative)
+
+        # No source builds the upstream desktop privacy-policy address.
+        for path in (ROOT / "src").rglob("*"):
+            if path.suffix in (".cpp", ".h", ".qml", ".cfg", ".mm"):
+                text = path.read_text(encoding="utf-8", errors="replace")
+                self.assertNotIn("desktop-privacy-policy", text, path.relative_to(ROOT).as_posix())
 
     def test_musehub_api_compiled_out_when_cloud_is_off(self):
         source = read_repo_file("src/musesounds/internal/musesoundsconfiguration.cpp")
