@@ -31,7 +31,6 @@ set(MODULE_TEST_LINK
     muse_legacytreeview_qml
     Qt::Qml
     Qt::Quick
-    Qt::Test
     )
 
 include(SetupGTest)

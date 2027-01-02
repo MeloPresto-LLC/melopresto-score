@@ -26,7 +26,7 @@
 #include <QQmlContext>
 #include <QQmlEngine>
 #include <QtQml/qqmlextensionplugin.h>
-#include <QtTest/QTest>
+#include <QThread>
 
 Q_IMPORT_QML_PLUGIN(Muse_UiComponents_LegacyTreeViewPlugin)
 Q_IMPORT_QML_PLUGIN(Muse_UiComponentsPlugin)
@@ -127,7 +127,7 @@ TEST(BasicTableViewColumnsTest, insert_column_updates_column_count)
     QObject* root = component.create();
     ASSERT_NE(root, nullptr) << component.errorString().toStdString();
     QCoreApplication::processEvents();
-    QTest::qWait(50);
+    QThread::msleep(50);
     QCoreApplication::processEvents();
 
     EXPECT_EQ(root->property("columnCount").toInt(), 1);
