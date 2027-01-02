@@ -46,6 +46,7 @@ env:
     os.makedirs(OUT, exist_ok=True)
     RESULTS = []
     SEEN = {}
+    DIALOG = {}  # text inside the dialog only, without what shows behind it
     sys.path.insert(0, os.path.abspath(os.path.join('repo', '.github', 'scripts')))
     import score_branding
     FONT = os.path.abspath(os.path.join('repo', 'src', 'framework', 'ui', 'data', 'MusescoreIcon.ttf'))
@@ -259,18 +260,27 @@ env:
         image.save(os.path.join(OUT, name + '.png'))
         text = text_of(ocr(image))
         if region:
-            text += '\n' + text_of(ocr(image, region, 3))
+            DIALOG[name] = text_of(ocr(image, region, 3)).lower()
+            text += '\n' + DIALOG[name]
         with open(os.path.join(OUT, name + '.txt'), 'w', encoding='utf-8') as out:
             out.write(text)
         SEEN[name] = text.lower()
         return image
+
+    def field_text(field):
+        """Reads the one line in a search box, enlarged: short terms are missed on a full screen."""
+        crop = grab().crop((field[0] - 50, field[1] - 14, field[0] + 60, field[1] + 14)).convert('L')
+        path = os.path.join(OUT, '.ocr.png')
+        crop.resize((crop.width * 5, crop.height * 5), Image.LANCZOS).save(path)
+        return subprocess.run([TESSERACT, path, 'stdout', '--psm', '7'], capture_output=True, text=True,
+                              encoding='utf-8', errors='replace').stdout
 
     def scroll_through(name, region):
         """Screenshots the rest of a page that is longer than its window."""
         box = (region[0] + 240, region[1] + 45, region[2] - 5, region[3] - 75)
         before = grab().crop(box).tobytes()
         for number in range(1, 250):
-            scroll_down(region[2] - 30, (region[1] + region[3]) // 2)
+            scroll_down((region[0] + region[2]) // 2, (region[1] + region[3]) // 2)
             time.sleep(1)
             after = grab().crop(box).tobytes()
             if after == before:
@@ -434,6 +444,20 @@ env:
         return (anchor[0] - 100, anchor[1] - 100, anchor[0] + 900, anchor[1] + 600)
 
     def preferences():
+        try:
+            preference_pages()
+        finally:
+            # An open dialog would block every later step.
+            if window_titled('Preferences'):
+                activate(window_titled('Preferences'))
+                button = find('Cancel', preferences_region(), exact=True)
+                if button:
+                    click(*button)
+                else:
+                    key('esc')
+                time.sleep(3)
+
+    def preference_pages():
         open_preferences()
         region = preferences_region()
         # On Windows the region includes the title bar, which ends in the word "Score": start below it.
@@ -477,8 +501,8 @@ env:
                 time.sleep(2)
                 name = '07-shortcuts-' + norm(term)
                 shot(name, region)
-                if norm(term) not in norm(text_of(ocr(grab(), region, 3))):
-                    raise RuntimeError(f'{term!r} was not typed into the search field')
+                if norm(term) not in norm(field_text(field) + text_of(ocr(grab(), region, 3))):
+                    listed.append(f'{term!r} could not be read back from the search field')
                 # Keep only the result rows below the search box, which holds the typed term.
                 rows = text_of(ocr(grab(), (region[0] + 240, field[1] + 30, region[2], region[3] - 70), 3)).lower()
                 with open(os.path.join(OUT, name + '.txt'), 'w', encoding='utf-8') as out:
@@ -490,12 +514,6 @@ env:
                     listed.append('the control search for save listed nothing, so the other results prove nothing')
             record('FAIL' if listed else 'PASS', 'Shortcuts search', '; '.join(listed) if listed else
                    'no rows with cloud, publish, share, account, musescore.com, audio.com or sign in; save lists rows')
-        button = find('Cancel', region, exact=True) or find('OK', region)
-        if button:
-            click(*button)
-        else:
-            key('esc')
-        time.sleep(3)
 
     def new_score():
         activate(main_window())
@@ -565,7 +583,7 @@ env:
                '; '.join(hits) if hits else f'none of {FORBIDDEN} in {len(screens)} screenshots')
 
     def page_text(page):
-        return '\n'.join(text for name, text in SEEN.items()
+        return '\n'.join(text for name, text in DIALOG.items()
                          if re.fullmatch(r'06-pref-\d\d-' + page + r'(-s\d\d)?', name))
 
     def update_check_hidden():
