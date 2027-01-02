@@ -219,6 +219,8 @@ else()
 
         internal/baseapplication.cpp
         internal/baseapplication.h
+        melo/appversion.cpp
+        melo/appversion.h
         internal/globalconfiguration.cpp
         internal/globalconfiguration.h
         internal/interactive.cpp

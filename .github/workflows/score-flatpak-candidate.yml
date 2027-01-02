@@ -30,6 +30,10 @@ on:
       - 'src/framework/global/productpolicy.h'
       - 'src/framework/ui/view/qmlapi.*'
       - 'MELOPRESTO_VERSION'
+      - 'version.cmake'
+      - '.github/scripts/check_version_ssot.py'
+      - 'src/app/**'
+      - 'src/framework/global/**'
       - 'src/framework/uicomponents/qml/Muse/UiComponents/LegacyTreeView/**'
       - 'kernel-pin.json'
       - 'src/engraving/melo/score-link/Cargo.lock'
@@ -52,6 +56,7 @@ jobs:
         run: |
           # flatpak-builder-lint is not published on PyPI; the supported
           # distribution is the ghcr.io/flathub/flatpak-builder-lint image.
+          python3 buildscripts/packaging/store/flatpak/generate-metainfo.py
           python3 buildscripts/packaging/store/flatpak/generate-cargo-sources.py \
             --score-only \
             --output buildscripts/packaging/store/flatpak/cargo-sources.json
@@ -161,6 +166,12 @@ jobs:
           # We upload our own artifact below (bundle plus SHA256SUMS and
           # SOURCES.txt), so skip the action's separate default upload.
           upload-artifact: "false"
+
+      - name: Check Flatpak version against the single Score definition
+        run: |
+          python3 .github/scripts/check_version_ssot.py --self-test
+          flatpak install --user --bundle --noninteractive com.melopresto.score.flatpak
+          python3 .github/scripts/check_version_ssot.py --flatpak "$(flatpak info --user --show-location com.melopresto.score)/files"
 
       - name: Install the bundle and run a version smoke test (offscreen)
         run: |

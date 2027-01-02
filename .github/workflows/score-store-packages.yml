@@ -15,6 +15,11 @@ on:
       - 'src/framework/global/productpolicy.h'
       - 'src/framework/ui/view/qmlapi.*'
       - 'MELOPRESTO_VERSION'
+      - 'version.cmake'
+      - '.github/scripts/check_version_ssot.py'
+      - 'src/app/**'
+      - 'src/framework/global/**'
+      - 'share/icons/**'
       - 'buildscripts/ci/linux/tools/make_appimage.sh'
       - 'src/engraving/melo/score-usb/**'
   workflow_dispatch:
@@ -129,6 +134,14 @@ jobs:
           } else {
             ./buildscripts/packaging/store/package-msix.ps1
           }
+      - name: Check MSIX version against the single Score definition
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          python3 .github/scripts/check_version_ssot.py --self-test
+          $msix = Get-ChildItem store-artifacts -Filter '*.msix' | Select-Object -First 1
+          if (-not $msix) { throw 'Expected unsigned MSIX artifact in store-artifacts/' }
+          python3 .github/scripts/check_version_ssot.py --msix $msix.FullName
       - name: Run Windows MSIX clean-start and WACK check (informative)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -146,6 +159,12 @@ jobs:
       - name: Build and package Linux Snap
         if: runner.os == 'Linux'
         run: bash buildscripts/packaging/store/package-snap.sh
+      - name: Check Snap version against the single Score definition
+        if: runner.os == 'Linux'
+        run: |
+          python3 .github/scripts/check_version_ssot.py --self-test
+          snap_pkg="$(ls store-artifacts/melopresto-score_*_amd64.snap | head -n 1)"
+          python3 .github/scripts/check_version_ssot.py --snap "$snap_pkg"
       - name: Check the installed Snap under strict confinement
         if: runner.os == 'Linux'
         timeout-minutes: 10

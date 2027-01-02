@@ -33,6 +33,7 @@
 
 #include "muse_framework_config.h"
 #include "app_config.h"
+#include "global/melo/appversion.h"
 
 #include "log.h"
 
@@ -118,7 +119,7 @@ int main(int argc, char** argv)
     QGuiApplication::setApplicationDisplayName(MELO_SCORE_APP_NAME);
     QCoreApplication::setOrganizationName(MELO_SCORE_ORGANIZATION);
     QCoreApplication::setOrganizationDomain(MELO_SCORE_DOMAIN);
-    QCoreApplication::setApplicationVersion(MELO_SCORE_APP_VERSION);
+    QCoreApplication::setApplicationVersion(QString::fromStdString(melo::appVersion().toStdString()));
 
 #if !defined(Q_OS_WIN) && !defined(Q_OS_DARWIN) && !defined(Q_OS_WASM)
     // Any OS that uses Freedesktop.org Desktop Entry Specification (e.g. Linux, BSD)

@@ -50,7 +50,7 @@ env:
     sys.path.insert(0, os.path.abspath(os.path.join('repo', '.github', 'scripts')))
     import score_branding
     FONT = os.path.abspath(os.path.join('repo', 'src', 'framework', 'ui', 'data', 'MusescoreIcon.ttf'))
-    EXPECTED_VERSION = '1.0.2'
+    EXPECTED_VERSION = open('repo/MELOPRESTO_VERSION', encoding='utf-8').read().strip()
     FORBIDDEN = ['my online scores', 'score manager', 'save to cloud', 'save to the cloud',
                  'publish online', 'share audio', 'share on audio', 'sign in', 'log in',
                  'create account', 'musescore.com', 'audio.com']
@@ -661,6 +661,7 @@ jobs:
           sparse-checkout: |
             .github/scripts
             src/framework/ui/data
+            MELOPRESTO_VERSION
       - uses: actions/download-artifact@v4
         with:
           name: score-windows-msix-store-release
@@ -731,6 +732,7 @@ jobs:
           sparse-checkout: |
             .github/scripts
             src/framework/ui/data
+            MELOPRESTO_VERSION
       - uses: actions/download-artifact@v4
         with:
           name: score-linux-snap-candidate
@@ -786,6 +788,7 @@ jobs:
           sparse-checkout: |
             .github/scripts
             src/framework/ui/data
+            MELOPRESTO_VERSION
       - uses: actions/download-artifact@v4
         with:
           name: score-linux-flatpak-candidate-${{ matrix.arch }}

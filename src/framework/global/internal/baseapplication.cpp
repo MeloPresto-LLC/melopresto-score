@@ -70,7 +70,9 @@ bool BaseApplication::appUnstable()
 
 Version BaseApplication::appVersion()
 {
-#ifdef MUSE_APP_VERSION
+#ifdef MUSE_UPSTREAM_BASE_VERSION
+    static Version v(MUSE_UPSTREAM_BASE_VERSION);
+#elif defined(MUSE_APP_VERSION)
     static Version v(MUSE_APP_VERSION);
 #else
     static Version v("0.0.0");

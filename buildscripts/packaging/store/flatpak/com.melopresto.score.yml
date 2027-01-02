@@ -184,6 +184,7 @@ modules:
           -type f \( -iname '*LICENSE*' -o -iname '*NOTICE*' \) -print0)
         install -Dm644 buildscripts/packaging/store/flatpak/com.melopresto.score.desktop \
           /app/share/applications/com.melopresto.score.desktop
+        python3 buildscripts/packaging/store/flatpak/generate-metainfo.py
         install -Dm644 buildscripts/packaging/store/flatpak/com.melopresto.score.metainfo.xml \
           /app/share/metainfo/com.melopresto.score.metainfo.xml
         install -Dm644 share/icons/melopresto/MeloPrestoScore_512x512.png \

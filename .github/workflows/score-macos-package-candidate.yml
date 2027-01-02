@@ -30,6 +30,11 @@ on:
       - 'src/framework/ui/view/qmlapi.*'
       - 'CMakeLists.txt'
       - 'MELOPRESTO_VERSION'
+      - 'version.cmake'
+      - '.github/scripts/check_version_ssot.py'
+      - 'src/app/**'
+      - 'src/framework/global/**'
+      - 'share/icons/**'
       - 'keys/melopresto-sparkle-ed25519.public'
   push:
     branches:
@@ -266,6 +271,8 @@ jobs:
               raise SystemExit("SUVerifyUpdateBeforeExtraction must be true in packaged DMG")
           PY
           python3 tools/lib/check-store-endpoints.py "$dmg_app/Contents/MacOS/mscore"
+          python3 .github/scripts/check_version_ssot.py --self-test
+          python3 .github/scripts/check_version_ssot.py --macos "$dmg_app"
 
           hdiutil detach "$device" >/dev/null || hdiutil detach "$mount_dir" >/dev/null
           mounted=0

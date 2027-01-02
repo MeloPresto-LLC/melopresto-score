@@ -33,9 +33,13 @@ if (OS_IS_WIN)
 
     include(GetCompilerInfo)
 
+    configure_file(${PROJECT_SOURCE_DIR}/share/icons/windows_version.rc.in
+                   ${CMAKE_CURRENT_BINARY_DIR}/windows_version.rc @ONLY)
+
     if (CC_IS_MSVC)
         # MSVC recognizes a *.rc file and will invoke the resource compiler to link it
         set(WINDOWS_ICONS_RC ${PROJECT_SOURCE_DIR}/share/icons/windows_icons.rc)
+        set(WINDOWS_VERSION_RC ${CMAKE_CURRENT_BINARY_DIR}/windows_version.rc)
     elseif(CC_IS_MINGW)
         set(WINDOWS_ICONS_RC ${PROJECT_BINARY_DIR}/windows_icons_rc.o)
         add_custom_command(
@@ -45,6 +49,13 @@ if (OS_IS_WIN)
             WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}/share/icons
             )
         set_source_files_properties(${PROJECT_BINARY_DIR}/windows_icons_rc.o PROPERTIES generated true)
+        set(WINDOWS_VERSION_RC ${PROJECT_BINARY_DIR}/windows_version_rc.o)
+        add_custom_command(
+            OUTPUT ${PROJECT_BINARY_DIR}/windows_version_rc.o
+            COMMAND ${CMAKE_RC_COMPILER} -i ${CMAKE_CURRENT_BINARY_DIR}/windows_version.rc -o ${PROJECT_BINARY_DIR}/windows_version_rc.o
+            DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/windows_version.rc
+            )
+        set_source_files_properties(${PROJECT_BINARY_DIR}/windows_version_rc.o PROPERTIES generated true)
     endif()
 
 elseif(OS_IS_LIN)
@@ -190,6 +201,7 @@ if (OS_IS_WIN)
 
     list(APPEND MSCORE_APPEND_SRC
         ${WINDOWS_ICONS_RC}
+        ${WINDOWS_VERSION_RC}
         "${CMAKE_CURRENT_BINARY_DIR}/${MANIFEST_FILE_NAME}"
     )
 endif()
