@@ -6,6 +6,7 @@ name: Score functional inventory
 on:
   push:
     branches: [ci/score-functional-inventory]
+    paths: ['.github/workflows/score-functional-inventory.yml', '.github/scripts/score_func*']
   workflow_dispatch:
 permissions:
   contents: read
