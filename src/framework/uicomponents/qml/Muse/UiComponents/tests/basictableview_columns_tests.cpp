@@ -42,7 +42,9 @@ QQmlEngine* sharedEngine()
         warmup.setData(
             QByteArray("import QtQuick; import Muse.UiComponents.LegacyTreeView; QtObject {}"),
             QUrl());
-        ASSERT_EQ(warmup.status(), QQmlComponent::Ready) << warmup.errorString().toStdString();
+        if (warmup.status() != QQmlComponent::Ready) {
+            qFatal("LegacyTreeView QML import failed: %s", qPrintable(warmup.errorString()));
+        }
     }
     return engine;
 }
