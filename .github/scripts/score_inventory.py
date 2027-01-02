@@ -18,7 +18,7 @@ import threading
 import time
 import traceback
 
-from PIL import Image
+from PIL import Image, ImageChops, ImageDraw, ImageFont
 
 PACKAGE = sys.argv[1]
 PHASES = sys.argv[2].split(',') if len(sys.argv) > 2 else ['all']
@@ -51,6 +51,10 @@ def run(*args, **kw):
 def norm(text):
     return re.sub(r'[^a-z0-9]', '', (text or '').lower())
 
+
+FONT = os.path.abspath(os.path.join('repo', 'src', 'framework', 'ui', 'data', 'MusescoreIcon.ttf'))
+COPY_ICON = 0xF398
+os.environ['OMP_THREAD_LIMIT'] = '1'  # faster OCR on small runners
 
 # ---------------------------------------------------------------- platform ----
 if WINDOWS:
@@ -105,7 +109,7 @@ if WINDOWS:
         user32.EnumWindows(each, 0)
         return found
 
-    def tree():
+    def acc_tree():
         nodes = []
         pids = {w['pid'] for w in windows()}
 
@@ -217,12 +221,16 @@ else:
                 found.append({'id': parts[0], 'title': parts[3] if len(parts) > 3 else '', **geo})
         return found
 
-    def tree():
-        nodes = []
+    def dump_atspi():
+        """Runs in the child process: prints one node per line as it goes."""
+        Atspi.set_timeout(1500, 3000)
+        count_nodes = [0]
+        seen = set()
 
         def walk(acc, depth):
-            if len(nodes) > 5000 or depth > 30 or acc is None:
+            if count_nodes[0] > 5000 or depth > 30 or acc is None or acc in seen:
                 return
+            seen.add(acc)
             try:
                 states = acc.get_state_set()
                 x = y = w = h = 0
@@ -233,9 +241,10 @@ else:
                 value = ''
                 if acc.get_text_iface():
                     value = Atspi.Text.get_text(acc, 0, 4000)
-                nodes.append({'d': depth, 'role': acc.get_role_name(), 'name': acc.get_name() or '',
-                              'desc': acc.get_description() or '', 'value': value or '', 'x': x, 'y': y,
-                              'w': w, 'h': h, 'showing': states.contains(Atspi.StateType.SHOWING)})
+                count_nodes[0] += 1
+                print(json.dumps({'d': depth, 'role': acc.get_role_name(), 'name': acc.get_name() or '',
+                                  'desc': acc.get_description() or '', 'value': value or '', 'x': x, 'y': y,
+                                  'w': w, 'h': h, 'showing': states.contains(Atspi.StateType.SHOWING)}), flush=True)
                 count = acc.get_child_count()
             except Exception:
                 return
@@ -256,6 +265,27 @@ else:
                     walk(app, 0)
         except Exception:
             traceback.print_exc()
+
+    HANGS = [0]
+
+    def acc_tree():
+        if HANGS[0] >= 3:
+            return []
+        path = os.path.join(OUT, '.atspi.jsonl')
+        with open(path, 'w') as out:
+            try:
+                subprocess.run([sys.executable, os.path.abspath(__file__), PACKAGE, '--dump-atspi'], stdout=out,
+                               stderr=subprocess.DEVNULL, timeout=25)
+            except subprocess.TimeoutExpired:
+                HANGS[0] += 1
+                log('ATSPI', f'accessibility tree read did not finish within 25 s ({HANGS[0]})')
+        nodes = []
+        with open(path) as source:
+            for line in source:
+                try:
+                    nodes.append(json.loads(line))
+                except ValueError:
+                    pass
         return nodes
 
     def activate(win):
@@ -312,6 +342,73 @@ else:
 
 
 # ------------------------------------------------------------------ capture ----
+class Snap(list):
+    image = None
+
+
+# Decided once: the accessibility tree if it lists the controls, else the screen itself.
+ACC = [None]
+
+
+def ocr_nodes(image, box=None):
+    left, top = 0, 0
+    if box:
+        left, top = max(box[0], 0), max(box[1], 0)
+        image = image.crop((left, top, min(box[2], image.width), min(box[3], image.height)))
+    nodes = []
+    for line in ocr_lines(image, 3 if box else 2):
+        x0, x1 = line[0][1] - line[0][3] / 2, line[-1][1] + line[-1][3] / 2
+        nodes.append({'d': 0, 'role': 'ocr', 'name': ' '.join(w[0] for w in line), 'desc': '', 'value': '',
+                      'x': int(left + x0), 'y': int(top + line[0][2] - 9), 'w': max(int(x1 - x0), 3), 'h': 18,
+                      'showing': True})
+    return nodes
+
+
+def tree():
+    if ACC[0] is False:
+        snap = Snap()
+        snap.image = grab()
+        snap.extend(ocr_nodes(snap.image))
+        return snap
+    snap = Snap(acc_tree())
+    snap.image = grab()
+    return snap
+
+
+def decide_mode():
+    nodes = acc_tree()
+    named = [n for n in nodes if n['showing'] and (n['name'] or n['desc']) and n['w'] > 2]
+    ACC[0] = len(named) >= 15
+    with open(os.path.join(OUT, 'accessibility-raw.jsonl'), 'w', encoding='utf-8') as out:
+        out.write('\n'.join(json.dumps(n, ensure_ascii=False) for n in nodes))
+    log('MODE', f'accessibility tree has {len(nodes)} nodes, {len(named)} named: '
+        + ('using it' if ACC[0] else 'reading the screen instead'))
+
+
+def icon_points(code, box=None, threshold=0.86):
+    """Centres of one interface-font icon on screen (dropdown arrows, the copy button)."""
+    import cv2
+    import numpy
+    screen = numpy.array(grab().convert('L'))
+    found = []
+    for size in range(14, 27):
+        font = ImageFont.truetype(FONT, size)
+        left, top, right, bottom = font.getbbox(chr(code))
+        if right - left < 6 or bottom - top < 4:
+            continue
+        image = Image.new('L', (right - left + 4, bottom - top + 4), 255)
+        ImageDraw.Draw(image).text((2 - left, 2 - top), chr(code), font=font, fill=0)
+        template = numpy.array(image)
+        scores = cv2.matchTemplate(screen, template, cv2.TM_CCOEFF_NORMED)
+        for y, x in zip(*numpy.where(scores >= threshold)):
+            point = (int(x) + template.shape[1] // 2, int(y) + template.shape[0] // 2)
+            if box and not (box[0] <= point[0] <= box[2] and box[1] <= point[1] <= box[3]):
+                continue
+            if all(abs(point[0] - p[0]) > 12 or abs(point[1] - p[1]) > 12 for p in found):
+                found.append(point)
+    return sorted(found, key=lambda p: (p[1], p[0]))
+
+
 def ocr_lines(image, scale=2):
     big = image.convert('L').resize((image.width * scale, image.height * scale), Image.LANCZOS)
     path = os.path.join(OUT, '.ocr.png')
@@ -382,7 +479,10 @@ def capture(name, trigger='', nodes=None, settle=1.0):
                                  json.dumps(n['desc'], ensure_ascii=False),
                                  json.dumps(n['value'], ensure_ascii=False),
                                  f"{n['x']},{n['y']},{n['w']},{n['h']}", 'shown' if n['showing'] else 'hidden']) + '\n')
-    text = '\n'.join(' '.join(w[0] for w in line) for line in ocr_lines(image))
+    if ACC[0] is False:
+        text = '\n'.join(n['name'] for n in nodes)
+    else:
+        text = '\n'.join(' '.join(w[0] for w in line) for line in ocr_lines(image))
     with open(os.path.join(OUT, base + '.txt'), 'w', encoding='utf-8') as out:
         out.write(text)
     found = urls()
@@ -409,8 +509,20 @@ def ident(n):
 
 
 def added(before, after):
-    old = {ident(n) for n in before}
-    return [n for n in visible(after) if ident(n) not in old and label(n)]
+    """Controls that are on screen after an action and were not before it."""
+    if ACC[0] is not False:
+        old = {ident(n) for n in before}
+        return [n for n in visible(after) if ident(n) not in old and label(n)]
+    mask = ImageChops.difference(before.image, after.image).convert('L').point(lambda v: 255 if v > 10 else 0)
+    if WINDOWS:
+        mask.paste(0, (0, 1030, mask.width, mask.height))  # the taskbar clock
+    box = mask.getbbox()
+    if not box:
+        return []
+    box = (box[0] - 4, box[1] - 4, box[2] + 4, box[3] + 4)
+    old = ocr_nodes(before.image, box)
+    return [n for n in ocr_nodes(after.image, box) if len(norm(n['name'])) >= 2 and not any(
+        norm(o['name']) == norm(n['name']) and abs(o['x'] - n['x']) < 12 and abs(o['y'] - n['y']) < 12 for o in old)]
 
 
 def centre(n):
@@ -425,7 +537,9 @@ def main_window():
 def find_node(text, nodes=None, region=None, roles=None, exact=True):
     want = norm(text)
     hits = []
-    for n in visible(nodes if nodes is not None else tree()):
+    if nodes is None:
+        nodes = ocr_nodes(grab(), region) if ACC[0] is False and region else tree()
+    for n in visible(nodes):
         got = norm(label(n))
         if not (got == want if exact else want in got):
             continue
@@ -525,8 +639,7 @@ def dismiss_startup(record=False):
             return
         if record:
             capture(f'first-start-page-{number + 1}', 'first start', nodes)
-            for combo in [n for n in visible(nodes) if 'combo' in n['role'].lower()][:4]:
-                open_dropdown(combo, 'first start')
+            open_dropdowns('first start', limit=4)
         click(*point)
         time.sleep(3)
 
@@ -539,6 +652,8 @@ def start(record=False):
     time.sleep(25)
     if record:
         capture('start', 'launch, fresh profile')
+    if ACC[0] is None:
+        decide_mode()
     dismiss_startup(record)
     time.sleep(3)
     win = main_window()
@@ -560,17 +675,25 @@ def ensure_alive(why):
         restart('dialog would not close: ' + why)
 
 
-def open_dropdown(node, trigger):
-    before = tree()
-    click(*centre(node))
-    time.sleep(1.2)
-    after = tree()
-    items = added(before, after)
-    if items:
-        capture(f'dropdown-{label(node) or "unnamed"}', f'{trigger}: dropdown {label(node)!r}', after, 0.2)
-        log('DROPDOWN', f'{trigger}: {label(node)!r}: ' + ' | '.join(label(n) for n in items)[:1500])
-        key('esc')
-        time.sleep(0.8)
+def open_dropdowns(trigger, box=None, limit=10):
+    for number, point in enumerate(icon_points(0xEF12, box)[:limit]):
+        before = tree()
+        click(*point)
+        time.sleep(1.2)
+        after = tree()
+        items = added(before, after)
+        if items:
+            name = ocr_nodes(before.image, (point[0] - 220, point[1] - 14, point[0] - 10, point[1] + 14))
+            name = name[0]['name'] if name else f'at-{point[0]}-{point[1]}'
+            capture(f'dropdown-{name}', f'{trigger}: dropdown {name!r}', after, 0.2)
+            log('DROPDOWN', f'{trigger}: {name!r}: ' + ' | '.join(label(n) for n in items)[:1500])
+            scroll(items[len(items) // 2]['x'] + 5, items[len(items) // 2]['y'] + 5)
+            time.sleep(0.8)
+            capture(f'dropdown-{name}-scrolled', f'{trigger}: dropdown {name!r} scrolled', settle=0.2)
+            key('esc')
+            time.sleep(0.8)
+            if not any(w for w in windows()):
+                return
 
 
 def scroll_pages(name, trigger, box, limit=60):
@@ -712,8 +835,7 @@ def wizard(record):
                     capture(f'newscore-template-{name}', f'New score > template category {name}', settle=0.3)
             press('Choose instruments')
             time.sleep(2)
-        for node in [n for n in visible(tree()) if 'combo' in n['role'].lower()][:4]:
-            open_dropdown(node, 'New score page 1')
+        open_dropdowns('New score page 1', limit=4)
     search = find_node('Search', exact=False)
     if search:
         click(*centre(search))
@@ -790,7 +912,7 @@ def open_menu(path):
     after = tree()
     items = added(before, after)
     for name in path[1:]:
-        match = [n for n in items if label(n) == name]
+        match = [n for n in items if norm(label(n)) == norm(name)]
         if not match:
             return None
         parent = min(match, key=lambda n: n['w'] * n['h'])
@@ -810,12 +932,21 @@ def open_menu(path):
 
 def menu_rows(items):
     """One entry per row of a menu, in screen order."""
-    rows = {}
-    for n in sorted(items, key=lambda n: (n['y'], -n['w'])):
-        if n['h'] > 60 or n['w'] < 60:
-            continue
-        rows.setdefault((label(n), n['y'] // 12), n)
-    return list(rows.values())
+    if ACC[0] is not False:
+        rows = {}
+        for n in sorted(items, key=lambda n: (n['y'], -n['w'])):
+            if n['h'] > 60 or n['w'] < 60:
+                continue
+            rows.setdefault((label(n), n['y'] // 12), n)
+        return list(rows.values())
+    # On screen, a row is its leftmost text; what follows on the row is the shortcut.
+    rows = []
+    for n in sorted(items, key=lambda n: n['y']):
+        if rows and abs(rows[-1][0]['y'] - n['y']) < 10:
+            rows[-1].append(n)
+        else:
+            rows.append([n])
+    return [min(row, key=lambda n: n['x']) for row in rows]
 
 
 def walk_menu(path, depth, leaves):
@@ -841,7 +972,7 @@ def walk_menu(path, depth, leaves):
         opened = open_menu(path)
         if opened is None:
             continue
-        match = [n for n in opened if label(n) == name]
+        match = [n for n in opened if norm(label(n)) == norm(name)]
         submenu = []
         if match and depth < 3:
             before = tree()
@@ -867,7 +998,7 @@ def invoke(path):
     ensure_score()
     select_note()
     items = open_menu(path[:-1])
-    match = [n for n in (items or []) if label(n) == path[-1]]
+    match = [n for n in (items or []) if norm(label(n)) == norm(path[-1])]
     if not match:
         log('SKIPPED', 'item not found again: ' + ' > '.join(path))
         close_dialogs()
@@ -983,9 +1114,7 @@ def phase_preferences():
         time.sleep(2.5)
         opened.append(page)
         nodes = capture(f'pref-{page}', f'Preferences > {page}')
-        combos = [n for n in visible(nodes) if 'combo' in n['role'].lower() and centre(n)[0] > column[2]]
-        for combo in combos[:10]:
-            open_dropdown(combo, f'Preferences > {page}')
+        open_dropdowns(f'Preferences > {page}', (column[2], region[1] + 40, region[2], region[3] - 60))
         box = (region[0] + 240, region[1] + 45, min(region[2] - 5, 1915), min(region[3] - 75, 1075))
         scroll_pages(f'pref-{page}', f'Preferences > {page}', box, 60 if page != 'Shortcuts' else 60)
     log('PREFERENCES', 'opened: ' + ' | '.join(opened))
@@ -1037,8 +1166,11 @@ def phase_about():
     if copy:
         click(*centre(copy))
         time.sleep(2)
+    elif COPY_ICON and icon_points(COPY_ICON, box):
+        click(*icon_points(COPY_ICON, box)[0])
+        time.sleep(2)
     else:
-        log('ABOUT', 'no control named copy in the tree; trying the icon after "Revision"')
+        log('ABOUT', 'no copy control found; trying just after the "Revision" line')
         point = ocr_find('Revision:', box) or ocr_find('Revision', box)
         if point:
             revision = [line for line in ocr_lines(grab().crop((0, point[1] - 10, 1920, point[1] + 10)), 3)]
@@ -1242,6 +1374,9 @@ def phase_quit():
     log('QUIT', 'process ended' if gone else 'still running 60 s after quit')
 
 
+if PHASES == ['--dump-atspi']:
+    dump_atspi()
+    sys.exit(0)
 requested = PHASES
 PHASES_MENUS = [t.lower() for t in TOP_MENUS]
 if any(p.startswith('menus:') for p in requested):
@@ -1271,7 +1406,7 @@ try:
     kill()
 except Exception:
     traceback.print_exc()
-for temporary in ['.screen.png', '.ocr.png']:
+for temporary in ['.screen.png', '.ocr.png', '.atspi.jsonl']:
     if os.path.exists(os.path.join(OUT, temporary)):
         os.remove(os.path.join(OUT, temporary))
 log('DONE', f'{COUNTER[0]} captures; failed phases: {failed or "none"}')

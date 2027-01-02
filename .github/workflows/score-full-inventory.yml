@@ -45,18 +45,20 @@ env:
   STORE_RUN_ID: ${{ inputs.store_run_id || '53255102199' }}
   FLATPAK_RUN_ID: ${{ inputs.flatpak_run_id || '53255105316' }}
   PHASES: ${{ inputs.phases || 'version,start,about,newscore,menus:help' }}
-  BUDGET_MINUTES: '150'
+  BUDGET_MINUTES: '280'
 
 jobs:
   msix:
     name: MSIX inventory (windows-2025)
     runs-on: windows-2025
-    timeout-minutes: 210
+    timeout-minutes: 340
     steps:
       - uses: actions/checkout@v4
         with:
           path: repo
-          sparse-checkout: .github/scripts
+          sparse-checkout: |
+            .github/scripts
+            src/framework/ui/data
       - uses: actions/download-artifact@v4
         with:
           name: score-windows-msix-store-release
@@ -78,7 +80,7 @@ jobs:
         shell: pwsh
         run: |
           choco install tesseract -y --no-progress
-          python -m pip install pillow pyautogui uiautomation
+          python -m pip install pillow pyautogui uiautomation numpy opencv-python-headless
           Set-DisplayResolution -Width 1920 -Height 1080 -Force
       - name: Log every URL instead of opening a browser
         shell: pwsh
@@ -99,7 +101,7 @@ jobs:
           wevtutil sl Microsoft-Windows-DNS-Client/Operational /e:true /q:true
       - name: Sign a copy with a test certificate, install it and walk it
         shell: pwsh
-        timeout-minutes: 180
+        timeout-minutes: 310
         run: |
           $msix = (Get-ChildItem package -Filter '*.msix')[0]
           $work = New-Item -ItemType Directory -Force work
@@ -175,14 +177,16 @@ jobs:
             runner: ubuntu-24.04-arm
             arch: aarch64
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 210
+    timeout-minutes: 340
     env:
       PACKAGE: ${{ matrix.package }}
     steps:
       - uses: actions/checkout@v4
         with:
           path: repo
-          sparse-checkout: .github/scripts
+          sparse-checkout: |
+            .github/scripts
+            src/framework/ui/data
       - uses: actions/download-artifact@v4
         with:
           name: ${{ matrix.package == 'snap' && 'score-linux-snap-candidate' || format('score-linux-flatpak-candidate-{0}', matrix.arch) }}
@@ -204,7 +208,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y flatpak xvfb openbox xdotool wmctrl x11-utils imagemagick tesseract-ocr xclip tcpdump \
-            python3-pil python3-gi gir1.2-atspi-2.0 at-spi2-core dbus-user-session dbus-x11 xdg-utils
+            python3-pil python3-numpy python3-opencv python3-gi gir1.2-atspi-2.0 at-spi2-core dbus-user-session dbus-x11 xdg-utils
       - name: Install the Snap
         if: matrix.package == 'snap'
         run: |
@@ -232,7 +236,7 @@ jobs:
           find "$files/files/share" "$files/export" \( -name '*.desktop' -o -name '*.xml' \) -type f \
             \( -path '*applications*' -o -path '*metainfo*' -o -path '*appdata*' -o -path '*mime*' -o -path '*app-info*' \) -exec cp {} "$out/system/" \;
       - name: Walk the application
-        timeout-minutes: 180
+        timeout-minutes: 310
         run: |
           out="$PWD/inventory/$PACKAGE"
           sudo loginctl enable-linger "$USER"
