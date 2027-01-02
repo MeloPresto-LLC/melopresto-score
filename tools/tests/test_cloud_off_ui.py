@@ -132,6 +132,31 @@ class CloudOffUiGateTests(unittest.TestCase):
         for code in ("file-save-to-cloud", "file-publish", "file-share-audio", "file-convert-to-score"):
             self.assertIn(f'action.code != "{code}"', body)
 
+    def test_online_sounds_are_hidden_without_the_cloud_module(self):
+        model = read_repo_file("src/preferences/qml/MuseScore/Preferences/audiomidipreferencesmodel.cpp")
+        body = model[model.index("AudioMidiPreferencesModel::onlineSoundsSectionVisible() const"):].split("\n}\n", 1)[0]
+        self.assertIn("return muse::cloudModuleEnabled();", body)
+        self.assertNotIn("return true;", body)
+
+        menu = read_repo_file("src/appshell/qml/MuseScore/AppShell/appmenumodel.cpp")
+        self.assertIn("if (muse::cloudModuleEnabled() && isMuseSamplerModuleAdded()) {\n"
+                      '        helpItems << makeMenuItem("clear-online-sounds-cache");', menu)
+        self.assertEqual(menu.count('"clear-online-sounds-cache"'), 1)
+
+        # The Shortcuts list is built from the registered UI actions.
+        actions = read_repo_file("src/playback/internal/playbackuiactions.cpp")
+        body = actions[actions.index("PlaybackUiActions::actionsList() const"):].split("\n}\n", 1)[0]
+        gated = body.split("if (muse::cloudModuleEnabled()) {", 1)[1].split("}", 1)[0]
+        self.assertIn("s_onlineSoundsActions.cbegin()", gated)
+
+    def test_about_omits_the_upstream_privacy_line_without_the_cloud_module(self):
+        dialog = read_repo_file("src/appshell/qml/MuseScore/AppShell/AboutDialog.qml")
+        label = dialog[:dialog.index("For upstream service privacy information")].rsplit("StyledTextLabel {", 1)[1]
+        self.assertIn("visible: api.cloudEnabled", label)
+        # Attribution and copyright stay.
+        self.assertIn("Based on <a href=\\\"https://musescore.org\\\">MuseScore Studio</a>.", dialog)
+        self.assertIn("Copyright © 1999-2026 MuseScore Limited and others.", dialog)
+
     def test_musehub_api_compiled_out_when_cloud_is_off(self):
         source = read_repo_file("src/musesounds/internal/musesoundsconfiguration.cpp")
         guarded = re.findall(
@@ -310,6 +335,54 @@ class ProductNameAndVersionTests(unittest.TestCase):
         self.assertNotIn("BaseApplication::appVersion()", body)
         self.assertNotIn("MuseScore", body)
         self.assertIn("Music Score Editor; Version %s", body)
+
+    def test_release_builds_report_their_source_revision(self):
+        source = read_repo_file("src/app/internal/commandlineparser.cpp")
+        body = source[source.index("void CommandLineParser::printLongVersion() const"):].split("\n}\n", 1)[0]
+        self.assertEqual(body.count("BaseApplication::appRevision()"), 2)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            # Run the configuration fragment on its own against a small repository.
+            repo = Path(tmp) / "repo"
+            repo.mkdir()
+            git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com",
+                   "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"]
+            for args in (["init", "-q"], ["commit", "-q", "--allow-empty", "--no-verify", "-m", "t"]):
+                subprocess.run(git + args, check=True, capture_output=True)
+            head = subprocess.run(git + ["rev-parse", "--short=10", "HEAD"], check=True,
+                                  capture_output=True, text=True).stdout.strip()
+            script = Path(tmp) / "revision.cmake"
+            script.write_text(
+                f'set(PROJECT_SOURCE_DIR "{repo.as_posix()}")\n'
+                f'include("{(ROOT / "buildscripts/cmake/TryUseLocalRevision.cmake").as_posix()}")\n'
+                'message("revision=[${MUSESCORE_REVISION}]")\n', encoding="utf-8")
+
+            def revision(mode, passed=""):
+                run = subprocess.run(
+                    ["cmake", f"-DMUSE_APP_BUILD_MODE={mode}", f"-DMUSESCORE_REVISION={passed}", "-P", str(script)],
+                    check=True, capture_output=True, text=True)
+                return run.stderr.strip()
+
+            self.assertEqual(revision("release"), f"revision=[{head}]")
+            self.assertEqual(revision("release", "abc1234"), "revision=[abc1234]")
+            self.assertEqual(revision("dev"), "revision=[]")
+
+        flatpak = read_repo_file(".github/workflows/score-flatpak-candidate.yml")
+        self.assertIn("> local_build_revision.env", flatpak)
+
+    def test_copied_revision_says_development_only_in_development_builds(self):
+        model = read_repo_file("src/appshell/qml/MuseScore/AppShell/aboutmodel.cpp")
+        body = model[model.index("void AboutModel::copyRevisionToClipboard() const"):].split("\n}\n", 1)[0]
+        self.assertNotIn("%7 development", body)
+        self.assertIn('(isStableRelease() ? QString() : QStringLiteral(" development"))', body)
+
+    def test_about_dialog_is_sized_to_its_content(self):
+        dialog = read_repo_file("src/appshell/qml/MuseScore/AppShell/AboutDialog.qml")
+        self.assertRegex(dialog, r"contentHeight: content\.y \+ content\.implicitHeight")
+        self.assertIn("StyledFlickable {", dialog)
+        # The licence notice is never truncated, and the button is outside the scrolled text.
+        self.assertNotIn("maximumLineCount", dialog)
+        self.assertLess(dialog.index("GNU General Public License version 3</a>"), dialog.index("id: buttons"))
 
     def test_update_check_section_is_hidden_without_the_update_module(self):
         page = read_repo_file("src/preferences/qml/MuseScore/Preferences/GeneralPreferencesPage.qml")

@@ -21,6 +21,7 @@
  */
 #include "appmenumodel.h"
 
+#include "global/productpolicy.h"
 #include "types/translatablestring.h"
 
 #include "muse_framework_config.h"
@@ -486,7 +487,7 @@ MenuItem* AppMenuModel::makeHelpMenu(bool addDiagnosticsSubMenu)
     helpItems << makeSeparator();
 
 #if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
-    if (isMuseSamplerModuleAdded()) {
+    if (muse::cloudModuleEnabled() && isMuseSamplerModuleAdded()) {
         helpItems << makeMenuItem("clear-online-sounds-cache");
         helpItems << makeSeparator();
     }
