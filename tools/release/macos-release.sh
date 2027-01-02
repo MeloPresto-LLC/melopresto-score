@@ -200,6 +200,7 @@ cmake -S "$ROOT" -B "$BUILD_DIR" -G Ninja \
     -DMELO_DIRECT_DOWNLOAD_UPDATER=ON \
     -DMUSE_MODULE_CLOUD=OFF \
     -DMUSE_MODULE_CLOUD_MUSESCORECOM=OFF \
+    -DMUSE_MODULE_MUSESAMPLER=OFF \
     -DMELO_ROOT="$MELO_ROOT" \
     "${cmake_extra_args[@]+"${cmake_extra_args[@]}"}"
 

@@ -32,6 +32,9 @@ if (MELO_SCORE_STORE_BUILD)
     set(MUSE_MODULE_UPDATE OFF)
     set(MUSE_MODULE_DIAGNOSTICS_CRASHPAD_CLIENT OFF)
     set(MUSE_MODULE_DIAGNOSTICS_CRASHREPORT_URL "")
+    # MeloPresto Score does not ship MuseHub's MuseSampler engine; compiling the
+    # module leaves Help → Diagnostics and Shortcuts entries users cannot use.
+    set(MUSE_MODULE_MUSESAMPLER OFF CACHE BOOL "Build the MuseSampler module" FORCE)
 
     # musesounds/MuseHub update checks and promo links are not gated by a
     # MUSE_MODULE_* flag; they are gated at runtime by

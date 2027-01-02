@@ -185,6 +185,7 @@ class CloudOffUiGateTests(unittest.TestCase):
         self.assertIn("-DMELO_DIRECT_DOWNLOAD_UPDATER=ON", script)
         self.assertIn("-DMUSE_MODULE_CLOUD=OFF", script)
         self.assertIn("-DMUSE_MODULE_CLOUD_MUSESCORECOM=OFF", script)
+        self.assertIn("-DMUSE_MODULE_MUSESAMPLER=OFF", script)
         self.assertNotIn("-DMELO_SCORE_STORE_PROFILE=ON", script)
         self.assertNotIn("-DMELO_SCORE_STORE_BUILD=ON", script)
         self.assertNotIn("-DMELO_DIRECT_DOWNLOAD_UPDATER=OFF", script)

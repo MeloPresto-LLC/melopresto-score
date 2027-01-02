@@ -162,7 +162,9 @@ void AppMenuModel::onActionsStateChanges(const muse::actions::ActionCodeList& co
 
 bool AppMenuModel::isMuseSamplerModuleAdded() const
 {
-#ifdef MUSE_MODULE_MUSESAMPLER
+#ifdef MELO_SCORE_STORE_BUILD
+    return false;
+#elif defined(MUSE_MODULE_MUSESAMPLER)
     return museSamplerInfo() != nullptr;
 #else
     return false;
