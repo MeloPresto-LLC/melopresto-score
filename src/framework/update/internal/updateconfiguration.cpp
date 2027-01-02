@@ -22,6 +22,7 @@
 #include "updateconfiguration.h"
 
 #include "global/configreader.h"
+#include "global/productpolicy.h"
 
 #include "settings.h"
 
@@ -36,8 +37,6 @@ static const Settings::Key CHECK_FOR_UPDATE_KEY(module_name, "application/checkF
 static const Settings::Key CHECK_FOR_UPDATE_TEST_MODE_KEY(module_name, "application/checkForUpdateTestMode");
 static const Settings::Key ALLOW_UPDATE_ON_PRERELEASE(module_name, "application/allowUpdateOnPreRelease");
 static const Settings::Key SKIPPED_VERSION_KEY(module_name, "application/skippedVersion");
-
-static const std::string PRIVACY_POLICY_URL_PATH("/about/desktop-privacy-policy");
 
 void UpdateConfiguration::init()
 {
@@ -141,7 +140,7 @@ std::string UpdateConfiguration::museScoreUrl() const
 
 std::string UpdateConfiguration::museScorePrivacyPolicyUrl() const
 {
-    return globalConfiguration()->museScoreUrl() + PRIVACY_POLICY_URL_PATH;
+    return PRIVACY_POLICY_URL;
 }
 
 muse::io::path_t UpdateConfiguration::updateDataPath() const
