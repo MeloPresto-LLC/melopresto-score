@@ -249,6 +249,14 @@ class CloudOffUiGateTests(unittest.TestCase):
         self.assertRegex(version, r"^\d+\.\d+\.\d+$")
         app_cmake = read_repo_file("src/app/CMakeLists.txt")
         self.assertIn("set(MACOSX_BUNDLE_BUNDLE_VERSION ${MELO_SCORE_APP_VERSION})", app_cmake)
+        template = read_repo_file("buildscripts/packaging/store/flatpak/com.melopresto.score.metainfo.xml.in")
+        self.assertIn('version="@MELO_SCORE_APP_VERSION@" type="stable"', template)
+        generated = subprocess.run(
+            ["python3", str(ROOT / "buildscripts/packaging/store/flatpak/generate-metainfo.py")],
+            text=True,
+            capture_output=True,
+        )
+        self.assertEqual(generated.returncode, 0, generated.stdout + generated.stderr)
         metainfo = read_repo_file("buildscripts/packaging/store/flatpak/com.melopresto.score.metainfo.xml")
         self.assertIn(f'version="{version}" type="stable"', metainfo)
 
@@ -330,7 +338,7 @@ class ProductNameAndVersionTests(unittest.TestCase):
     def test_long_version_reports_the_product_version(self):
         source = read_repo_file("src/app/internal/commandlineparser.cpp")
         body = source[source.index("void CommandLineParser::printLongVersion() const"):].split("\n}\n", 1)[0]
-        self.assertEqual(body.count("MELO_SCORE_APP_VERSION"), 2)
+        self.assertEqual(body.count("melo::appVersion()"), 2)
         # Neither the upstream base name nor its version appears in the output.
         self.assertNotIn("BaseApplication::appVersion()", body)
         self.assertNotIn("MuseScore", body)
@@ -339,7 +347,7 @@ class ProductNameAndVersionTests(unittest.TestCase):
     def test_release_builds_report_their_source_revision(self):
         source = read_repo_file("src/app/internal/commandlineparser.cpp")
         body = source[source.index("void CommandLineParser::printLongVersion() const"):].split("\n}\n", 1)[0]
-        self.assertEqual(body.count("BaseApplication::appRevision()"), 2)
+        self.assertEqual(body.count("melo::appRevision()"), 2)
 
         with tempfile.TemporaryDirectory() as tmp:
             # Run the configuration fragment on its own against a small repository.
