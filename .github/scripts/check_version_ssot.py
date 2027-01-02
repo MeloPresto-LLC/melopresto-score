@@ -14,6 +14,8 @@ Source-level allowlist (documented):
 
 Third-party trees, translations, lockfiles and generated build directories
 are skipped because they are not Score product-version definitions.
+Untracked generated files, including the Flatpak MetaInfo produced from the
+template, are skipped because the source check reads the committed tree.
 """
 from __future__ import annotations
 
@@ -31,7 +33,6 @@ from xml.etree import ElementTree as ET
 
 SKIP_DIR_NAMES = {
     ".git",
-    ".github/scripts/fixtures",
     "thirdparty",
     "build",
     "builds",
@@ -76,6 +77,19 @@ def is_allowed(rel: str) -> bool:
     return any(rel == prefix or rel.startswith(prefix) for prefix in ALLOWLIST_PREFIXES)
 
 
+def tracked_files(root: Path) -> set[str] | None:
+    completed = subprocess.run(
+        ["git", "ls-files"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if completed.returncode != 0:
+        return None
+    return set(completed.stdout.splitlines())
+
+
 def should_skip(path: Path, root: Path) -> bool:
     rel = path.relative_to(root).as_posix()
     if any(part in SKIP_DIR_NAMES for part in path.parts):
@@ -88,15 +102,17 @@ def check_source(root: Path, version: str) -> list[str]:
     failures: list[str] = []
     literal = re.compile(rf"(?<![\d.]){re.escape(version)}(?![\d.])")
     four_part = re.compile(rf"(?<![\d.]){re.escape(version)}\.0(?![\d.])")
+    tracked = tracked_files(root)
     for dirpath, dirnames, filenames in os.walk(root):
         current = Path(dirpath)
-        dirnames[:] = [name for name in dirnames if name not in {".git", "thirdparty", "__pycache__"}
-                       and not name.startswith("build")]
+        dirnames[:] = [name for name in dirnames if name not in SKIP_DIR_NAMES]
         for filename in filenames:
             path = current / filename
             if should_skip(path, root):
                 continue
             rel = path.relative_to(root).as_posix()
+            if tracked is not None and rel not in tracked:
+                continue
             if is_allowed(rel):
                 continue
             if path.suffix.lower() not in TEXT_SUFFIXES and path.name not in {"CMakeLists.txt", "version.cmake"}:
