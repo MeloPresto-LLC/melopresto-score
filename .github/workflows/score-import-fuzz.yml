@@ -1,0 +1,352 @@
+name: Score import fuzz and upgrade checks
+
+# Uses packages that earlier runs already built; nothing is built, published or
+# signed for release. The corpus is the importer test data of the source commit
+# the packages were built from, plus seeded mutants. Each file is converted by
+# the packaged application; crashes, hangs and asserts are recorded with their
+# inputs. The upgrade jobs install an earlier version, then the new one over it.
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/score-import-fuzz.yml'
+      - '.github/scripts/score_import_fuzz.py'
+      - '.github/scripts/score_upgrade_check.py'
+      - '.github/scripts/score_crash_stacks.py'
+      - '.github/scripts/window_list.swift'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  SOURCE_SHA: 44e937bd76830fb474c3e742b6ef01f8182faeb5
+  STORE_RUN_ID: '53255102199'
+  FLATPAK_RUN_ID: '53255105316'
+  OLD_STORE_RUN_ID: '51770122324'
+  OLD_FLATPAK_RUN_ID: '51857032265'
+  OLD_MAC_RUN_ID: '51896941572'
+  NEW_MAC_RUN_ID: '53237673039'
+  MSIX_SHA256: 2b7a3c2c09fb58c9307b105b65447a2fe89714fffe601a264168b8ea6962edc3
+  SNAP_SHA256: d3faf05a6151f2d3d3a1e70c1ef1a8233b833cd7cf4abc42eace6f240c2f4e01
+  FLATPAK_X86_64_SHA256: 45fa4fc0b309bd1238f9851357775ecc67ca789831233f485e1b81bc6a95881f
+  FLATPAK_AARCH64_SHA256: 865b993aff85a7b616874bf66221997c7f2f6dcce7401c64b696434dd5b54728
+
+jobs:
+  corpus:
+    name: Build the corpus
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: scripts
+          sparse-checkout: .github/scripts
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          path: source
+          sparse-checkout: |
+            src
+            vtest
+      - run: python3 scripts/.github/scripts/score_import_fuzz.py corpus source corpus | tee corpus-summary.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: score-fuzz-corpus
+          path: |
+            corpus/
+            corpus-summary.txt
+
+  fuzz-msix:
+    name: Import fuzz (MSIX)
+    needs: corpus
+    runs-on: windows-2025
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: repo
+          sparse-checkout: .github/scripts
+      - uses: actions/download-artifact@v4
+        with:
+          name: score-fuzz-corpus
+          path: in
+      - uses: actions/download-artifact@v4
+        with:
+          name: score-windows-msix-store-release
+          run-id: ${{ env.STORE_RUN_ID }}
+          github-token: ${{ github.token }}
+          path: package
+      - name: Verify, unpack and convert the corpus
+        shell: pwsh
+        run: |
+          $msix = (Get-ChildItem package -Filter '*.msix')[0]
+          if ((Get-FileHash $msix.FullName -Algorithm SHA256).Hash.ToLowerInvariant() -ne $env:MSIX_SHA256) { throw 'SHA-256 mismatch' }
+          $tool = Get-ChildItem (Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/bin') -Filter MakeAppx.exe -Recurse |
+            Where-Object { $_.Directory.Name -eq 'x64' } | Select-Object -Last 1
+          & $tool.FullName unpack /p $msix.FullName /d unpacked | Out-Null
+          [xml]$manifest = Get-Content unpacked/AppxManifest.xml -Raw
+          $exe = (Resolve-Path (Join-Path unpacked $manifest.Package.Applications.Application.Executable)).Path
+          $key = 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting'
+          New-Item "$key\LocalDumps" -Force | Out-Null
+          New-ItemProperty "$key\LocalDumps" -Name DumpFolder -Value 'C:\dumps' -PropertyType ExpandString -Force | Out-Null
+          New-ItemProperty "$key\LocalDumps" -Name DumpCount -Value 60 -PropertyType DWord -Force | Out-Null
+          New-ItemProperty "$key\LocalDumps" -Name DumpType -Value 1 -PropertyType DWord -Force | Out-Null
+          New-ItemProperty $key -Name DontShowUI -Value 1 -PropertyType DWord -Force | Out-Null
+          $env:APP = ConvertTo-Json -Compress @($exe)
+          python -c "import os,subprocess,sys; sys.exit(subprocess.run([sys.executable, 'repo/.github/scripts/score_import_fuzz.py', 'run', 'in/corpus', 'results', '--command', os.environ['APP'], '--work', 'work']).returncode)"
+      - name: Collect crash stacks
+        if: always()
+        run: python repo/.github/scripts/score_crash_stacks.py results/stacks
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: score-fuzz-msix
+          path: results/
+
+  fuzz-linux:
+    name: Import fuzz (${{ matrix.name }})
+    needs: corpus
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: snap, kind: snap, runner: ubuntu-24.04 }
+          - { name: flatpak-x86_64, kind: flatpak, arch: x86_64, runner: ubuntu-24.04 }
+          - { name: flatpak-aarch64, kind: flatpak, arch: aarch64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: repo
+          sparse-checkout: .github/scripts
+      - uses: actions/download-artifact@v4
+        with:
+          name: score-fuzz-corpus
+          path: in
+      - uses: actions/download-artifact@v4
+        if: matrix.kind == 'snap'
+        with:
+          name: score-linux-snap-candidate
+          run-id: ${{ env.STORE_RUN_ID }}
+          github-token: ${{ github.token }}
+          path: package
+      - uses: actions/download-artifact@v4
+        if: matrix.kind == 'flatpak'
+        with:
+          name: score-linux-flatpak-candidate-${{ matrix.arch }}
+          run-id: ${{ env.FLATPAK_RUN_ID }}
+          github-token: ${{ github.token }}
+          path: package
+      - name: Install the package
+        env:
+          KIND: ${{ matrix.kind }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -e
+          sudo apt-get update
+          sudo apt-get install -y xvfb systemd-coredump
+          mkdir -p "$HOME/fuzz"
+          mv in/corpus "$HOME/fuzz/corpus"
+          if [ "$KIND" = snap ]; then
+            echo "$SNAP_SHA256  $(ls package/*.snap)" | sha256sum --check -
+            sudo snap install gnome-42-2204
+            sudo snap install --dangerous package/*.snap
+          else
+            expected=$FLATPAK_X86_64_SHA256; [ "$ARCH" = aarch64 ] && expected=$FLATPAK_AARCH64_SHA256
+            echo "$expected  package/com.melopresto.score.flatpak" | sha256sum --check -
+            sudo apt-get install -y flatpak dbus-x11
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+            flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+            flatpak install --user --noninteractive flathub org.kde.Platform//6.10
+            flatpak install --user --noninteractive --bundle package/com.melopresto.score.flatpak
+          fi
+      - name: Convert the corpus
+        env:
+          KIND: ${{ matrix.kind }}
+        run: |
+          ulimit -c unlimited
+          if [ "$KIND" = snap ]; then
+            app='["snap","run","melopresto-score"]'
+          else
+            app="[\"flatpak\",\"run\",\"--user\",\"--filesystem=$HOME/fuzz\",\"--env=QT_QUICK_BACKEND=software\",\"com.melopresto.score\"]"
+          fi
+          xvfb-run -a dbus-run-session -- python3 repo/.github/scripts/score_import_fuzz.py run "$HOME/fuzz/corpus" "$HOME/fuzz/results" --command "$app" --work "$HOME/fuzz/work"
+      - name: Collect crash stacks
+        if: always()
+        run: |
+          python3 repo/.github/scripts/score_crash_stacks.py "$HOME/fuzz/results/stacks"
+          cp -r "$HOME/fuzz/results" results
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: score-fuzz-${{ matrix.name }}
+          path: results/
+
+  upgrade-msix:
+    name: Upgrade (MSIX)
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: repo
+          sparse-checkout: .github/scripts
+      - uses: actions/download-artifact@v4
+        with:
+          name: score-windows-msix-store-release
+          run-id: ${{ env.OLD_STORE_RUN_ID }}
+          github-token: ${{ github.token }}
+          path: old
+      - uses: actions/download-artifact@v4
+        with:
+          name: score-windows-msix-store-release
+          run-id: ${{ env.STORE_RUN_ID }}
+          github-token: ${{ github.token }}
+          path: new
+      - name: Sign both with one test certificate, then upgrade
+        shell: pwsh
+        run: |
+          choco install tesseract -y --no-progress
+          python -m pip install pillow
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          $old = (Get-ChildItem old -Filter '*.msix')[0]
+          $new = (Get-ChildItem new -Filter '*.msix')[0]
+          if ((Get-FileHash $new.FullName -Algorithm SHA256).Hash.ToLowerInvariant() -ne $env:MSIX_SHA256) { throw 'SHA-256 mismatch' }
+          Get-FileHash $old.FullName, $new.FullName | Format-List Path, Hash
+          $sdk = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/bin'
+          $tool = { param($name) Get-ChildItem $sdk -Filter $name -Recurse | Where-Object { $_.Directory.Name -eq 'x64' } | Select-Object -Last 1 }
+          New-Item -ItemType Directory -Force work | Out-Null
+          Copy-Item $old.FullName work/old.msix
+          Copy-Item $new.FullName work/new.msix
+          & (& $tool 'MakeAppx.exe').FullName unpack /p $new.FullName /d work/manifest | Out-Null
+          [xml]$manifest = Get-Content work/manifest/AppxManifest.xml -Raw
+          $cert = New-SelfSignedCertificate -Type Custom -Subject $manifest.Package.Identity.Publisher `
+            -KeyUsage DigitalSignature -CertStoreLocation 'Cert:\CurrentUser\My' `
+            -TextExtension @('2.5.29.37={text}1.3.6.1.5.5.7.3.3', '2.5.29.19={text}')
+          Export-Certificate -Cert $cert -FilePath work/test.cer | Out-Null
+          Import-Certificate -FilePath work/test.cer -CertStoreLocation 'Cert:\LocalMachine\TrustedPeople' | Out-Null
+          Import-Certificate -FilePath work/test.cer -CertStoreLocation 'Cert:\LocalMachine\Root' | Out-Null
+          foreach ($package in 'work/old.msix', 'work/new.msix') {
+            & (& $tool 'signtool.exe').FullName sign /fd SHA256 /sha1 $cert.Thumbprint $package
+            if ($LASTEXITCODE -ne 0) { throw 'signtool failed' }
+          }
+          python repo/.github/scripts/score_upgrade_check.py msix work/old.msix work/new.msix upgrade
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: score-upgrade-msix
+          path: upgrade/
+
+  upgrade-linux:
+    name: Upgrade (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: snap, kind: snap, runner: ubuntu-24.04 }
+          - { name: flatpak-x86_64, kind: flatpak, arch: x86_64, runner: ubuntu-24.04 }
+          - { name: flatpak-aarch64, kind: flatpak, arch: aarch64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: repo
+          sparse-checkout: .github/scripts
+      - uses: actions/download-artifact@v4
+        if: matrix.kind == 'snap'
+        with:
+          name: score-linux-snap-candidate
+          run-id: ${{ env.OLD_STORE_RUN_ID }}
+          github-token: ${{ github.token }}
+          path: old
+      - uses: actions/download-artifact@v4
+        if: matrix.kind == 'snap'
+        with:
+          name: score-linux-snap-candidate
+          run-id: ${{ env.STORE_RUN_ID }}
+          github-token: ${{ github.token }}
+          path: new
+      - uses: actions/download-artifact@v4
+        if: matrix.kind == 'flatpak'
+        with:
+          name: score-linux-flatpak-candidate-${{ matrix.arch }}
+          run-id: ${{ env.OLD_FLATPAK_RUN_ID }}
+          github-token: ${{ github.token }}
+          path: old
+      - uses: actions/download-artifact@v4
+        if: matrix.kind == 'flatpak'
+        with:
+          name: score-linux-flatpak-candidate-${{ matrix.arch }}
+          run-id: ${{ env.FLATPAK_RUN_ID }}
+          github-token: ${{ github.token }}
+          path: new
+      - name: Upgrade
+        env:
+          KIND: ${{ matrix.kind }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -e
+          sudo apt-get update
+          sudo apt-get install -y xvfb openbox wmctrl x11-utils imagemagick tesseract-ocr python3-pil dbus-x11
+          if [ "$KIND" = snap ]; then
+            sha256sum old/*.snap new/*.snap
+            echo "$SNAP_SHA256  $(ls new/*.snap)" | sha256sum --check -
+            sudo snap install gnome-42-2204
+            old=$(ls old/*.snap); new=$(ls new/*.snap)
+          else
+            old=old/com.melopresto.score.flatpak; new=new/com.melopresto.score.flatpak
+            sha256sum "$old" "$new"
+            expected=$FLATPAK_X86_64_SHA256; [ "$ARCH" = aarch64 ] && expected=$FLATPAK_AARCH64_SHA256
+            echo "$expected  $new" | sha256sum --check -
+            sudo apt-get install -y flatpak
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+            flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          fi
+          export DISPLAY=:99
+          Xvfb :99 -screen 0 1920x1080x24 &
+          sleep 3
+          dbus-run-session -- bash -c 'openbox >openbox.log 2>&1 & sleep 2; exec /usr/bin/python3 repo/.github/scripts/score_upgrade_check.py "$@"' _ "$KIND" "$old" "$new" upgrade
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: score-upgrade-${{ matrix.name }}
+          path: upgrade/
+
+  upgrade-mac:
+    name: Upgrade and settings (macOS)
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: repo
+          sparse-checkout: .github/scripts
+      - uses: actions/download-artifact@v4
+        with:
+          name: score-macos-package-candidate
+          run-id: ${{ env.OLD_MAC_RUN_ID }}
+          github-token: ${{ github.token }}
+          path: old
+      - uses: actions/download-artifact@v4
+        with:
+          name: score-macos-package-candidate
+          run-id: ${{ env.NEW_MAC_RUN_ID }}
+          github-token: ${{ github.token }}
+          path: new
+      - name: Upgrade
+        run: |
+          set -e
+          brew install tesseract
+          python3 -m venv venv && venv/bin/pip install pillow
+          swiftc repo/.github/scripts/window_list.swift -o window_list
+          export WINDOW_LIST_TOOL="$PWD/window_list"
+          old=$(find old -name '*.dmg' | head -1); new=$(find new -name '*.dmg' | head -1)
+          shasum -a 256 "$old" "$new"
+          venv/bin/python repo/.github/scripts/score_upgrade_check.py mac "$old" "$new" upgrade
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: score-upgrade-mac
+          path: upgrade/
