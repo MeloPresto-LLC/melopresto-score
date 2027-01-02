@@ -263,11 +263,13 @@ def check_snap(path: Path, version: str) -> list[str]:
                 check=False,
                 capture_output=True,
                 text=True,
-                env={**os.environ, "SNAP": tmp, "QT_QPA_PLATFORM": "offscreen"},
+                env={**os.environ, "SNAP": tmp, "SNAP_USER_DATA": tmp, "QT_QPA_PLATFORM": "offscreen"},
                 timeout=120,
             )
             output = (env_output.stdout or "") + (env_output.stderr or "")
+            expect(failures, env_output.returncode == 0, f"snap --version failed: {output}")
             expect(failures, version in output, f"snap --version output {output!r} does not contain {version}")
+            expect(failures, "MeloPresto Score" in output, f"snap --version output {output!r} does not name MeloPresto Score")
         else:
             failures.append("snap contains neither score-launcher nor bin/mscoreportable")
     return failures
@@ -308,24 +310,19 @@ def check_flatpak(path: Path, version: str) -> list[str]:
                 if release is not None:
                     latest = release.get("version") or ""
             expect(failures, latest == version, f"Flatpak metainfo release {latest!r} != {version!r}")
-        binary = Path(root) / "bin" / "mscoreflatpak"
-        if not binary.is_file():
-            found = list(Path(root).rglob("mscoreflatpak"))
-            binary = found[0] if found else binary
-        if binary.is_file():
-            output = run_version(binary)
-            expect(failures, version in output, f"Flatpak --version output {output!r} does not contain {version}")
-        else:
-            # Installed Flatpak can still answer through flatpak run.
-            completed = subprocess.run(
-                ["flatpak", "run", "--user", "--env=QT_QPA_PLATFORM=offscreen", "com.melopresto.score", "--version"],
-                check=False,
-                capture_output=True,
-                text=True,
-                timeout=120,
-            )
-            output = (completed.stdout or "") + (completed.stderr or "")
-            expect(failures, version in output, f"Flatpak --version output {output!r} does not contain {version}")
+        # The installed payload binary needs the Flatpak runtime libraries, so
+        # --version must go through flatpak run rather than the host loader.
+        completed = subprocess.run(
+            ["flatpak", "run", "--user", "--env=QT_QPA_PLATFORM=offscreen", "com.melopresto.score", "--version"],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        output = (completed.stdout or "") + (completed.stderr or "")
+        expect(failures, completed.returncode == 0, f"Flatpak --version failed: {output}")
+        expect(failures, version in output, f"Flatpak --version output {output!r} does not contain {version}")
+        expect(failures, "MeloPresto Score" in output, f"Flatpak --version output {output!r} does not name MeloPresto Score")
     return failures
 
 
