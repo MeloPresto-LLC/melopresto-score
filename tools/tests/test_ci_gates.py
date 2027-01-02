@@ -33,6 +33,17 @@ class CiGateTests(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertIn("usage:", result.stderr)
 
+    def test_privacy_policy_url_allowlist_passes(self):
+        checker = ROOT / ".github/scripts/check_privacy_policy_url_allowlist.py"
+        result = subprocess.run(["python3", str(checker), "--source"], text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+
+    def test_privacy_policy_url_allowlist_self_test_rejects_bad_fixture(self):
+        checker = ROOT / ".github/scripts/check_privacy_policy_url_allowlist.py"
+        result = subprocess.run(["python3", str(checker), "--self-test"], text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertIn("mismatching fixture failed as required", result.stdout)
+
     def test_hash_artifacts_has_pass_and_fail_fixture(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

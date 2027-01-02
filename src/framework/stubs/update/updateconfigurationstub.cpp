@@ -21,6 +21,8 @@
  */
 #include "updateconfigurationstub.h"
 
+#include "global/productpolicy.h"
+
 using namespace muse::update;
 
 bool UpdateConfigurationStub::isAppUpdatable() const
@@ -88,7 +90,7 @@ std::string UpdateConfigurationStub::museScoreUrl() const
 
 std::string UpdateConfigurationStub::museScorePrivacyPolicyUrl() const
 {
-    return "";
+    return muse::PRIVACY_POLICY_URL;
 }
 
 muse::io::path_t UpdateConfigurationStub::updateDataPath() const

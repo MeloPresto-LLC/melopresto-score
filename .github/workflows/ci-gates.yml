@@ -29,6 +29,10 @@ jobs:
         run: python3 .github/scripts/check_version_ssot.py --source
       - name: Self-test Score version SSOT fixture
         run: python3 .github/scripts/check_version_ssot.py --self-test
+      - name: Check privacy policy URL allowlist
+        run: python3 .github/scripts/check_privacy_policy_url_allowlist.py --source
+      - name: Self-test privacy policy URL allowlist fixture
+        run: python3 .github/scripts/check_privacy_policy_url_allowlist.py --self-test
       - name: Check Score licence and notices
         run: |
           mkdir -p build/ci-gates

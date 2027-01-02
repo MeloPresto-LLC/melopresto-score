@@ -134,7 +134,7 @@ StyledDialogView {
                     Layout.fillWidth: true
                     visible: api.cloudEnabled
 
-                    text: qsTrc("appshell/about", "For upstream service privacy information, see the MuseScore <a href=\"%1\">privacy policy</a>.")
+                    text: qsTrc("appshell/about", "See our <a href=\"%1\">privacy policy</a>.")
                           .arg(aboutModel.museScorePrivacyPolicyUrl().url)
 
                     wrapMode: Text.WordWrap
