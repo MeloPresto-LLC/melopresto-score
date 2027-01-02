@@ -25,6 +25,12 @@
 #include <QQmlComponent>
 #include <QQmlContext>
 #include <QQmlEngine>
+#include <QtQml/qqmlextensionplugin.h>
+#include <QtTest/QTest>
+
+Q_IMPORT_QML_PLUGIN(Muse_UiComponents_LegacyTreeViewPlugin)
+Q_IMPORT_QML_PLUGIN(Muse_UiComponentsPlugin)
+
 namespace {
 QQmlEngine* sharedEngine()
 {
@@ -36,9 +42,7 @@ QQmlEngine* sharedEngine()
         warmup.setData(
             QByteArray("import QtQuick; import Muse.UiComponents.LegacyTreeView; QtObject {}"),
             QUrl());
-        if (warmup.status() == QQmlComponent::Error) {
-            ADD_FAILURE() << warmup.errorString().toStdString();
-        }
+        ASSERT_EQ(warmup.status(), QQmlComponent::Ready) << warmup.errorString().toStdString();
     }
     return engine;
 }
@@ -122,6 +126,8 @@ TEST(BasicTableViewColumnsTest, insert_column_updates_column_count)
 
     QObject* root = component.create();
     ASSERT_NE(root, nullptr) << component.errorString().toStdString();
+    QCoreApplication::processEvents();
+    QTest::qWait(50);
     QCoreApplication::processEvents();
 
     EXPECT_EQ(root->property("columnCount").toInt(), 1);

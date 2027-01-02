@@ -38,7 +38,7 @@ jobs:
       - name: Test policy scripts and failure fixtures
         run: |
           python3 buildscripts/packaging/store/flatpak/generate-metainfo.py
-          python3 -m unittest tools.tests.test_ci_gates tools.tests.test_kernel_pin tools.tests.test_check_test_writes tools.tests.test_cloud_off_ui tools.tests.test_flatpak_gui_smoke_check
+          python3 -m unittest tools.tests.test_ci_gates tools.tests.test_kernel_pin tools.tests.test_check_test_writes tools.tests.test_cloud_off_ui tools.tests.test_flatpak_gui_smoke_check tools.tests.test_basic_table_view_columns
           tools/test-check-store-profile.sh
       - name: Hash policy reports
         run: python3 tools/hash-artifacts.py build/ci-gates --output build/ci-gates/SHA256SUMS
