@@ -25,8 +25,6 @@
 #include <QQmlComponent>
 #include <QQmlContext>
 #include <QQmlEngine>
-#include <QQuickItem>
-
 namespace {
 QQmlEngine* sharedEngine()
 {
@@ -36,7 +34,7 @@ QQmlEngine* sharedEngine()
         engine->addImportPath(QStringLiteral("qrc:/qt/qml"));
         QQmlComponent warmup(engine);
         warmup.setData(
-            QStringLiteral("import QtQuick; import Muse.UiComponents.LegacyTreeView; QtObject {}"),
+            QByteArray("import QtQuick; import Muse.UiComponents.LegacyTreeView; QtObject {}"),
             QUrl());
         if (warmup.status() == QQmlComponent::Error) {
             ADD_FAILURE() << warmup.errorString().toStdString();
@@ -49,7 +47,7 @@ QQmlEngine* sharedEngine()
 TEST(BasicTableViewColumnsTest, legacy_tree_view_registers_table_view_columns)
 {
     QQmlComponent component(sharedEngine());
-    component.setData(QString::fromUtf8(R"QML(
+    component.setData(QByteArray(R"QML(
         import QtQuick
         import Muse.UiComponents.LegacyTreeView as L
 
@@ -98,7 +96,7 @@ TEST(BasicTableViewColumnsTest, legacy_tree_view_registers_table_view_columns)
 TEST(BasicTableViewColumnsTest, insert_column_updates_column_count)
 {
     QQmlComponent component(sharedEngine());
-    component.setData(QString::fromUtf8(R"QML(
+    component.setData(QByteArray(R"QML(
         import QtQuick
         import Muse.UiComponents.LegacyTreeView as L
 
