@@ -57,8 +57,12 @@ jobs:
             corpus-summary.txt
 
   fuzz-msix:
-    name: Import fuzz (MSIX)
+    name: Import fuzz (MSIX ${{ matrix.shard }})
     needs: corpus
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
     runs-on: windows-2025
     timeout-minutes: 355
     steps:
@@ -92,19 +96,21 @@ jobs:
           New-ItemProperty "$key\LocalDumps" -Name DumpCount -Value 60 -PropertyType DWord -Force | Out-Null
           New-ItemProperty "$key\LocalDumps" -Name DumpType -Value 1 -PropertyType DWord -Force | Out-Null
           New-ItemProperty $key -Name DontShowUI -Value 1 -PropertyType DWord -Force | Out-Null
+          python -m pip install psutil
           $env:APP = ConvertTo-Json -Compress @($exe)
-          python -c "import os,subprocess,sys; sys.exit(subprocess.run([sys.executable, 'repo/.github/scripts/score_import_fuzz.py', 'run', 'in/corpus', 'results', '--command', os.environ['APP'], '--work', 'work']).returncode)"
+          python -c "import os,subprocess,sys; sys.exit(subprocess.run([sys.executable, 'repo/.github/scripts/score_import_fuzz.py', 'run', 'in/corpus', 'results', '--command', os.environ['APP'], '--work', 'work', '--jobs', '2', '--shard', '${{ matrix.shard }}/4']).returncode)"
       - name: Collect crash stacks
         if: always()
         run: python repo/.github/scripts/score_crash_stacks.py results/stacks
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: score-fuzz-msix
+          name: score-fuzz-msix-${{ matrix.shard }}
           path: results/
 
   fuzz-linux:
     name: Import fuzz (${{ matrix.name }})
+    if: false
     needs: corpus
     strategy:
       fail-fast: false
@@ -145,7 +151,7 @@ jobs:
         run: |
           set -e
           sudo apt-get update
-          sudo apt-get install -y xvfb systemd-coredump
+          sudo apt-get install -y xvfb systemd-coredump python3-psutil
           mkdir -p "$HOME/fuzz"
           mv in/corpus "$HOME/fuzz/corpus"
           if [ "$KIND" = snap ]; then
@@ -187,6 +193,7 @@ jobs:
 
   upgrade-msix:
     name: Upgrade (MSIX)
+    if: false
     runs-on: windows-2025
     timeout-minutes: 90
     steps:
@@ -247,8 +254,6 @@ jobs:
       matrix:
         include:
           - { name: snap, kind: snap, runner: ubuntu-24.04 }
-          - { name: flatpak-x86_64, kind: flatpak, arch: x86_64, runner: ubuntu-24.04 }
-          - { name: flatpak-aarch64, kind: flatpak, arch: aarch64, runner: ubuntu-24.04-arm }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     steps:

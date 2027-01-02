@@ -424,6 +424,12 @@ def old_version():
             PLATFORM.mark()
         else:
             files = settings_files()
+            if not files and KIND == 'snap':
+                # The Snap writes no settings file on a first start; the next start shows whether this one is read.
+                path = os.path.join(HOME, 'snap', 'melopresto-score', 'current', '.config', 'MeloPresto LLC', 'MeloPrestoScore.ini')
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                open(path, 'a').close()
+                files = [path]
             if not files:
                 raise RuntimeError('no settings file in ' + ', '.join(PLATFORM.profile_roots))
             STATE['ini'] = max(files, key=os.path.getsize)

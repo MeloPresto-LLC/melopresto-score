@@ -23,6 +23,7 @@ import time
 import zipfile
 
 SEED = 20270102
+MEMORY_LIMIT = 3 * 1024 ** 3
 IMPORTABLE = ['mscz', 'mscx', 'musicxml', 'xml', 'mxl', 'mid', 'midi', 'kar', 'gp', 'gpx', 'gp3', 'gp4',
               'gp5', 'ptb', 'cap', 'capx', 'bww', 'mei', 'mnx', 'tef', 'ove', 'scw', 'sgu', 'mgu', 'md']
 MUTANTS_PER_FORMAT = 110
@@ -198,8 +199,16 @@ def convert(command, path, output, environment, limit):
     with open(log, 'wb') as stream:
         process = subprocess.Popen(command + ['-o', output, path], stdout=stream, stderr=subprocess.STDOUT,
                                    stdin=subprocess.DEVNULL, env=environment, start_new_session=not windows)
+        hungry = False
         try:
-            status = process.wait(timeout=limit)
+            while True:
+                try:
+                    status = process.wait(timeout=2)
+                    break
+                except subprocess.TimeoutExpired:
+                    hungry = resident(process.pid) > MEMORY_LIMIT
+                    if hungry or time.time() - start >= limit:
+                        raise
         except subprocess.TimeoutExpired:
             status = None
             stack = output + '.sample'
@@ -223,11 +232,36 @@ def convert(command, path, output, environment, limit):
         with open(output + '.sample', 'rb') as stream:
             raw += b'\n--- stack sample at the time limit ---\n' + stream.read()[:40000]
         os.remove(output + '.sample')
+    if hungry:
+        raw += b'\n--- stopped: more than the memory limit ---\n'
+        status = 'memory'
     text = (raw[:20000] + b'\n...\n' + raw[-60000:] if len(raw) > 80000 else raw).decode('utf-8', 'replace')
     return status, text, time.time() - start, process.pid
 
 
+def resident(pid):
+    """Bytes of memory the process and its children use; 0 where psutil is not installed."""
+    try:
+        import psutil
+    except ImportError:
+        return 0
+    try:
+        root = psutil.Process(pid)
+        processes = [root] + root.children(recursive=True)
+    except psutil.Error:
+        return 0
+    total = 0
+    for process in processes:
+        try:
+            total += process.memory_info().rss
+        except psutil.Error:
+            pass
+    return total
+
+
 def classify(status, produced, text):
+    if status == 'memory':
+        return 'memory'
     if status is None:
         return 'hang'
     if status < 0 or (sys.platform != 'win32' and 128 < status < 160):
@@ -265,7 +299,9 @@ def run_corpus(arguments):
     log = open(os.path.join(results, 'results.jsonl'), 'w', encoding='utf-8')
     log.writelines(json.dumps(row) + '\n' for row in finished)
     skip = {row['file'] for row in finished}
-    remaining = [item for item in manifest if item['file'] not in skip]
+    log.flush()
+    index, count = map(int, arguments.shard.split('/'))
+    remaining = [item for number, item in enumerate(manifest) if item['file'] not in skip and number % count == index]
     done = len(skip)
 
     def environment():
@@ -306,10 +342,10 @@ def run_corpus(arguments):
             result['first_attempt'] = 'hang'
             if result['outcome'] == 'hang':
                 confirmed[item['format']] += 1
-        if result['outcome'] in ('crash', 'hang', 'no-output') or result['asserts']:
+        if result['outcome'] in ('crash', 'hang', 'memory', 'no-output') or result['asserts']:
             with open(os.path.join(saved, item['file'] + '.output.txt'), 'w', encoding='utf-8') as stream:
                 stream.write(text)
-        if result['outcome'] in ('crash', 'hang', 'no-output'):
+        if result['outcome'] in ('crash', 'hang', 'memory', 'no-output'):
             shutil.copy(os.path.join(corpus, item['file']), os.path.join(saved, item['file']))
         if result['outcome'] != 'ok':
             result['tail'] = text[-600:]
@@ -317,7 +353,7 @@ def run_corpus(arguments):
             log.write(json.dumps(result) + '\n')
             log.flush()
             done += 1
-            if done % 250 == 0 or result['outcome'] in ('crash', 'hang'):
+            if done % 250 == 0 or result['outcome'] in ('crash', 'hang', 'memory'):
                 print(f'{done}/{len(manifest)} {result["outcome"]} {item["file"]} {result["status"]}', flush=True)
 
     with concurrent.futures.ThreadPoolExecutor(arguments.jobs) as pool:
@@ -350,6 +386,7 @@ def main():
     run.add_argument('--confirm', type=int, default=3,
                      help='hangs of each format that are repeated with three times the limit')
     run.add_argument('--resume', action='store_true', help='skip files already in results.jsonl')
+    run.add_argument('--shard', default='0/1', help='I/N: convert only every Nth file, starting at file I')
     run.add_argument('--work', help='folder for the converted files')
     run.add_argument('--homes', help='give each worker its own home folder under this one')
     arguments = parser.parse_args()
