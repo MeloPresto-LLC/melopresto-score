@@ -8,6 +8,7 @@
 # phases is a comma list, or "all". Environment: APP_COMMAND (JSON, Linux),
 # APP_ID and APP_LOCATION (Windows), VERSION_COMMAND (JSON), URL_LOG.
 import csv
+import difflib
 import io
 import json
 import os
@@ -693,7 +694,7 @@ def open_dropdowns(trigger, box=None, limit=10):
         time.sleep(1.2)
         after = tree()
         items = added(before, after)
-        if items:
+        if len(items) >= 2:
             name = ocr_nodes(before.image, (point[0] - 220, point[1] - 14, point[0] - 10, point[1] + 14))
             name = name[0]['name'] if name else f'at-{point[0]}-{point[1]}'
             capture(f'dropdown-{name}', f'{trigger}: dropdown {name!r}', after, 0.2)
@@ -705,6 +706,19 @@ def open_dropdowns(trigger, box=None, limit=10):
             time.sleep(0.8)
             if not any(w for w in windows()):
                 return
+
+
+def drag(x0, y0, x1, y1):
+    move(x0, y0)
+    time.sleep(0.5)
+    if WINDOWS:
+        pyautogui.dragTo(x1, y1, duration=0.8, button='left')
+    else:
+        run('xdotool', 'mousedown', '1')
+        for step in range(1, 11):
+            move(x0 + (x1 - x0) * step // 10, y0 + (y1 - y0) * step // 10)
+            time.sleep(0.05)
+        run('xdotool', 'mouseup', '1')
 
 
 def scroll_pages(name, trigger, box, limit=60):
@@ -835,15 +849,14 @@ def wizard(record):
                 capture(f'newscore-{tab}', f'New score > {tab}')
         if press('Create from template'):
             time.sleep(2)
-            current = tree()
-            names = []
-            for n in visible(current):
-                if label(n) and 'item' in n['role'].lower() and label(n) not in names:
-                    names.append(label(n))
-            for name in names[:12]:
-                if press(name):
-                    time.sleep(1.5)
-                    capture(f'newscore-template-{name}', f'New score > template category {name}', settle=0.3)
+            win = next((w for w in windows() if 'new score' in w['title'].lower()), None)
+            if win:
+                column = (win['x'], win['y'] + 60, win['x'] + 260, win['y'] + win['h'] - 70)
+                names = [label(n) for n in sorted(ocr_nodes(grab(), column), key=lambda n: n['y'])]
+                for name in names[:15]:
+                    if len(norm(name)) > 3 and press(name, column):
+                        time.sleep(1.5)
+                        capture(f'newscore-template-{name}', f'New score > template category {name}', settle=0.3)
             press('Choose instruments')
             time.sleep(2)
         open_dropdowns('New score page 1', limit=4)
@@ -871,6 +884,7 @@ def wizard(record):
                 node = find_node(word, nodes, exact=False)
                 point = centre(node) if node else ocr_find(word)
                 if point:
+                    point = (point[0] + 20, point[1] + 45)  # the picker is the box under its caption
                     before = tree()
                     click(*point)
                     time.sleep(2)
@@ -909,6 +923,11 @@ def phase_newscore():
     capture('score-view-note-selected', 'note entered and selected')
 
 
+def same(a, b):
+    """Two readings of one label (OCR varies a little between reads)."""
+    return difflib.SequenceMatcher(None, norm(a), norm(b)).ratio() >= 0.85
+
+
 def open_menu(path):
     """Opens a top menu and its submenus. Returns the items of the last level, or None."""
     top = path[0]
@@ -923,7 +942,7 @@ def open_menu(path):
     after = tree()
     items = [n for n in added(before, after) if centre(n)[1] > point[1] + 14]
     for name in path[1:]:
-        match = [n for n in items if norm(label(n)) == norm(name)]
+        match = [n for n in items if same(label(n), name)]
         if not match:
             return None
         parent = min(match, key=lambda n: n['w'] * n['h'])
@@ -931,14 +950,22 @@ def open_menu(path):
         move(x - 10, y)
         move(x, y)
         time.sleep(1.3)
+        parents = items
         before, after = after, tree()
-        items = added(before, after)
+        items = outside(added(before, after), parents)
         if not items:
             click(x, y)
             time.sleep(1.3)
             after = tree()
-            items = added(before, after)
+            items = outside(added(before, after), parents)
     return items
+
+
+def outside(items, parents):
+    """Drops rows of the parent menu that were read again while its submenu is open."""
+    left = min(n['x'] for n in parents)
+    right = max(n['x'] + n['w'] for n in parents)
+    return [n for n in items if n['x'] >= right - 5 or n['x'] + n['w'] <= left + 5]
 
 
 def menu_rows(items):
@@ -982,7 +1009,8 @@ def walk_menu(path, depth, leaves):
     for row in rows:
         cy = centre(row)[1]
         # The arrow sits at the right edge of the same popup as the row.
-        has_submenu = any(abs(p[1] - cy) < 11 and row['x'] < p[0] < row['x'] + 420 for p in arrows)
+        edge = max(n['x'] + n['w'] for n in rows)
+        has_submenu = any(abs(p[1] - cy) < 11 and row['x'] + row['w'] < p[0] < edge + 60 for p in arrows)
         child = path + [label(row)]
         if has_submenu and depth < 4:
             walk_menu(child, depth + 1, leaves)
@@ -999,7 +1027,7 @@ def invoke(path):
     ensure_score()
     select_note()
     items = open_menu(path[:-1])
-    match = [n for n in (items or []) if norm(label(n)) == norm(path[-1])]
+    match = [n for n in (items or []) if same(label(n), path[-1])]
     if not match:
         log('SKIPPED', 'item not found again: ' + ' > '.join(path))
         close_dialogs()
@@ -1110,7 +1138,12 @@ def phase_preferences():
             pages.append(label(n))
     opened = []
     for page in pages:
+        if not any('preferences' in w['title'].lower() for w in windows()):
+            log('PREFERENCES', 'dialog closed; opening it again')
+            ensure_score()
+            region = open_preferences()
         if not press(page, column):
+            log('PREFERENCES', 'page not found in the list: ' + page)
             continue
         time.sleep(2.5)
         opened.append(page)
@@ -1328,7 +1361,12 @@ def phase_context():
     ensure_score()
     key('F10')
     time.sleep(4)
+    header = ocr_find('Mixer', (w['x'], w['y'] + w['h'] // 2, w['x'] + 300, w['y'] + w['h']))
+    if header:
+        drag(header[0] + 200, header[1] - 16, header[0] + 200, w['y'] + 250)
+        time.sleep(3)
     nodes = capture('mixer', 'F10 mixer')
+    scroll_pages('mixer', 'F10 mixer', (w['x'] + 5, w['y'] + 280, w['x'] + w['w'] - 5, w['y'] + w['h'] - 40), 8)
     for n in [n for n in visible(nodes) if label(n) and centre(n)[1] > w['y'] + w['h'] // 2
               and re.search(r'ms basic|muse|sound|fluid|reverb|input|output|audio|vst|fx', label(n), re.I)][:10]:
         before = tree()
@@ -1371,6 +1409,25 @@ def phase_context():
         if added(before, after):
             capture(f'toolbar-{label(n)}', f'toolbar button {label(n)}', after, 0.2)
         close_dialogs()
+    ensure_score()
+    if press('Publish', top_strip(110)):
+        time.sleep(4)
+        capture('publish-with-score', 'Publish tab with a score open')
+        right_click((w['x'] + w['w'] // 2, w['y'] + 300), 'publish-view')
+    press('Home', top_strip(110))
+    time.sleep(2)
+    press('Plugins', (w['x'], w['y'] + 60, w['x'] + 260, w['y'] + w['h']))
+    time.sleep(3)
+    for plugin in ['Color Notes', 'Courtesy Accidentals', 'Lilypond Lyrics', 'Mirror Intervals', 'Note Names',
+                   'Retrograde', 'Tuning and temperaments']:
+        point = ocr_find(plugin)
+        if point:
+            click(point[0], point[1] - 55)
+            time.sleep(2)
+            capture('plugin-' + plugin, 'Home > Plugins > ' + plugin, settle=0.3)
+            key('esc')
+            time.sleep(1)
+    press('Scores', (w['x'], w['y'] + 60, w['x'] + 260, w['y'] + w['h']))
     # Home screen thumbnails.
     press('Home', top_strip(110))
     time.sleep(3)
