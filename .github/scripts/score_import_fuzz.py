@@ -202,6 +202,9 @@ def convert(command, path, output, environment, limit):
             status = process.wait(timeout=limit)
         except subprocess.TimeoutExpired:
             status = None
+            stack = output + '.sample'
+            if sys.platform == 'darwin':
+                subprocess.run(['sample', str(process.pid), '1', '-file', stack], capture_output=True)
             if sys.platform.startswith('linux'):
                 for extra in json.loads(os.environ.get('KILL_COMMANDS', '[]')):
                     subprocess.run(extra, capture_output=True)
@@ -216,6 +219,10 @@ def convert(command, path, output, environment, limit):
     with open(log, 'rb') as stream:
         raw = stream.read()
     os.remove(log)
+    if status is None and os.path.exists(output + '.sample'):
+        with open(output + '.sample', 'rb') as stream:
+            raw += b'\n--- stack sample at the time limit ---\n' + stream.read()[:40000]
+        os.remove(output + '.sample')
     text = (raw[:20000] + b'\n...\n' + raw[-60000:] if len(raw) > 80000 else raw).decode('utf-8', 'replace')
     return status, text, time.time() - start, process.pid
 
@@ -288,13 +295,17 @@ def run_corpus(arguments):
         return dict(item, outcome=classify(status, produced, text), status=status, seconds=round(seconds, 1),
                     pid=pid, asserts=asserts), text
 
+    confirmed = collections.Counter(row['format'] for row in finished if row['outcome'] == 'hang')
+
     def record(item):
         nonlocal done
         result, text = one(item, arguments.limit)
-        if result['outcome'] == 'hang':
+        if result['outcome'] == 'hang' and confirmed[item['format']] < arguments.confirm:
             # Confirm alone-sized limit, so a busy machine is not reported as a hang.
             result, text = one(item, arguments.limit * 3)
             result['first_attempt'] = 'hang'
+            if result['outcome'] == 'hang':
+                confirmed[item['format']] += 1
         if result['outcome'] in ('crash', 'hang', 'no-output') or result['asserts']:
             with open(os.path.join(saved, item['file'] + '.output.txt'), 'w', encoding='utf-8') as stream:
                 stream.write(text)
@@ -335,7 +346,9 @@ def main():
     run.add_argument('results')
     run.add_argument('--command', required=True, help='JSON list that starts the application')
     run.add_argument('--jobs', type=int, default=os.cpu_count())
-    run.add_argument('--limit', type=int, default=120, help='seconds after which a conversion is a hang')
+    run.add_argument('--limit', type=int, default=60, help='seconds after which a conversion is a hang')
+    run.add_argument('--confirm', type=int, default=3,
+                     help='hangs of each format that are repeated with three times the limit')
     run.add_argument('--resume', action='store_true', help='skip files already in results.jsonl')
     run.add_argument('--work', help='folder for the converted files')
     run.add_argument('--homes', help='give each worker its own home folder under this one')
