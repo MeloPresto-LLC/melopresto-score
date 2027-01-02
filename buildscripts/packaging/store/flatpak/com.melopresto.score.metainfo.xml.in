@@ -81,9 +81,9 @@
     </screenshots>
     <content_rating type="oars-1.1" />
     <releases>
-        <release date="2027-01-01" version="1.0.2" type="stable">
+        <release date="2027-01-01" version="@MELO_SCORE_APP_VERSION@" type="stable">
             <description>
-                <p>Hide online-score and account controls when cloud services are disabled, prevent crashes when cloud services are unavailable, and update packaging to version 1.0.2.</p>
+                <p>Hide online-score and account controls when cloud services are disabled, prevent crashes when cloud services are unavailable, and update packaging to the current Score version.</p>
             </description>
         </release>
         <release date="2026-12-15" version="1.0.0" type="stable">

@@ -16,6 +16,7 @@
 
 #include "muse_framework_config.h"
 #include "app_config.h"
+#include "global/melo/appversion.h"
 
 #ifdef MUE_ENABLE_SPLASHSCREEN
 #include "appshell/widgets/splashscreen/splashscreen.h"
@@ -381,6 +382,15 @@ muse::modularity::ContextPtr GuiApp::setupNewContext()
     QmlIoCContext* iocCtx = new QmlIoCContext(qmlCtx);
     iocCtx->ctx = ctx;
     qmlCtx->setContextProperty("ioc_context", QVariant::fromValue(iocCtx));
+    const QString productVersion = QString::fromStdString(melo::appVersion().toStdString());
+    const QString productVersionFull = QString::fromStdString(melo::appVersionFull().toStdString());
+    const QString productRevision = QString::fromStdString(melo::appRevision().toStdString());
+    engine->rootContext()->setContextProperty("meloScoreAppVersion", productVersion);
+    engine->rootContext()->setContextProperty("meloScoreAppVersionFull", productVersionFull);
+    engine->rootContext()->setContextProperty("meloScoreAppRevision", productRevision);
+    qmlCtx->setContextProperty("meloScoreAppVersion", productVersion);
+    qmlCtx->setContextProperty("meloScoreAppVersionFull", productVersionFull);
+    qmlCtx->setContextProperty("meloScoreAppRevision", productRevision);
 
     QObject* obj = component.create(qmlCtx);
     if (!obj) {

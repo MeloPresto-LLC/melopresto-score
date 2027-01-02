@@ -25,6 +25,7 @@
 
 #include "global/io/dir.h"
 #include "global/internal/baseapplication.h"
+#include "global/melo/appversion.h"
 
 #include "muse_framework_config.h"
 #include "app_config.h"
@@ -229,6 +230,11 @@ void CommandLineParser::parse(int argc, char** argv)
     QStringList scorefiles;
     for (const QString& arg : m_parser.positionalArguments()) {
         scorefiles << fromUserInputPath(arg);
+    }
+
+    if (m_parser.isSet("version")) {
+        printVersion();
+        exit(EXIT_SUCCESS);
     }
 
     if (m_parser.isSet("long-version")) {
@@ -576,15 +582,23 @@ const CmdOptions& CommandLineParser::options() const
     return m_options;
 }
 
+void CommandLineParser::printVersion() const
+{
+    printf("%s %s %s\n",
+           MELO_SCORE_APP_NAME,
+           melo::appVersion().toStdString().c_str(),
+           melo::appRevision().toStdString().c_str());
+}
+
 void CommandLineParser::printLongVersion() const
 {
     // Only the product name, version and build are reported.
     // The line keeps the product's "Music Score Editor; Version" form, which the packaging checks read.
     if (BaseApplication::appUnstable()) {
         printf("%s: Music Score Editor\nUnstable Prerelease for Version %s; Build %s\n",
-               MELO_SCORE_APP_NAME, MELO_SCORE_APP_VERSION, BaseApplication::appRevision().toStdString().c_str());
+               MELO_SCORE_APP_NAME, melo::appVersion().toStdString().c_str(), melo::appRevision().toStdString().c_str());
     } else {
         printf("%s: Music Score Editor; Version %s; Build %s\n",
-               MELO_SCORE_APP_NAME, MELO_SCORE_APP_VERSION, BaseApplication::appRevision().toStdString().c_str());
+               MELO_SCORE_APP_NAME, melo::appVersion().toStdString().c_str(), melo::appRevision().toStdString().c_str());
     }
 }

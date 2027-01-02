@@ -46,6 +46,7 @@ set(MODULE_TEST_SRC
     ${CMAKE_CURRENT_LIST_DIR}/containers_tests.cpp
     ${CMAKE_CURRENT_LIST_DIR}/vectorview_tests.cpp
     ${CMAKE_CURRENT_LIST_DIR}/version_tests.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/melo_appversion_tests.cpp
     ${CMAKE_CURRENT_LIST_DIR}/number_tests.cpp
     ${CMAKE_CURRENT_LIST_DIR}/progress_tests.cpp
     ${CMAKE_CURRENT_LIST_DIR}/ziprw_tests.cpp

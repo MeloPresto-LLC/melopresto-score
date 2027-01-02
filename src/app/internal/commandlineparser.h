@@ -45,6 +45,7 @@ public:
     const CmdOptions& options() const;
 
 private:
+    void printVersion() const;
     void printLongVersion() const;
 
     QCommandLineParser m_parser;

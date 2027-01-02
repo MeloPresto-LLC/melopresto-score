@@ -1,7 +1,7 @@
 # Product identity; inherited engine and file-format versions stay separate.
 set(MELO_SCORE_APP_ID "com.melopresto.score")
 set(MELO_SCORE_APP_NAME "MeloPresto Score")
-set(MELO_SCORE_UPSTREAM_VERSION "${MUSE_APP_VERSION}")
+set(MELO_SCORE_UPSTREAM_VERSION "${MUSE_UPSTREAM_BASE_VERSION}")
 set(MELO_SCORE_MODIFICATION_DATE "2026-12-15")
 set(MELO_SCORE_ORGANIZATION "MeloPresto LLC")
 set(MELO_SCORE_DOMAIN "melopresto.com")

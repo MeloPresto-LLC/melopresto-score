@@ -18,6 +18,7 @@
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+python3 "$here/generate-metainfo.py"
 manifest="$here/com.melopresto.score.yml"
 metainfo="$here/com.melopresto.score.metainfo.xml"
 desktop="$here/com.melopresto.score.desktop"

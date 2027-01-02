@@ -1,0 +1,23 @@
+name: Score version single source of truth
+
+on:
+  pull_request:
+  push:
+    branches:
+      - melo/main
+      - release/1.0-alpha
+      - 'batch/**'
+
+permissions:
+  contents: read
+
+jobs:
+  source:
+    name: Source version definition
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the single Score version definition
+        run: python3 .github/scripts/check_version_ssot.py --source
+      - name: Self-test the mismatch fixture
+        run: python3 .github/scripts/check_version_ssot.py --self-test
