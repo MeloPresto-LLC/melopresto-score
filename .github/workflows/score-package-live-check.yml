@@ -415,15 +415,21 @@ env:
         click(*entry)
         time.sleep(5)
         image = shot('15-about')
-        # The dialog is read on its own, and the rest of the screen with the dialog
-        # blanked. Read as one picture, what lies behind the dialog can split an
-        # attribution line, and the branding check then misses that it is exempt.
+        # The dialog is read on its own, with Tesseract's own line layout, and the
+        # rest of the screen with the dialog blanked. The line grouping in ocr()
+        # can split an attribution line, and the branding check then misses that
+        # it is exempt.
         win = window_titled('About MeloPresto')
         if win:
             box = (max(win['x'], 0), max(win['y'], 0), win['x'] + win['w'], win['y'] + win['h'])
             outside = image.copy()
             outside.paste((255, 255, 255), box)
-            read = text_of(ocr(image, box, 3)) + '\n' + text_of(ocr(outside, None, 3))
+            crop = image.crop(box).convert('L')
+            path = os.path.join(OUT, '.ocr.png')
+            crop.resize((crop.width * 3, crop.height * 3), Image.LANCZOS).save(path)
+            inside = subprocess.run([TESSERACT, path, 'stdout', '--psm', '6'], capture_output=True,
+                                    text=True, encoding='utf-8', errors='replace').stdout
+            read = inside + '\n' + text_of(ocr(outside, None, 3))
         else:
             read = text_of(ocr(image, None, 3))
         text = norm(read)
