@@ -248,14 +248,24 @@ def check_msix(path: Path, version: str) -> list[str]:
 def check_snap(path: Path, version: str) -> list[str]:
     failures: list[str] = []
     with tempfile.TemporaryDirectory(prefix="ssot-snap-") as tmp:
-        subprocess.run(["unsquashfs", "-d", tmp, str(path)], check=True, capture_output=True)
-        snap_yaml = Path(tmp) / "meta" / "snap.yaml"
+        # unsquashfs refuses to write into an existing directory.
+        extracted = Path(tmp) / "root"
+        unpacked = subprocess.run(
+            ["unsquashfs", "-d", str(extracted), str(path)],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        if unpacked.returncode != 0:
+            failures.append(f"unsquashfs failed: {(unpacked.stdout or '') + (unpacked.stderr or '')}")
+            return failures
+        snap_yaml = extracted / "meta" / "snap.yaml"
         text = snap_yaml.read_text(encoding="utf-8")
         match = re.search(r"^version:\s*['\"]?([^'\"\n]+)", text, re.MULTILINE)
         got = match.group(1).strip() if match else ""
         expect(failures, got == version, f"snap version {got!r} != {version!r}")
-        launcher = Path(tmp) / "score-launcher"
-        binary = Path(tmp) / "bin" / "mscoreportable"
+        launcher = extracted / "score-launcher"
+        binary = extracted / "bin" / "mscoreportable"
         target = launcher if launcher.is_file() else binary
         if target.is_file():
             env_output = subprocess.run(
@@ -263,7 +273,7 @@ def check_snap(path: Path, version: str) -> list[str]:
                 check=False,
                 capture_output=True,
                 text=True,
-                env={**os.environ, "SNAP": tmp, "SNAP_USER_DATA": tmp, "QT_QPA_PLATFORM": "offscreen"},
+                env={**os.environ, "SNAP": str(extracted), "SNAP_USER_DATA": str(extracted), "QT_QPA_PLATFORM": "offscreen"},
                 timeout=120,
             )
             output = (env_output.stdout or "") + (env_output.stderr or "")
