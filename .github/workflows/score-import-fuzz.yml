@@ -58,7 +58,6 @@ jobs:
 
   fuzz-msix:
     name: Import fuzz (MSIX)
-    if: false
     needs: corpus
     runs-on: windows-2025
     timeout-minutes: 355
@@ -112,6 +111,8 @@ jobs:
       matrix:
         include:
           - { name: snap, kind: snap, runner: ubuntu-24.04 }
+          - { name: flatpak-x86_64, kind: flatpak, arch: x86_64, runner: ubuntu-24.04 }
+          - { name: flatpak-aarch64, kind: flatpak, arch: aarch64, runner: ubuntu-24.04-arm }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 355
     steps:
